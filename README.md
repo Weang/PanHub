@@ -33,7 +33,7 @@ NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统
 | 电影合集 | ✅ | 按 TMDB `belongs_to_collection` 归类，合集页显示已入库/缺失，独立「合集中缺失的电影」清单，详情页可直达合集 |
 | TMDB 影视搜索 | ✅ | 先搜 TMDB 定片，再用条目标题找 PanSou 资源，避免同名不同片混淆；结果标注本地是否已有 |
 | 一键添加（替换/新增） | ✅ | 按 `tmdb_id` 判断本地是否已有：已存在则询问「替换 / 新增」，不存在直接转存；PanHub 从不删除网盘文件 |
-| 在线影音库 | ✅ | TMDB 与豆瓣热门影视聚合，支持分类/地区/年份/排序筛选与顶部搜索；豆瓣封面经白名单代理加载 |
+| 在线影音库 | ✅ | TMDB 与豆瓣热门影视聚合，支持类型/排序/风格/地区/年代标签筛选与顶部搜索；豆瓣封面经白名单代理加载 |
 | 多网盘凭据 | ✅ | 同一网盘可多账号、可设默认、可分别配置电影/剧集转存路径；UC / 115 / 123 / 光鸭 / 天翼 可保存凭据并加密存储；能力未接入的操作会明确报错，不伪造成功 |
 | 添加入库 | ✅ | 从 TMDB 条目一键全自动：搜索 → 筛选（分辨率/年份/整包规则）→ 转存临时目录 → 整理重命名 → 移动到正式目录 → 通知扫描 |
 | 系统设置 | ✅ | 分类配置项持久化、数据与备份路径、TMDB / PanSou 连通性测试 |
@@ -109,7 +109,7 @@ PanHub/
 │   │   ├── scheduler/             # 定时同步
 │   │   ├── middleware/            # 请求日志、统一错误处理
 │   │   └── utils/                 # logger(脱敏)、crypto、errors、validate
-│   └── test/                      # 97 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
+│   └── test/                      # 112 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
 └── frontend/
     └── src/
         ├── layouts/MainLayout.vue # 侧边导航 + 顶部工具栏 + 主题
@@ -263,7 +263,7 @@ cd ../backend && npm start   # 打开 http://127.0.0.1:3000
 cd backend && npm test
 ```
 
-97 个用例，分九类：
+112 个用例，分十类：
 
 - `test/core.test.js`：纯函数与安全相关 —— 地址归一化、标题去重键、分辨率换算、条目字段映射、凭据加解密、日志脱敏。
 - `test/e2e.test.js`：真实 HTTP 链路。用 `test/mock-emby.js` 起一个按 Emby 4.x 结构实现的模拟服务器（并故意把每页条数限制为 2 来验证分页），完整跑：
@@ -276,8 +276,9 @@ cd backend && npm test
 - `test/ingest.test.js`：添加入库。自动选优（分辨率下限/年份校验/电影排除整包/剧集只要整季包）、网盘能力校验、整理计划（电影主文件与字幕跟随、剧集 SxxEyy 与分季目录、解析不到集号必须跳过）。
 - `test/missing-specials.test.js`：缺失口径。特别篇默认不计入、开关打开后立即重算、显式查第 0 季仍返回、只剩 season 级来源的孤立条目不计入列表与统计。
 - `test/cloud-providers.test.js`：多网盘骨架。类型清单只声明夸克可转存、未接入网盘的凭据以「未验证」落库且加密、测试/浏览/建目录都返回 `NOT_IMPLEMENTED`、缺凭据与未知类型直接拒绝。
+- `test/v050-additions.test.js`：在线影音库分类与新增能力。校验风格/地区/年代/排序确实落到 TMDB `/discover` 请求参数（而非前端假筛选）、剧集用 `first_air_date`、近期热度走 `/trending`、本地条目 `local` 标记；复现「普通元数据扫描跳过已同步存量电影不回填合集」并验证 `collection.sync` 补齐；验证临时 Cookie 连接/下钻目录/新建文件夹（重名复用、拒绝斜杠）且凭据不落库。
 
-当前结果：**97 passed / 0 failed**。
+当前结果：**112 passed / 0 failed**。
 
 ### 7.2 手工联调（推荐用假服务器先跑通链路）
 
@@ -399,8 +400,8 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | GET | `/api/missing/overview` | 缺失统计概览 |
 | GET | `/api/missing/media/:id` | 单剧缺失明细（按季） |
 | POST | `/api/missing/scan` | 缺失检测任务 |
-| GET | `/api/discover/options` | 在线影音库筛选项（TMDB 分类/地区/排序、豆瓣标签） |
-| GET | `/api/discover/feed` | 热门影视流（`source=tmdb\|douban,type,category,tag,region,year,sort,page`） |
+| GET | `/api/discover/options` | 在线影音库标签筛选项（`sources,types,sorts,genres,doubanGenres,regions,decades`） |
+| GET | `/api/discover/feed` | 热门影视流（`source=tmdb\|douban,type,sort,genre,region,decade,tag,year,page,pageSize`） |
 | GET | `/api/discover/search` | 在线影音库搜索（`q,type`），结果附本地是否已有 |
 | GET | `/api/discover/tmdb-detail` | TMDB 完整详情（演职、上映日期、推荐、相似） |
 | GET | `/api/discover/douban-image` | 豆瓣封面代理（`url`），仅允许豆瓣图片域名白名单 |
@@ -418,7 +419,7 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | POST | `/api/resources/test` | 测试 PanSou 连通性（可传 baseUrl） |
 | GET | `/api/cloud/accounts` | 网盘账号列表（含 `isDefault`、`moviePath`、`tvPath`） |
 | POST | `/api/cloud/accounts` | 新增账号（`provider,credential,name,moviePath,tvPath`）；同网盘可多个，`name` 自动去重 |
-| PATCH | `/api/cloud/accounts/:id` | 改备注与电影/剧集转存路径 |
+| PUT | `/api/cloud/accounts/:id` | 改备注与电影/剧集转存路径 |
 | DELETE | `/api/cloud/accounts/:id` | 删除账号（只删本地凭据与配置，不动网盘文件） |
 | POST | `/api/cloud/accounts/:id/default` | 设为该网盘默认账号 |
 | POST | `/api/cloud/accounts/:id/refresh` | 用已保存凭据重新检测账号 |
@@ -426,6 +427,9 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | POST | `/api/cloud/accounts/sync` | 保存并同步凭据（`provider,credential,accountId?`）。未接入接口的网盘记为「未验证」，不伪造 online |
 | POST | `/api/cloud/accounts/test` | 校验凭据。未接入接口的网盘返回 `NOT_IMPLEMENTED` |
 | GET | `/api/cloud/browse` | 浏览网盘目录（`pdirFid`） |
+| POST | `/api/cloud/connect` | 用临时 Cookie 连接并读根目录（`credential,pdirFid`），凭据不落库 |
+| POST | `/api/cloud/browse-credential` | 用临时 Cookie 浏览指定目录（`credential,pdirFid,page,pageSize`） |
+| POST | `/api/cloud/mkdir-credential` | 用临时 Cookie 新建文件夹（`credential,parentFid,name`），同名复用 |
 | POST | `/api/cloud/mkdir` | 按路径创建目录（已存在则复用） |
 | POST | `/api/transfers` | 创建转存（`items[{resourceId\|shareUrl, sharePath}]`、`targetPath`、`mode`） |
 | GET | `/api/movie-collections` | 电影合集列表：`q,page,pageSize,onlyMissing` |
@@ -434,6 +438,7 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | GET | `/api/movie-collections/:id` | 合集详情（成员 + 是否已入库） |
 | POST | `/api/movie-collections/:id/refresh` | 从 TMDB 重新拉取该合集全部成员 |
 | POST | `/api/movie-collections/refresh` | 后台任务刷新全部合集（`collection.refresh`） |
+| POST | `/api/movie-collections/sync` | 从本地电影补齐合集归属并拉取成员（`force`，任务 `collection.sync`） |
 | GET | `/api/transfers` · `/stats` · `/:id` | 转存列表 / 统计 / 详情（含真实文件清单） |
 | POST | `/api/transfers/:id/retry` | 重试失败的转存 |
 | GET/POST | `/api/follow/rules` | 追更规则列表 / 新建（`mediaItemId,keyword,minResolution,preferredCodec,allowCollection,autoTransfer,autoScan,targetPath,maxRetries`） |
@@ -570,14 +575,16 @@ docker compose start panhub
 
 - 侧边栏不再有「媒体库」入口，改为「影视库」（`/media`）：电影、电视剧不再是独立入口，在页内用标签切换（`?type=movie|series`）。
 - 媒体服务器管理仍在 `/libraries`，入口是影视库页右上角的「媒体服务器」按钮；该页顶部有「返回影视库」。
-- 新增「电影合集」，侧边栏独立入口，内含「合集中缺失的电影」。
+- 「电影合集」不再有侧边栏独立入口，已并入影视库页的「全部 / 电影 / 电视剧 / 电影合集」标签（`?type=collection`）；旧 `/collections` 链接重定向到该标签。
 - 新增「在线影音库」（`/online`），侧边栏独立入口；原「资源搜索」入口移除（搜索并入在线影音库顶部搜索框）。
 
 ### 3) 电影合集
 
 - 数据来源唯一是 TMDB：元数据扫描时记录 `belongs_to_collection`（迁移 008 新增 `collection` / `collection_item` 表与 `media_item.tmdb_collection_id`）。
 - 合集成员首次只记录当前片；打开合集页时按需从 TMDB 拉全量成员，避免扫描阶段打满 TMDB。
-- 「合集中缺失的电影」= `collection_item.media_item_id IS NULL`，即 TMDB 有、本地媒体库没有的片。可从缺失卡片直接跳到资源搜索。
+- 合集详情页与影视详情一致，采用沉浸式头部（背景图 + 海报 + 进度 + 简介），下方可按「全部 / 缺失 / 已入库」筛选成员。
+- 「合集中缺失的电影」= `collection_item.media_item_id IS NULL`，即 TMDB 有、本地媒体库没有的片。
+- **已有合集没显示？** 合集归属只在元数据扫描时写入，而扫描默认按 `metadata.refreshDays` 跳过近期已同步的电影——升级前就同步完的存量电影不会被回填。迁移 012 新增 `collection_checked_at`，用影视库「电影合集」标签里的「从本地电影补齐」（`POST /api/movie-collections/sync` → `collection.sync` 任务）逐部按 TMDB ID 检查 `belongs_to_collection` 并拉取成员；之后用「拉取合集成员」保持最新。
 
 ### 4) 影视详情（沉浸式）
 
@@ -590,9 +597,9 @@ docker compose start panhub
 
 ### 4.1) 在线影音库（TMDB + 豆瓣）
 
-- 侧边栏「在线影音库」（`/online`）：从 TMDB 与豆瓣拉取热门影视，附筛选条件。
-  - TMDB：电影 / 剧集 × 本周热门 / 正在上映 / 高分 / 即将上映等分类，地区、年份、排序（热度 / 评分 / 上映日期）。
-  - 豆瓣：热门 / 最新 / 高分 / 冷门佳片等标签（非官方 JSON 接口，可能限流或变更）。
+- 侧边栏「在线影音库」（`/online`）：从 TMDB 与豆瓣拉取热门影视，采用「类型 / 排序 / 风格 / 地区 / 年代」多行标签筛选。
+  - TMDB：风格 → `with_genres`（剧集 genre id 与电影不同）、地区 → `with_origin_country`（`CN|HK|TW` 这类聚合值用 `|` 表示 OR）、年代 → `primary_release_date` / `first_air_date` 区间、排序 → `sort_by`，「近期热度」走 `/trending/{type}/week`；所有筛选都真实落到 TMDB 请求，不做前端假筛选。
+  - 豆瓣：非官方 JSON 接口**只支持单个 tag**，因此风格 / 地区 / 年代三个维度共用一个 tag（显式 tag 优先，否则按年代 > 地区 > 风格取最具体的），不拼豆瓣不存在的组合标签。
 - 顶部搜索框直接搜 TMDB（电影 / 剧集），结果标注「已入库 / TMDB」，点进详情即可添加。
 - 豆瓣条目没有 TMDB ID，点击跳豆瓣原页面，**不伪装成可入库**。
 - 豆瓣封面有防盗链，后端提供白名单图片代理 `/api/discover/douban-image`（仅允许 `img*.doubanio.com` / `img*.douban.com`，其它域名直接拒绝，避免被当 SSRF 跳板）。
@@ -627,7 +634,8 @@ docker compose start panhub
 ### 6) 网盘管理（多账号 + 引导式添加）
 
 - **同一网盘可添加多个账号**（迁移 010/011）：`cloud_account` 新增 `is_default` / `movie_path` / `tv_path`。原表 `name` 有唯一约束且被 `transfer` 外键引用，无法直接重建，因此 `name` 自动追加序号（`UC测试`、`UC测试 #2`），界面展示 `nickname`。
-- **引导式添加**：点「添加网盘账号」→ 第一步选网盘类型（标注「可转存 / 仅保存凭据」）→ 第二步填账号备注、凭据、电影与剧集转存路径。每个网盘第一个账号自动成为默认，可随时「设为默认」。
+- **引导式添加**：点「添加网盘账号」→ 第一步选网盘类型（标注「可转存 / 仅保存凭据」）→ 第二步先填 Cookie，点「链接」读取网盘目录，再从目录里选择已有文件夹或直接新建文件夹，分别设为电影 / 剧集转存路径。每个网盘第一个账号自动成为默认，可随时「设为默认」。
+- **连接前凭据不落库**：`/api/cloud/connect`、`/api/cloud/browse-credential`、`/api/cloud/mkdir-credential` 的 Cookie 只走 POST 请求体，不进 URL、不写日志、不写数据库；账号保存时才加密入库。目录层级由前端维护面包屑栈（夸克不返回父路径回溯），新建同名文件夹会复用已有 fid。
 - **电影 / 剧集可分别设置转存路径**：`movie_path` / `tv_path`，留空回退到全局 `quark.targetPath`（默认 `/PanHub`）。添加入库时按媒体类型取对应路径（`resolveAccountPath`），预览与实际执行使用同一份解析结果。
 - 支持 UC / 115 / 123 / 光鸭 / 天翼 的凭据管理（加密存储）。
 - **能力如实声明**：只有夸克 `capabilities.transfer = true`；其余网盘的浏览/建目录/转存调用会返回 `NOT_IMPLEMENTED`，界面按钮不给出「点了才知道不行」的假象。

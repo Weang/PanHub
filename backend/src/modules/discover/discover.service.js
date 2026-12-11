@@ -72,28 +72,132 @@ const TV_CATEGORIES = [
   { value: 'airing_today', label: '今日播出' },
 ];
 
+/**
+ * 标签式分类（对齐「类型 / 排序 / 风格 / 地区 / 年代」多行筛选）。
+ * - TMDB 用真实 genre id / ISO 国家码 / 日期区间，不做假筛选；
+ * - 豆瓣只支持单个 tag，因此每项同时给出 tag，前端在豆瓣源下改传 tag。
+ */
+const GENRES = {
+  movie: [
+    { value: '35', label: '喜剧', tag: '喜剧' },
+    { value: '10749', label: '爱情', tag: '爱情' },
+    { value: '28', label: '动作', tag: '动作' },
+    { value: '878', label: '科幻', tag: '科幻' },
+    { value: '16', label: '动画', tag: '动画' },
+    { value: '9648', label: '悬疑', tag: '悬疑' },
+    { value: '80', label: '犯罪', tag: '犯罪' },
+    { value: '53', label: '惊悚', tag: '惊悚' },
+    { value: '12', label: '冒险', tag: '冒险' },
+    { value: '10402', label: '音乐', tag: '音乐' },
+    { value: '36', label: '历史', tag: '历史' },
+    { value: '14', label: '奇幻', tag: '奇幻' },
+    { value: '27', label: '恐怖', tag: '恐怖' },
+    { value: '10752', label: '战争', tag: '战争' },
+    { value: '99', label: '纪录片', tag: '纪录片' },
+    { value: '18', label: '剧情', tag: '剧情' },
+    { value: '10751', label: '家庭', tag: '家庭' },
+    { value: '37', label: '西部', tag: '西部' },
+  ],
+  tv: [
+    { value: '35', label: '喜剧', tag: '喜剧' },
+    { value: '10749', label: '爱情', tag: '爱情' },
+    { value: '10759', label: '动作', tag: '动作' },
+    { value: '10765', label: '科幻', tag: '科幻' },
+    { value: '16', label: '动画', tag: '动画' },
+    { value: '9648', label: '悬疑', tag: '悬疑' },
+    { value: '80', label: '犯罪', tag: '犯罪' },
+    { value: '53', label: '惊悚', tag: '惊悚' },
+    { value: '18', label: '剧情', tag: '剧情' },
+    { value: '99', label: '纪录片', tag: '纪录片' },
+    { value: '10768', label: '战争', tag: '战争' },
+    { value: '10751', label: '家庭', tag: '家庭' },
+    { value: '37', label: '西部', tag: '西部' },
+  ],
+};
+
+/**
+ * 豆瓣源的风格标签：豆瓣 tag 覆盖面比 TMDB genre 广（武侠、传记、古装等没有对应 genre id），
+ * 因此单独给一份完整清单，仅用于豆瓣，不伪装成 TMDB genre。
+ */
+const DOUBAN_GENRE_TAGS = [
+  '喜剧', '爱情', '动作', '科幻', '动画', '悬疑', '犯罪', '惊悚', '冒险', '音乐', '历史', '奇幻',
+  '恐怖', '战争', '传记', '歌舞', '武侠', '灾难', '西部', '纪录片', '短片', '家庭', '运动', '古装',
+];
+
+// with_origin_country 用 | 表示 OR，因此「华语 / 欧美」这类聚合标签可直接映射到真实国家码
+const REGIONS = [
+  { value: 'CN|HK|TW', label: '华语', tag: '华语' },
+  { value: 'US|GB|FR|DE|IT|ES|CA|AU|IE|SE|DK', label: '欧美', tag: '欧美' },
+  { value: 'KR', label: '韩国', tag: '韩国' },
+  { value: 'JP', label: '日本', tag: '日本' },
+  { value: 'CN', label: '中国大陆', tag: '中国大陆' },
+  { value: 'US', label: '美国', tag: '美国' },
+  { value: 'HK', label: '中国香港', tag: '中国香港' },
+  { value: 'TW', label: '中国台湾', tag: '中国台湾' },
+  { value: 'GB', label: '英国', tag: '英国' },
+  { value: 'FR', label: '法国', tag: '法国' },
+  { value: 'DE', label: '德国', tag: '德国' },
+  { value: 'IT', label: '意大利', tag: '意大利' },
+  { value: 'ES', label: '西班牙', tag: '西班牙' },
+  { value: 'IN', label: '印度', tag: '印度' },
+  { value: 'TH', label: '泰国', tag: '泰国' },
+  { value: 'RU', label: '俄罗斯', tag: '俄罗斯' },
+  { value: 'CA', label: '加拿大', tag: '加拿大' },
+  { value: 'AU', label: '澳大利亚', tag: '澳大利亚' },
+  { value: 'IE', label: '爱尔兰', tag: '爱尔兰' },
+  { value: 'SE', label: '瑞典', tag: '瑞典' },
+  { value: 'BR', label: '巴西', tag: '巴西' },
+  { value: 'DK', label: '丹麦', tag: '丹麦' },
+];
+
+const SORTS = [
+  { value: 'popularity.desc', label: '综合排序' },
+  { value: 'release.desc', label: '首播时间' },
+  { value: 'trending', label: '近期热度' },
+  { value: 'vote_average.desc', label: '高分优先' },
+];
+
+const DECADES = [
+  { value: '2026', label: '2026', tag: '2026', from: 2026, to: 2026 },
+  { value: '2025', label: '2025', tag: '2025', from: 2025, to: 2025 },
+  { value: '2024', label: '2024', tag: '2024', from: 2024, to: 2024 },
+  { value: '2023', label: '2023', tag: '2023', from: 2023, to: 2023 },
+  { value: '2022', label: '2022', tag: '2022', from: 2022, to: 2022 },
+  { value: '2021', label: '2021', tag: '2021', from: 2021, to: 2021 },
+  { value: '2020s', label: '2020年代', tag: '2020年代', from: 2020, to: 2029 },
+  { value: '2010s', label: '2010年代', tag: '2010年代', from: 2010, to: 2019 },
+  { value: '2000s', label: '2000年代', tag: '2000年代', from: 2000, to: 2009 },
+  { value: '1990s', label: '90年代', tag: '90年代', from: 1990, to: 1999 },
+  { value: '1980s', label: '80年代', tag: '80年代', from: 1980, to: 1989 },
+  { value: '1970s', label: '70年代', tag: '70年代', from: 1970, to: 1979 },
+  { value: '1960s', label: '60年代', tag: '60年代', from: 1960, to: 1969 },
+];
+
+export function decadeInfo(value) {
+  return DECADES.find((item) => item.value === String(value || '')) || null;
+}
+
 export function discoverOptions() {
   return {
+    sources: [
+      { value: 'tmdb', label: 'TMDB' },
+      { value: 'douban', label: '豆瓣' },
+    ],
+    types: [
+      { value: 'movie', label: '电影' },
+      { value: 'tv', label: '电视剧' },
+    ],
+    sorts: SORTS,
+    genres: GENRES,
+    doubanGenres: DOUBAN_GENRE_TAGS,
+    regions: REGIONS,
+    decades: DECADES,
+    // 兼容旧版下拉筛选的键
     tmdb: { movie: MOVIE_CATEGORIES, tv: TV_CATEGORIES },
     douban: {
       movie: ['热门', '最新', '经典', '豆瓣高分', '冷门佳片', '华语', '欧美', '韩国', '日本', '动作', '喜剧', '爱情', '科幻', '悬疑', '恐怖', '治愈'],
       tv: ['热门', '美剧', '英剧', '韩剧', '日剧', '国产剧', '港剧', '日本动画', '综艺', '纪录片'],
     },
-    regions: [
-      { value: 'CN', label: '中国' },
-      { value: 'US', label: '美国' },
-      { value: 'JP', label: '日本' },
-      { value: 'KR', label: '韩国' },
-      { value: 'GB', label: '英国' },
-      { value: 'FR', label: '法国' },
-      { value: 'HK', label: '中国香港' },
-      { value: 'TW', label: '中国台湾' },
-    ],
-    sorts: [
-      { value: 'popularity.desc', label: '按热度' },
-      { value: 'vote_average.desc', label: '按评分' },
-      { value: 'primary_release_date.desc', label: '按上映时间' },
-    ],
   };
 }
 
@@ -116,40 +220,58 @@ function tmdbItem(adapter, raw, type) {
   };
 }
 
-async function fetchTmdbList(adapter, { type = 'movie', category = 'trending', page = 1, genre = null, year = null, region = null, sort = null }) {
+/** 排序值 → TMDB /discover 的 sort_by（不同端点字段名不同） */
+function resolveSortBy(sort, isTv) {
+  if (sort === 'release.desc') return isTv ? 'first_air_date.desc' : 'primary_release_date.desc';
+  if (sort === 'vote_average.desc') return 'vote_average.desc';
+  return 'popularity.desc';
+}
+
+async function fetchTmdbList(adapter, { type = 'movie', category = 'trending', page = 1, genre = null, year = null, yearFrom = null, yearTo = null, region = null, sort = null }) {
   const isTv = type === 'tv';
   const lang = adapter.language;
 
-  if (category === 'trending') {
+  // 有筛选条件时必须走 /discover，固定端点不接受这些参数
+  const hasFilters = Boolean(genre || year || yearFrom || region);
+
+  // 「近期热度」= TMDB 近一周 trending 榜单（无其它筛选时）
+  if (!hasFilters && sort === 'trending') {
     const data = await adapter.get(`/trending/${type}/week`, { language: lang, page });
     return { results: data?.results || [], totalPages: data?.total_pages || 1, total: data?.total_results || 0 };
   }
 
-  const fixed = {
-    popular: `/${type}/popular`,
-    top_rated: `/${type}/top_rated`,
-    now_playing: '/movie/now_playing',
-    upcoming: '/movie/upcoming',
-    on_the_air: '/tv/on_the_air',
-    airing_today: '/tv/airing_today',
-  }[category];
-
-  // 有筛选条件时必须走 /discover，固定端点不接受这些参数
-  const hasFilters = Boolean(genre || year || region || sort);
-  if (fixed && !hasFilters) {
-    const data = await adapter.get(fixed, { language: lang, page });
-    return { results: data?.results || [], totalPages: data?.total_pages || 1, total: data?.total_results || 0 };
+  // 兼容旧调用：未传 sort 且无筛选时，按 category 走固定榜单端点
+  if (!hasFilters && !sort) {
+    if (category === 'trending') {
+      const data = await adapter.get(`/trending/${type}/week`, { language: lang, page });
+      return { results: data?.results || [], totalPages: data?.total_pages || 1, total: data?.total_results || 0 };
+    }
+    const fixed = {
+      popular: `/${type}/popular`,
+      top_rated: `/${type}/top_rated`,
+      now_playing: '/movie/now_playing',
+      upcoming: '/movie/upcoming',
+      on_the_air: '/tv/on_the_air',
+      airing_today: '/tv/airing_today',
+    }[category];
+    if (fixed) {
+      const data = await adapter.get(fixed, { language: lang, page });
+      return { results: data?.results || [], totalPages: data?.total_pages || 1, total: data?.total_results || 0 };
+    }
   }
 
   const params = {
     language: lang,
     page,
-    sort_by: sort || (category === 'top_rated' ? 'vote_average.desc' : 'popularity.desc'),
+    sort_by: resolveSortBy(sort, isTv),
     include_adult: 'false',
   };
-  if (category === 'top_rated') params['vote_count.gte'] = 200;
+  if (sort === 'vote_average.desc' || category === 'top_rated') params['vote_count.gte'] = 200;
   if (genre) params.with_genres = genre;
   if (region) params.with_origin_country = region;
+  const dateField = isTv ? 'first_air_date' : 'primary_release_date';
+  if (yearFrom) params[`${dateField}.gte`] = `${yearFrom}-01-01`;
+  if (yearTo) params[`${dateField}.lte`] = `${yearTo}-12-31`;
   if (year) {
     if (isTv) params.first_air_date_year = year;
     else params.primary_release_year = year;
@@ -221,6 +343,31 @@ async function fetchDouban({ type = 'movie', tag = '热门', page = 1, pageSize 
 
 /* ---------------- 对外接口 ---------------- */
 
+/**
+ * 豆瓣只支持单个 tag，且标签本身已包含「风格 / 地区 / 年代」语义。
+ * 标签面板里可同时选中多个维度时，优先取最具体的（年代 > 地区 > 风格），
+ * 避免拼出一个豆瓣根本不存在的组合 tag 返回空列表。
+ */
+function resolveDoubanTag(query) {
+  // 标签面板在豆瓣源下共用单个 tag 状态，显式传入时优先采用
+  const explicit = String(query.tag || '').trim();
+  if (explicit && explicit !== '热门') return explicit;
+  const decade = decadeInfo(query.decade);
+  if (decade) return decade.tag;
+  if (query.region) {
+    const region = REGIONS.find((item) => item.value === String(query.region));
+    if (region) return region.tag;
+    if (!/^[A-Z|]+$/.test(String(query.region))) return String(query.region);
+  }
+  if (query.genre) {
+    const pool = GENRES[String(query.type || 'movie') === 'tv' ? 'tv' : 'movie'] || [];
+    const genre = pool.find((item) => item.value === String(query.genre));
+    if (genre) return genre.tag;
+    if (!/^\d+$/.test(String(query.genre))) return String(query.genre);
+  }
+  return explicit || '热门';
+}
+
 export async function feed(query = {}) {
   const source = String(query.source || 'tmdb');
   const type = String(query.type || 'movie') === 'tv' ? 'tv' : 'movie';
@@ -229,7 +376,7 @@ export async function feed(query = {}) {
   if (source === 'douban') {
     return fetchDouban({
       type,
-      tag: String(query.tag || '热门'),
+      tag: resolveDoubanTag({ ...query, type }),
       page,
       pageSize: Math.min(Math.max(Number(query.pageSize) || 20, 1), 50),
     });
@@ -237,12 +384,15 @@ export async function feed(query = {}) {
 
   const adapter = requireTmdb();
   const category = String(query.category || 'trending');
+  const decade = decadeInfo(query.decade);
   const data = await fetchTmdbList(adapter, {
     type,
     category,
     page,
     genre: query.genre ? String(query.genre) : null,
     year: query.year ? Number(query.year) : null,
+    yearFrom: decade ? decade.from : null,
+    yearTo: decade ? decade.to : null,
     region: query.region ? String(query.region) : null,
     sort: query.sort ? String(query.sort) : null,
   });

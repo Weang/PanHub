@@ -26,6 +26,30 @@ export function getCollection(id) {
   return getDb().prepare('SELECT * FROM collection WHERE id = ?').get(Number(id)) || null;
 }
 
+/**
+ * 需要补齐「是否属于 TMDB 合集」的本地电影。
+ * 只认在库的 movie/series 级来源，避免把已被媒体库删除的孤儿条目算进来。
+ * force=true 时忽略检查标记，全量重扫。
+ */
+export function listMoviesForCollectionCheck({ force = false, limit = null } = {}) {
+  const sql = `SELECT mi.id, mi.tmdb_id, mi.title
+     FROM media_item mi
+     WHERE mi.type = 'movie'
+       AND mi.tmdb_id IS NOT NULL AND mi.tmdb_id <> ''
+       AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id AND s.item_type IN ('movie', 'series'))
+       ${force ? '' : 'AND mi.collection_checked_at IS NULL'}
+     ORDER BY mi.id ASC
+     ${limit ? 'LIMIT @limit' : ''}`;
+  return limit ? getDb().prepare(sql).all({ limit }) : getDb().prepare(sql).all();
+}
+
+/** 标记某部电影已完成合集归属检查（无论是否属于合集） */
+export function markCollectionChecked(mediaItemId, at = new Date().toISOString()) {
+  return getDb()
+    .prepare('UPDATE media_item SET collection_checked_at = ? WHERE id = ?')
+    .run(at, Number(mediaItemId)).changes;
+}
+
 export function listCollections({ q = null, page = 1, pageSize = 24, onlyMissing = false } = {}) {
   const db = getDb();
   const params = {};

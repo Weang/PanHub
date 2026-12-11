@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { getDb } from '../../database/client.js';
 import * as repo from './collection.repository.js';
 import { requireTmdb } from '../metadata/metadata.service.js';
@@ -158,8 +159,10 @@ export async function refreshCollection(tmdbCollectionId) {
  * 合集成员详情按需（打开合集页）再拉，避免扫描时打满 TMDB。
  */
 export function attachMovieCollection(db, mediaItemId, belongsToCollection, imageUrl) {
+  const checkedAt = new Date().toISOString();
   if (!belongsToCollection || !belongsToCollection.id) {
-    db.prepare('UPDATE media_item SET tmdb_collection_id = NULL WHERE id = ?').run(Number(mediaItemId));
+    db.prepare('UPDATE media_item SET tmdb_collection_id = NULL, collection_checked_at = ? WHERE id = ?')
+      .run(checkedAt, Number(mediaItemId));
     return null;
   }
   const collection = repo.upsertCollection(db, {
@@ -172,8 +175,9 @@ export function attachMovieCollection(db, mediaItemId, belongsToCollection, imag
     itemCount: 0,
     fetchedAt: null,
   });
-  db.prepare('UPDATE media_item SET tmdb_collection_id = ? WHERE id = ?').run(
+  db.prepare('UPDATE media_item SET tmdb_collection_id = ?, collection_checked_at = ? WHERE id = ?').run(
     String(belongsToCollection.id),
+    checkedAt,
     Number(mediaItemId),
   );
   // 只补一条成员记录，绝不能整体替换——合集全量成员要等合集页拉 TMDB 时才写，
@@ -202,8 +206,84 @@ export function attachMovieCollection(db, mediaItemId, belongsToCollection, imag
   return collection;
 }
 
+/**
+ * 扫描本地电影，补齐「是否属于 TMDB 合集」的归属。
+ *
+ * 背景：合集归属只在元数据扫描里写入，而元数据扫描按 refreshDays 跳过已同步条目，
+ * 存量电影（尤其是合集功能上线前就同步完的）永远不会被回填，导致合集列表为空。
+ * 这里直接按 tmdb_id 逐部向 TMDB 取 belongs_to_collection，不依赖 tmdb_last_synced_at。
+ *
+ * - 只处理 collection_checked_at IS NULL 的电影；force=true 时全量重扫。
+ * - 逐条请求 + 间隔，避免触发 TMDB 限流；支持取消与进度上报。
+ */
+export async function reconcileMovieCollections(ctx, { force = false } = {}) {
+  const { adapter } = requireTmdb();
+  const db = getDb();
+  const movies = repo.listMoviesForCollectionCheck({ force });
+  const summary = {
+    scanned: movies.length,
+    attached: 0,
+    withoutCollection: 0,
+    failed: 0,
+    collections: 0,
+    failures: [],
+  };
+  ctx?.log?.('info', `开始补齐合集归属：待检查 ${movies.length} 部电影${force ? '（全量重扫）' : ''}`);
+  if (!movies.length) {
+    ctx?.update?.({ progress: 100, step: '没有需要检查的电影' });
+    return summary;
+  }
+
+  const discovered = new Set();
+  for (let index = 0; index < movies.length; index += 1) {
+    ctx?.throwIfCancelled?.();
+    const movie = movies[index];
+    try {
+      const detail = await adapter.getMovie(movie.tmdb_id);
+      const belongs = detail?.belongs_to_collection || null;
+      const collection = attachMovieCollection(db, movie.id, belongs, (path, size) => adapter.imageUrl(path, size));
+      if (collection) {
+        discovered.add(String(belongs.id));
+        summary.attached += 1;
+      } else {
+        summary.withoutCollection += 1;
+      }
+    } catch (error) {
+      summary.failed += 1;
+      if (summary.failures.length < 20) summary.failures.push({ title: movie.title, message: error.message });
+      ctx?.log?.('warn', `合集归属检查失败：${movie.title} —— ${error.message}`);
+    }
+    if (index % 10 === 0 || index === movies.length - 1) {
+      ctx?.update?.({
+        progress: Math.round(((index + 1) / movies.length) * 60),
+        step: `检查合集归属：${index + 1}/${movies.length}`,
+      });
+    }
+    // 轻量节流：TMDB 对高频请求有风控，逐条之间留一点间隔
+    if (index < movies.length - 1) await delay(120);
+  }
+
+  summary.collections = discovered.size;
+  // 把新写入的单条成员按 tmdb_id 回填到本地电影，缺失判定才准确
+  repo.relinkAllCollections(db);
+  ctx?.log?.('info', `归属补齐完成：属于合集 ${summary.attached} 部，独立电影 ${summary.withoutCollection} 部，涉及 ${discovered.size} 个合集，失败 ${summary.failed} 部`);
+  return summary;
+}
+
+/**
+ * 一步到位：先补齐本地电影的合集归属，再把每个合集的完整成员从 TMDB 拉下来。
+ * 供「从本地电影补齐合集」按钮使用——原来只刷新已存在合集，空表时点了没效果。
+ */
+export async function syncCollectionsFromLibrary(ctx, { force = false } = {}) {
+  const reconcile = await reconcileMovieCollections(ctx, { force });
+  ctx?.update?.({ progress: 62, step: '拉取合集完整成员' });
+  const refreshed = await refreshAllCollections(ctx, { progressFrom: 62, progressTo: 98 });
+  ctx?.update?.({ progress: 100, step: '完成' });
+  return { ...reconcile, ...refreshed };
+}
+
 /** 刷新全部「成员数缺失」的合集（手动触发，逐条，可中断） */
-export async function refreshAllCollections(ctx) {
+export async function refreshAllCollections(ctx, { progressFrom = 0, progressTo = 96 } = {}) {
   const db = getDb();
   const rows = db.prepare('SELECT id, tmdb_collection_id, name FROM collection ORDER BY id ASC').all();
   ctx?.log?.('info', `开始刷新 ${rows.length} 个合集`);
@@ -222,9 +302,10 @@ export async function refreshAllCollections(ctx) {
       ctx?.log?.('warn', `合集刷新失败：${row.name} —— ${error.message}`);
     }
     ctx?.update?.({
-      progress: Math.round(((index + 1) / Math.max(rows.length, 1)) * 96),
+      progress: progressFrom + Math.round(((index + 1) / Math.max(rows.length, 1)) * (progressTo - progressFrom)),
       step: `刷新合集：${row.name}（${index + 1}/${rows.length}）`,
     });
   }
-  return { total: rows.length, ok, failed, failures: failures.slice(0, 20) };
+  if (!rows.length) ctx?.update?.({ progress: progressTo, step: '没有需要刷新的合集' });
+  return { total: rows.length, ok, failed, failures: failures.slice(0, 20), refreshed: ok };
 }

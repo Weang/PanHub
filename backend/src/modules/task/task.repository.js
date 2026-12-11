@@ -20,6 +20,7 @@ export const TASK_TYPE_LABELS = {
   'follow.supplement': '手动补集',
   'follow.confirm': '补集入库确认',
   'collection.refresh': '电影合集刷新',
+  'collection.sync': '从本地电影补齐合集',
   'ingest.run': '添加入库',
 };
 

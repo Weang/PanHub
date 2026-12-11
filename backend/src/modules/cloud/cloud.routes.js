@@ -2,11 +2,13 @@ import { Router } from 'express';
 import {
   browseDir,
   browseProviderDir,
+  connectWithCookie,
   createCloudAccount,
   deleteCloudAccount,
   ensureDirPath,
   listAccounts,
   listProviderTypes,
+  makeDirWithCookie,
   refreshCloudAccount,
   setDefaultCloudAccount,
   syncProviderAccount,
@@ -83,6 +85,36 @@ router.get('/browse', async (req, res) => {
     pageSize: req.query.pageSize,
   };
   ok(res, provider === 'quark' && !req.query.provider ? await browseDir(params) : await browseProviderDir(params));
+});
+
+/**
+ * 添加账号流程：用尚未保存的临时 Cookie 连接网盘并列出目录。
+ * 凭据通过请求体传递，不进 URL、不写日志、不落库。
+ */
+router.post('/connect', async (req, res) => {
+  ok(res, await connectWithCookie({
+    cookie: req.body?.credential ?? req.body?.cookie,
+    pdirFid: req.body?.pdirFid ? String(req.body.pdirFid) : '0',
+  }));
+});
+
+/** 添加账号流程：用临时 Cookie 列指定目录（连接成功后的翻页/下钻） */
+router.post('/browse-credential', async (req, res) => {
+  ok(res, await browseDir({
+    pdirFid: req.body?.pdirFid ? String(req.body.pdirFid) : '0',
+    page: req.body?.page,
+    pageSize: req.body?.pageSize,
+    cookieOverride: String(req.body?.credential ?? req.body?.cookie ?? '').trim(),
+  }));
+});
+
+/** 添加账号流程：用临时 Cookie 在当前目录下新建文件夹 */
+router.post('/mkdir-credential', async (req, res) => {
+  ok(res, await makeDirWithCookie({
+    cookie: req.body?.credential ?? req.body?.cookie,
+    parentFid: req.body?.parentFid ? String(req.body.parentFid) : '0',
+    name: req.body?.name,
+  }));
 });
 
 /** 按路径创建目录（已存在则复用）；仅夸克实现了 mkdir */

@@ -201,6 +201,31 @@ export function createMockTmdb(options = {}) {
       return;
     }
 
+    // 在线影音库分类：/discover 与 /trending，用于验证筛选参数确实落到 TMDB 请求
+    if (pathname === '/discover/movie' || pathname === '/discover/tv' || /^\/trending\/(movie|tv)\/week$/.test(pathname)) {
+      const pool = pathname.endsWith('movie') || pathname.includes('/movie') ? Object.values(MOVIES) : Object.values(TV);
+      const genre = url.searchParams.get('with_genres');
+      const region = url.searchParams.get('with_origin_country');
+      const results = pool
+        .filter((item) => {
+          if (!genre) return true;
+          return (item.genres || []).some((g) => String(g.id) === String(genre));
+        })
+        .map((item) => ({
+          id: item.id,
+          title: item.title,
+          name: item.name,
+          poster_path: item.poster_path,
+          release_date: item.release_date,
+          first_air_date: item.first_air_date,
+          vote_average: item.vote_average,
+          popularity: 50,
+          _debugRegion: region,
+        }));
+      json(res, 200, { page: 1, results, total_results: results.length, total_pages: 1 });
+      return;
+    }
+
     let match = pathname.match(/^\/movie\/(\d+)$/);
     if (match) {
       const movie = MOVIES[Number(match[1])];

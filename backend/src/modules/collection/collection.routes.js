@@ -27,6 +27,17 @@ router.post('/refresh', (req, res) => {
   res.json({ ok: true, data: { task, deduplicated } });
 });
 
+/** 扫描本地电影补齐合集归属并拉取成员（后台任务，force=true 全量重扫） */
+router.post('/sync', (req, res) => {
+  const force = req.body?.force === true || req.body?.force === 'true';
+  const { task, deduplicated } = taskQueue.enqueue({
+    type: 'collection.sync',
+    payload: { force },
+    dedupeKey: 'collection.sync',
+  });
+  res.json({ ok: true, data: { task, deduplicated } });
+});
+
 router.get('/:id', (req, res) => {
   res.json({ ok: true, data: service.getCollectionDetail(req.params.id) });
 });

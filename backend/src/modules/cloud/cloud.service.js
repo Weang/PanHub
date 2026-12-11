@@ -214,8 +214,10 @@ export function resolveAccountPath(provider = 'quark', mediaType = null) {
 }
 
 /** 目录浏览：返回当前目录内容，前端维护路径栈（夸克不提供父路径回溯） */
-export async function browseDir({ pdirFid = '0', page = 1, pageSize = 100 } = {}) {
-  const adapter = requireQuarkAdapter();
+export async function browseDir({ pdirFid = '0', page = 1, pageSize = 100, cookieOverride } = {}) {
+  // 添加账号流程里还没保存凭据：用本次填写的临时 Cookie 建一个临时适配器
+  const adapter = cookieOverride !== undefined ? quarkAdapter(cookieOverride) : requireQuarkAdapter();
+  if (!adapter.configured) throw Errors.validation('请填写 Cookie 后再连接');
   const listing = await adapter.listDir({ pdirFid: String(pdirFid || '0'), page, pageSize });
   return {
     pdirFid: String(pdirFid || '0'),
@@ -225,6 +227,43 @@ export async function browseDir({ pdirFid = '0', page = 1, pageSize = 100 } = {}
     total: listing.total,
     fileCount: listing.items.filter((item) => !item.isDir).length,
   };
+}
+
+/**
+ * 用临时 Cookie 连接网盘并校验登录态，返回账号画像 + 根目录内容。
+ * 凭据只走请求体，绝不写日志、不落库（账号尚未保存）。
+ */
+export async function connectWithCookie({ cookie, pdirFid = '0' } = {}) {
+  const value = String(cookie || '').trim();
+  if (!value) throw Errors.validation('请先填写 Cookie');
+  const adapter = quarkAdapter(value);
+  const info = await adapter.getAccountInfo({ refresh: true });
+  const dir = await browseDir({ pdirFid, pageSize: 200, cookieOverride: value });
+  return {
+    account: {
+      nickname: info.nickname || null,
+      memberType: info.memberType || null,
+      quotaTotal: info.quotaTotal || null,
+      quotaUsed: info.quotaUsed || null,
+    },
+    ...dir,
+  };
+}
+
+/** 在指定父目录下创建（或复用）单个子目录，返回该目录的 fid 与名称 */
+export async function makeDirWithCookie({ cookie, parentFid = '0', name } = {}) {
+  const value = String(cookie || '').trim();
+  if (!value) throw Errors.validation('请先填写 Cookie');
+  const clean = String(name || '').trim();
+  if (!clean) throw Errors.validation('请填写文件夹名称');
+  if (/[\\/]/.test(clean)) throw Errors.validation('文件夹名称不能包含斜杠');
+  const adapter = quarkAdapter(value);
+  if (!adapter.configured) throw Errors.validation('请填写 Cookie 后再连接');
+  const listing = await adapter.listDir({ pdirFid: String(parentFid || '0'), pageSize: 200 });
+  const existing = listing.items.find((item) => item.isDir && item.name === clean);
+  if (existing) return { fid: existing.fid, name: existing.name, reused: true };
+  const created = await adapter.mkdir({ parentFid: String(parentFid || '0'), name: clean });
+  return { fid: created.fid, name: created.name, reused: false };
 }
 
 /** 在当前网盘里按路径创建（或复用）目录，返回末级 fid 与路径 */

@@ -13,7 +13,7 @@ import {
   runFollowRule,
   runSupplement,
 } from '../follow/follow.service.js';
-import { refreshAllCollections } from '../collection/collection.service.js';
+import { refreshAllCollections, syncCollectionsFromLibrary } from '../collection/collection.service.js';
 import { runIngest } from '../ingest/ingest.service.js';
 
 /** 注册任务处理器：所有耗时操作统一在任务队列中执行 */
@@ -125,6 +125,13 @@ export function registerTaskHandlers(queue = taskQueue) {
     ctx.update({ progress: 2, step: '读取合集列表' });
     const summary = await refreshAllCollections(ctx);
     ctx.update({ progress: 98, step: '完成' });
+    return summary;
+  });
+
+  // 电影合集：扫描本地电影补齐归属，再拉取完整成员（修复存量合集不显示）
+  queue.register('collection.sync', async (ctx) => {
+    ctx.update({ progress: 1, step: '读取本地电影' });
+    const summary = await syncCollectionsFromLibrary(ctx, { force: Boolean(ctx.payload?.force) });
     return summary;
   });
 
