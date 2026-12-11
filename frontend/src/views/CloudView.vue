@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="网盘管理" description="各网盘账号状态、目录浏览与转存记录。当前只有夸克支持真实转存。">
+    <PageHeader title="网盘管理" description="各网盘账号状态与转存记录。当前只有夸克支持真实转存。">
       <template #actions>
         <el-button size="small" :loading="refreshingAll" :icon="Refresh" @click="refreshAllAccounts">全部重新检测</el-button>
         <el-button size="small" type="primary" :icon="Plus" @click="openAddAccount">添加网盘账号</el-button>
@@ -264,46 +264,7 @@
       </div>
     </section>
 
-    <div class="ph-card" style="margin-bottom: 14px">
-      <div class="ph-card-head">
-        <span class="ph-card-title"><el-icon><Folder /></el-icon> 网盘目录</span>
-          <span class="ph-muted" style="font-size: 11.5px">只列出目录，用于确认转存目标位置</span>
-        </div>
-        <div class="ph-card-body">
-          <div class="breadcrumb">
-            <button type="button" class="crumb" @click="loadDir('0', [])">根目录</button>
-            <template v-for="(node, index) in crumbs" :key="node.fid">
-              <span class="sep">/</span>
-              <button type="button" class="crumb" @click="loadDir(node.fid, crumbs.slice(0, index + 1))">
-                {{ node.name }}
-              </button>
-            </template>
-          </div>
-          <div v-if="dirLoading" class="ph-muted" style="padding: 12px 0">加载中…</div>
-          <div v-else-if="!dirItems.length" class="ph-muted" style="padding: 12px 0">
-            该目录下没有子目录。
-          </div>
-          <div v-else class="dir-list">
-            <button
-              v-for="item in dirItems"
-              :key="item.fid"
-              type="button"
-              class="dir-item"
-              @click="loadDir(item.fid, [...crumbs, { fid: item.fid, name: item.name }])"
-            >
-              <el-icon><Folder /></el-icon>
-              <span>{{ item.name }}</span>
-              <el-icon class="arrow"><ArrowRight /></el-icon>
-            </button>
-          </div>
-          <div class="dir-hint">
-            当前路径：<code>{{ currentPath }}</code>
-            <el-button size="small" link type="primary" @click="setAsTarget">设为默认转存目录</el-button>
-          </div>
-        </div>
-      </div>
-
-      <div class="ph-card">
+    <div class="ph-card">
         <div class="ph-card-head">
           <span class="ph-card-title"><el-icon><Tickets /></el-icon> 转存记录</span>
           <div class="ph-row" style="gap: 8px">
@@ -319,12 +280,10 @@
         </div>
         <div class="ph-card-body" style="padding: 0">
           <el-table :data="transfers" style="width: 100%" :empty-text="transfersLoading ? '加载中…' : '还没有转存记录'">
-            <el-table-column label="资源" min-width="220">
+            <el-table-column label="整理后的文件 / 路径" min-width="280">
               <template #default="{ row }">
-                <div class="cell-title" @click="openDetail(row)">{{ row.shareTitle || row.resourceTitle || row.shareId }}</div>
-                <div class="ph-muted cell-sub">
-                  {{ row.sharePath || row.resourceCloudType || '夸克' }} → {{ row.targetPath || '-' }}
-                </div>
+                <div class="cell-title" @click="openDetail(row)">{{ finalName(row) }}</div>
+                <div class="ph-muted cell-sub">{{ finalPath(row) }}</div>
               </template>
             </el-table-column>
             <el-table-column label="状态" width="110">
@@ -389,7 +348,6 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
-  ArrowRight,
   CircleCheck,
   Cloudy,
   Folder,
@@ -507,21 +465,28 @@ const transfers = ref([]);
 const transfersLoading = ref(false);
 const statusFilter = ref('');
 
-const dirItems = ref([]);
-const dirLoading = ref(false);
-const crumbs = ref([]);
-
 const detailVisible = ref(false);
 const detail = ref(null);
-
-const currentPath = computed(() =>
-  crumbs.value.length ? `/${crumbs.value.map((item) => item.name).join('/')}` : '/',
-);
 
 const PROVIDER_LABELS = { quark: '夸克', uc: 'UC', 115: '115', 123: '123', guangya: '光鸭', tianyi: '天翼' };
 
 function providerLabel(provider) {
   return PROVIDER_LABELS[provider] || provider;
+}
+
+/** 整理后的文件名：优先 savedNames（转存扫描到的实际文件名） */
+function finalName(row) {
+  const names = row.savedNames || [];
+  return names[0] || row.shareTitle || row.resourceTitle || row.shareId || '—';
+}
+
+/** 整理后的完整路径：目标目录 + 文件名 */
+function finalPath(row) {
+  const name = finalName(row);
+  const base = String(row.targetPath || '').replace(/\/+$/, '');
+  if (!base) return name;
+  if (name.startsWith('/')) return name;
+  return `${base}/${name}`;
 }
 
 function statusText(status) {
@@ -806,34 +771,6 @@ async function loadTransfers() {
   }
 }
 
-async function loadDir(pdirFid, stack) {
-  dirLoading.value = true;
-  crumbs.value = stack;
-  try {
-    const result = await api.cloud.browse({ pdirFid, pageSize: 100 });
-    dirItems.value = result.items || [];
-  } catch (error) {
-    ElMessage.error(error.message);
-    dirItems.value = [];
-  } finally {
-    dirLoading.value = false;
-  }
-}
-
-async function setAsTarget() {
-  try {
-    const path = currentPath.value;
-    await ElMessageBox.confirm(`把默认转存目录设置为「${path}」？`, '确认', {
-      confirmButtonText: '设置',
-      cancelButtonText: '取消',
-    });
-    await api.settings.update({ 'quark.targetPath': path });
-    ElMessage.success(`默认转存目录已设为 ${path}`);
-  } catch (error) {
-    if (error !== 'cancel') ElMessage.error(error.message || '设置失败');
-  }
-}
-
 async function openDetail(row) {
   detailVisible.value = true;
   detail.value = null;
@@ -864,7 +801,7 @@ onMounted(async () => {
   } catch {
     /* 读取失败时用默认 /PanHub */
   }
-  await Promise.all([loadStats(), loadTransfers(), loadDir('0', [])]);
+  await Promise.all([loadStats(), loadTransfers()]);
 });
 </script>
 
@@ -1231,8 +1168,7 @@ onMounted(async () => {
   font-size: 12.5px;
   line-height: 1.7;
 }
-.notice-block code,
-.dir-hint code {
+.notice-block code {
   font-family: var(--ph-mono);
   background: var(--ph-panel-2);
   padding: 1px 5px;
@@ -1302,73 +1238,6 @@ onMounted(async () => {
 }
 .danger-text {
   color: var(--ph-danger);
-}
-.breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.crumb {
-  border: none;
-  background: transparent;
-  color: var(--ph-accent);
-  font-size: 12.5px;
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
-}
-.crumb:hover {
-  background: var(--ph-accent-soft);
-}
-.sep {
-  color: var(--ph-text-3);
-  font-size: 12px;
-}
-.dir-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 8px;
-}
-.dir-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 11px;
-  border: 1px solid var(--ph-border);
-  border-radius: 8px;
-  background: var(--ph-panel);
-  color: var(--ph-text);
-  font-size: 12.5px;
-  cursor: pointer;
-  text-align: left;
-  transition: all 0.15s ease;
-}
-.dir-item:hover {
-  border-color: var(--ph-accent);
-  background: var(--ph-accent-soft);
-}
-.dir-item span {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dir-item .arrow {
-  color: var(--ph-text-3);
-  font-size: 12px;
-}
-.dir-hint {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--ph-border);
-  font-size: 12px;
-  color: var(--ph-text-3);
 }
 .cell-title {
   font-size: 12.5px;

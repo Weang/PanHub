@@ -58,7 +58,7 @@ const routes = [
         path: 'missing',
         name: 'missing',
         component: () => import('../views/MissingView.vue'),
-        meta: { title: '缺失', crumb: ['影视库', '缺失'] },
+        meta: { title: '缺失媒体', crumb: ['影视库', '缺失媒体'] },
       },
       {
         // 电影合集已并入影视库 tab，保留旧链接重定向，避免书签/外部链接 404

@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="缺失" description="缺失剧集用 TMDB 完整剧集与播出日期对比入库情况；合集缺失列出 TMDB 合集里有、本地还没入库的影片。">
+    <PageHeader title="缺失媒体" description="缺失剧集用 TMDB 完整剧集与播出日期对比入库情况；合集缺失按合集展示还没收全的系列。">
       <template #actions>
         <el-button :loading="loading" @click="refresh">
           <el-icon><Refresh /></el-icon>
@@ -89,47 +89,25 @@
           </div>
           <div class="ph-card-body">
             <div v-if="loading" class="ph-muted" style="padding: 12px 0">加载中…</div>
-            <div v-else-if="items.length" class="missing-list">
-              <article v-for="item in items" :key="item.id" class="missing-row">
-                <div class="missing-poster" @click="$router.push(`/media/${item.id}`)">
-                  <img
-                    v-if="item.posterUrl && !brokenPosters[item.id]"
-                    :src="item.posterUrl"
-                    :alt="item.title"
-                    loading="lazy"
-                    @error="brokenPosters[item.id] = true"
-                  />
-                  <span v-else>{{ item.title.slice(0, 2) }}</span>
+            <div v-else-if="items.length" class="poster-grid">
+              <div v-for="item in items" :key="item.id" class="missing-poster-card" @click="$router.push(`/media/${item.id}`)">
+                <MediaPoster :item="posterOf(item)" />
+                <div class="missing-cover-info">
+                  <span class="ph-chip danger">缺 {{ item.missingEpisodes }} 集</span>
+                  <span v-if="item.missingSeasons" class="ph-chip warn">
+                    {{ item.missingSeasonNumbers.map((n) => (n === 0 ? '特别篇' : `S${String(n).padStart(2, '0')}`)).join(' / ') }}
+                  </span>
+                  <span class="ph-spacer" />
+                  <el-button size="small" link type="primary" @click.stop="openDetail(item)">看缺失</el-button>
                 </div>
-                <div class="missing-main">
-                  <div class="missing-title" @click="$router.push(`/media/${item.id}`)">
-                    {{ item.title }}
-                    <span class="ph-chip">{{ item.year || '年份未知' }}</span>
-                    <span v-if="item.inProduction" class="ph-chip accent">连载中</span>
-                    <span v-if="item.missingSeasons" class="ph-chip warn">
-                      {{ item.missingSeasonNumbers.map((n) => (n === 0 ? '特别篇' : `S${String(n).padStart(2, '0')}`)).join(' / ') }}
-                    </span>
-                  </div>
-                  <div class="missing-sub">
-                    已播出 {{ item.airedEpisodes }} 集 · 已入库 {{ item.availableEpisodes }} 集 ·
-                    缺失 <b class="danger">{{ item.missingEpisodes }}</b> 集
-                    <template v-if="item.nextEpisodeAirDate"> · 下一集 {{ item.nextEpisodeAirDate }}</template>
-                  </div>
-                  <div class="missing-progress">
-                    <el-progress
-                      :percentage="Math.round((item.completeness || 0) * 100)"
-                      :stroke-width="6"
-                      :status="item.missingEpisodes ? 'warning' : 'success'"
-                    />
-                  </div>
-                </div>
-                <div class="missing-actions">
-                  <el-button size="small" @click="openDetail(item)">查看缺失</el-button>
-                  <router-link :to="`/media/${item.id}`">
-                    <el-button size="small" type="primary" plain>剧集详情</el-button>
-                  </router-link>
-                </div>
-              </article>
+                <el-progress
+                  class="missing-cover-progress"
+                  :percentage="Math.round((item.completeness || 0) * 100)"
+                  :stroke-width="5"
+                  :show-text="false"
+                  :status="item.missingEpisodes ? 'warning' : 'success'"
+                />
+              </div>
             </div>
             <EmptyState
               v-else
@@ -159,7 +137,51 @@
           <span>从本地电影补齐合集</span>
         </el-button>
       </div>
-      <CollectionMissingView :key="collectionReloadKey" embedded />
+      <section class="ph-card" style="margin-top: 0">
+        <div class="ph-card-head">
+          <span class="ph-card-title"><el-icon><Grid /></el-icon>还没收全的合集</span>
+          <span class="ph-muted" style="font-size: 12px">共 {{ collectionTotal }} 个合集 · 点击查看合集详情</span>
+        </div>
+        <div class="ph-card-body">
+          <div v-if="collectionLoading && !collectionItems.length" class="ph-muted" style="padding: 12px 0">加载中…</div>
+          <div v-else-if="collectionItems.length" class="poster-grid">
+            <div
+              v-for="collection in collectionItems"
+              :key="collection.id"
+              class="collection-missing-card"
+              @click="$router.push(`/collections/${collection.id}`)"
+            >
+              <div class="collection-missing-cover">
+                <div class="collection-missing-fallback">{{ collection.name.slice(0, 2) }}</div>
+                <img
+                  v-if="collection.posterUrl"
+                  :src="collection.posterUrl"
+                  :alt="collection.name"
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                  @error="$event.target.style.display = 'none'"
+                />
+                <span class="collection-missing-badge">缺 {{ collection.missingCount }} 部</span>
+              </div>
+              <div class="collection-missing-meta">
+                <div class="collection-missing-title" :title="collection.name">{{ collection.name }}</div>
+                <div class="collection-missing-sub">{{ collection.ownedCount ?? 0 }} / {{ collection.itemCount }} 部已入库</div>
+              </div>
+            </div>
+          </div>
+          <EmptyState
+            v-else
+            :icon="CircleCheck"
+            title="没有缺失的合集"
+            description="所有合集都已收全，或还没有合集数据。可先「从本地电影补齐合集」。"
+          />
+          <div v-if="collectionItems.length" class="load-more">
+            <span v-if="collectionLoadingMore" class="ph-muted">加载中…</span>
+            <span v-else-if="collectionHasMore" class="ph-muted">继续下滑加载更多</span>
+            <span v-else class="ph-muted">已加载全部 {{ collectionTotal }} 个合集</span>
+          </div>
+        </div>
+      </section>
     </template>
 
     <el-drawer v-model="drawerVisible" :title="activeItem ? `${activeItem.title} · 缺失明细` : '缺失明细'" size="min(560px, 92vw)">
@@ -204,6 +226,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
   CircleCheck,
+  Grid,
   List,
   MagicStick,
   QuestionFilled,
@@ -215,7 +238,7 @@ import {
 import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
-import CollectionMissingView from './CollectionMissingView.vue';
+import MediaPoster from '../components/MediaPoster.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { episodeCode, fromNow } from '../utils/format.js';
@@ -225,8 +248,16 @@ const route = useRoute();
 const router = useRouter();
 
 const tab = ref(route.query.tab === 'collection' ? 'collection' : 'series');
-const collectionReloadKey = ref(0);
 const syncingCollections = ref(false);
+
+// 合集缺失（按合集展示）
+const collectionItems = ref([]);
+const collectionTotal = ref(0);
+const collectionPage = ref(1);
+const collectionPageSize = ref(24);
+const collectionLoading = ref(false);
+const collectionLoadingMore = ref(false);
+const collectionHasMore = computed(() => collectionItems.value.length < collectionTotal.value);
 
 const loading = ref(true);
 const loadingMore = ref(false);
@@ -249,7 +280,6 @@ const activeItem = ref(null);
 const detail = ref(null);
 const detailLoading = ref(false);
 const supplementing = ref(false);
-const brokenPosters = reactive({});
 
 const overallCompleteness = computed(() => {
   if (!overview.airedEpisodes) return '—';
@@ -264,8 +294,62 @@ function switchTab(next) {
 
 function refresh() {
   if (tab.value === 'series') load();
-  else collectionReloadKey.value += 1;
+  else loadCollections();
 }
+
+/** 缺失剧集 API 的 item 适配成 MediaPoster 需要的结构（与影视库同一封面组件） */
+function posterOf(item) {
+  return {
+    id: item.id,
+    title: item.title,
+    year: item.year,
+    type: 'series',
+    posterUrl: item.posterUrl,
+    seasonCount: item.seasonCount,
+    episodeCount: item.availableEpisodes,
+    missingEpisodeCount: item.missingEpisodes,
+  };
+}
+
+async function loadCollections({ append = false } = {}) {
+  if (append) collectionLoadingMore.value = true;
+  else collectionLoading.value = true;
+  try {
+    const result = await api.movieCollections.list({
+      onlyMissing: 'true',
+      page: collectionPage.value,
+      pageSize: collectionPageSize.value,
+    });
+    if (append) {
+      const seen = new Set(collectionItems.value.map((item) => item.id));
+      for (const item of result.items || []) if (!seen.has(item.id)) collectionItems.value.push(item);
+    } else {
+      collectionItems.value = result.items || [];
+    }
+    collectionTotal.value = result.total || 0;
+  } catch (error) {
+    ElMessage.error(error.message);
+    if (!append) {
+      collectionItems.value = [];
+      collectionTotal.value = 0;
+    }
+  } finally {
+    collectionLoading.value = false;
+    collectionLoadingMore.value = false;
+  }
+}
+
+function loadMoreCollections() {
+  if (collectionLoading.value || collectionLoadingMore.value || !collectionHasMore.value) return;
+  collectionPage.value += 1;
+  loadCollections({ append: true });
+}
+
+useInfiniteScroll({
+  loading: computed(() => tab.value === 'collection' && (collectionLoading.value || collectionLoadingMore.value)),
+  hasMore: computed(() => tab.value === 'collection' && collectionHasMore.value),
+  onLoadMore: loadMoreCollections,
+});
 
 async function syncCollections() {
   syncingCollections.value = true;
@@ -277,7 +361,8 @@ async function syncCollections() {
         : '已开始扫描本地电影并补齐合集归属，可在任务中心查看进度',
     );
     setTimeout(() => {
-      collectionReloadKey.value += 1;
+      collectionPage.value = 1;
+      loadCollections();
     }, 4000);
   } catch (error) {
     ElMessage.error(error.message);
@@ -398,6 +483,7 @@ watch(
   () => route.query.tab,
   (value) => {
     tab.value = value === 'collection' ? 'collection' : 'series';
+    if (tab.value === 'collection' && !collectionItems.value.length) loadCollections();
   },
 );
 
@@ -413,6 +499,7 @@ function scheduleRefresh() {
 
 onMounted(() => {
   load();
+  if (tab.value === 'collection') loadCollections();
   unsubscribe = onServerEvent((type) => {
     if (type === 'task.updated' || type === 'library.synced') scheduleRefresh();
   });
@@ -459,71 +546,83 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   padding: 14px 16px;
 }
-.missing-list {
-  display: flex;
-  flex-direction: column;
-}
-.missing-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--ph-border);
-}
-.missing-row:last-child {
-  border-bottom: none;
-}
-.missing-poster {
-  width: 46px;
-  height: 66px;
-  border-radius: 7px;
-  overflow: hidden;
-  background: var(--ph-panel-3);
-  flex: none;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ph-text-2);
+/* 缺失剧集：与影视库同一封面组件 + 缺集信息 */
+.missing-poster-card {
   cursor: pointer;
 }
-.missing-poster img {
+.missing-cover-info {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.missing-cover-progress {
+  margin-top: 6px;
+}
+
+/* 缺失合集：一个合集一张封面 */
+.collection-missing-card {
+  cursor: pointer;
+  border: 1px solid var(--ph-border);
+  border-radius: var(--ph-radius-sm);
+  overflow: hidden;
+  background: var(--ph-panel);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.collection-missing-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--ph-accent);
+  box-shadow: var(--ph-shadow);
+}
+.collection-missing-cover {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  background: linear-gradient(135deg, var(--ph-panel-3), var(--ph-panel-2));
+}
+.collection-missing-cover img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-.missing-main {
-  flex: 1;
-  min-width: 0;
-}
-.missing-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  flex-wrap: wrap;
-}
-.missing-title:hover {
-  color: var(--ph-accent);
-}
-.missing-sub {
-  font-size: 12px;
+.collection-missing-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  font-weight: 700;
   color: var(--ph-text-3);
-  margin-top: 4px;
 }
-.missing-sub .danger {
-  color: var(--ph-danger);
+.collection-missing-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: var(--ph-danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 2px 7px;
 }
-.missing-progress {
-  margin-top: 8px;
-  max-width: 320px;
+.collection-missing-meta {
+  padding: 9px 10px 10px;
+  color: var(--ph-text);
 }
-.missing-actions {
-  display: flex;
-  gap: 8px;
-  flex: none;
+.collection-missing-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.collection-missing-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--ph-text-3);
 }
 .load-more {
   display: flex;
@@ -573,13 +672,5 @@ onBeforeUnmount(() => {
 .missing-episode .date {
   color: var(--ph-text-3);
   flex: none;
-}
-@media (max-width: 900px) {
-  .missing-actions {
-    flex-direction: column;
-  }
-  .missing-progress {
-    max-width: 100%;
-  }
 }
 </style>
