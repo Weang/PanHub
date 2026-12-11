@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { createTransfers, listTransfers, getTransferDetail, stats } from './transfer.service.js';
 import { taskQueue } from '../task/task.queue.js';
-import { getSetting } from '../settings/settings.service.js';
 import { ok } from '../../utils/respond.js';
 import { Errors } from '../../utils/errors.js';
 
@@ -9,12 +8,10 @@ const router = Router();
 
 router.post('/', (req, res) => {
   const body = req.body || {};
-  const autoOrganize = body.autoOrganize === undefined ? Boolean(getSetting('quark.autoOrganize')) : Boolean(body.autoOrganize);
   const result = createTransfers({
     items: Array.isArray(body.items) ? body.items : [],
     targetPath: body.targetPath || null,
     mediaItemId: body.mediaItemId || null,
-    autoOrganize,
   });
   const status = result.transfers.length ? 202 : 200;
   ok(res, result, status);
@@ -51,7 +48,6 @@ router.post('/:id/retry', (req, res) => {
       transferIds: [transfer.id],
       segments: String(transfer.targetPath || '').split('/').filter(Boolean),
       targetPath: transfer.targetPath,
-      autoOrganize: false,
     },
     priority: 4,
     dedupeKey: `transfer.run:retry:${transfer.id}`,

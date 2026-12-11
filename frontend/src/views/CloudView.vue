@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="网盘管理" description="夸克网盘账号状态、目录浏览、转存记录与 STRM 整理结果。">
+    <PageHeader title="网盘管理" description="夸克网盘账号状态、目录浏览与转存记录。">
       <template #actions>
         <el-button size="small" :loading="syncing" :icon="Refresh" @click="syncAccount">重新检测账号</el-button>
         <router-link to="/settings">
@@ -22,7 +22,7 @@
     </div>
 
     <template v-else>
-      <div class="ph-grid cols-3" style="margin-bottom: 14px">
+      <div class="ph-grid cols-2" style="margin-bottom: 14px">
         <section class="ph-card pad">
           <div class="account-head">
             <div class="avatar">{{ (account?.nickname || '夸')[0] }}</div>
@@ -58,19 +58,6 @@
           </div>
           <div class="ph-muted" style="font-size: 11.5px; margin-top: 10px">
             已转存 {{ formatBytes(transferStats.totalBytes) }}
-          </div>
-        </section>
-
-        <section class="ph-card pad">
-          <div class="ph-card-title" style="margin-bottom: 10px">STRM 整理</div>
-          <div class="mini-grid">
-            <div><b>{{ strmStats.generated }}</b><span>已生成</span></div>
-            <div><b>{{ strmStats.updated }}</b><span>已更新</span></div>
-            <div><b class="danger-text">{{ strmStats.failed }}</b><span>失败</span></div>
-            <div><b>{{ strmStats.total }}</b><span>记录</span></div>
-          </div>
-          <div class="ph-row" style="margin-top: 10px; gap: 8px">
-            <el-button size="small" :loading="organizing" @click="generateStrm">整理已转存文件</el-button>
           </div>
         </section>
       </div>
@@ -217,10 +204,8 @@ import { formatBytes, fromNow } from '../utils/format.js';
 const accounts = ref([]);
 const accountConfigured = ref(false);
 const syncing = ref(false);
-const organizing = ref(false);
 
 const transferStats = ref({ total: 0, completed: 0, failed: 0, active: 0, totalBytes: 0 });
-const strmStats = ref({ total: 0, generated: 0, updated: 0, failed: 0 });
 const transfers = ref([]);
 const transfersLoading = ref(false);
 const statusFilter = ref('');
@@ -285,9 +270,7 @@ async function loadAccountsQuiet() {
 
 async function loadStats() {
   try {
-    const [t, s] = await Promise.all([api.transfers.stats(), api.organizer.stats()]);
-    transferStats.value = t;
-    strmStats.value = s;
+    transferStats.value = await api.transfers.stats();
   } catch (error) {
     ElMessage.error(error.message);
   }
@@ -353,19 +336,6 @@ async function retry(row) {
     await loadTransfers();
   } catch (error) {
     ElMessage.error(error.message);
-  }
-}
-
-async function generateStrm() {
-  organizing.value = true;
-  try {
-    await api.organizer.strm({});
-    ElMessage.success('已排队整理，完成后可在任务中心与 STRM 统计中查看');
-    await loadStats();
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    organizing.value = false;
   }
 }
 

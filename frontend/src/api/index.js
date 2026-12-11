@@ -65,14 +65,6 @@ export const api = {
     retry: (id) => http.post(`/transfers/${id}/retry`),
   },
 
-  organizer: {
-    strm: (payload = {}) => http.post('/organizer/strm', payload),
-    records: (params) => http.get('/organizer/strm', { params }),
-    stats: () => http.get('/organizer/strm/stats'),
-    scan: (payload) => http.post('/organizer/scan', payload),
-    preview: (mediaItemId) => http.get('/organizer/preview', { params: { mediaItemId } }),
-  },
-
   metadata: {
     status: () => http.get('/metadata/status'),
     scan: (payload = {}) => http.post('/metadata/scan', payload),

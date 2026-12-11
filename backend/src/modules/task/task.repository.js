@@ -13,8 +13,8 @@ export const TASK_TYPE_LABELS = {
   'resource.search': '资源搜索',
   'transfer.run': '资源转存',
   'transfer.create': '资源转存',
-  'organize.strm': 'STRM 文件整理',
-  'organize.scan': '整理网盘目录',
+  'organize.strm': 'STRM 文件整理（已移除）',
+  'organize.scan': '整理网盘目录（已移除）',
   'follow.run': '自动追更（P3）',
 };
 

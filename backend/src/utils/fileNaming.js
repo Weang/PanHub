@@ -1,5 +1,5 @@
 /**
- * 文件命名与集号解析。
+ * 文件名解析与命名工具。
  *
  * 只做规则明确的解析，解析不到就返回 null —— 宁可不整理，也不猜错集号。
  */
@@ -75,7 +75,7 @@ export function parseEpisodeFromFileName(name) {
   return { seasonNumber: null, episodeNumber: null, inferredSeason: false };
 }
 
-/** 从文件名猜测分辨率与编码，用于整理时选择更优文件 */
+/** 从文件名猜测分辨率与编码，用于选择更优文件 */
 export function qualityFromFileName(name) {
   const text = String(name || '').toLowerCase();
   const resolution = /2160p|4k|uhd/.test(text)
@@ -110,48 +110,4 @@ export function safeName(input, fallback = '未命名') {
 /** 两位补零 */
 export function pad2(value) {
   return String(Number(value) || 0).padStart(2, '0');
-}
-
-/** 电视剧目录：剧名 (年份)/Season 01 */
-export function seriesSeasonDir({ title, year, seasonNumber }) {
-  const name = safeName(title);
-  const withYear = year ? `${name} (${year})` : name;
-  return `${withYear}/Season ${pad2(seasonNumber ?? 1)}`;
-}
-
-/** 电视剧文件名：剧名 - S01E01 */
-export function seriesEpisodeFileName({ title, seasonNumber, episodeNumber }) {
-  const name = safeName(title);
-  return `${name} - S${pad2(seasonNumber ?? 1)}E${pad2(episodeNumber)}`;
-}
-
-/** 电影目录：片名 (年份) */
-export function movieDir({ title, year }) {
-  const name = safeName(title);
-  return year ? `${name} (${year})` : name;
-}
-
-/** 电影文件名：片名 (年份) */
-export function movieFileName({ title, year }) {
-  return movieDir({ title, year });
-}
-
-/**
- * STRM 内容：把网盘路径拼成播放地址。
- * 模板占位符：
- *   {path} 网盘内绝对路径（已 URL 编码）
- *   {rawPath} 未编码路径
- *   {fid} 文件 fid
- *   {name} 文件名
- */
-export function buildStrmUrl(template, { path, fid, name }) {
-  const encoded = String(path || '')
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-  return String(template || '')
-    .replace(/\{path\}/g, encoded)
-    .replace(/\{rawPath\}/g, String(path || ''))
-    .replace(/\{fid\}/g, String(fid || ''))
-    .replace(/\{name\}/g, encodeURIComponent(String(name || '')));
 }

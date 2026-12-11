@@ -175,7 +175,7 @@ const GROUP_META = {
   },
   resource: { label: '资源搜索（PanSou）', icon: List, description: 'PanSou 提供影视资源搜索能力。填好地址后可在「资源搜索」页直接搜索。' },
   cloud: { label: '网盘（夸克）', icon: Cloudy, description: '夸克网盘 Cookie 用于分享解析与转存，加密存储，不写入日志。' },
-  storage: { label: '存储与 STRM', icon: Files, description: 'STRM 输出目录与播放地址模板。转存或整理后按模板生成 .strm 文件。' },
+  storage: { label: '存储', icon: Files, description: '挂载服务的地址提示，仅作文档参考，不参与文件读写。' },
 };
 
 const FEATURE_LABELS = {
@@ -185,7 +185,6 @@ const FEATURE_LABELS = {
   resourceSearch: 'PanSou 资源搜索',
   cloudStorage: '夸克网盘',
   autoFollow: '自动追更',
-  organizer: '文件整理 / STRM',
   auth: '用户认证',
 };
 

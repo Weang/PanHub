@@ -5,13 +5,12 @@ import { startHarness } from './harness.js';
 const h = await startHarness();
 const { createMockPansou } = await import('./mock-pansou.js');
 const { createMockQuark } = await import('./mock-quark.js');
-const { createMockEmbyServer, buildSeriesItem, buildSeasonItem, buildEpisodeItem } = await import('./mock-emby.js');
 const parser = await import('../src/modules/resource/resource.parser.js');
-const naming = await import('../src/modules/organizer/organizer.naming.js');
+const naming = await import('../src/utils/fileNaming.js');
 
-const created = { pansou: [], quark: [], emby: [] };
+const created = { pansou: [], quark: [] };
 after(async () => {
-  for (const server of [...created.pansou, ...created.quark, ...created.emby]) {
+  for (const server of [...created.pansou, ...created.quark]) {
     await server.close();
   }
   await h.close();
@@ -98,17 +97,6 @@ test('文件名集号解析：S01E02 / 01 4K / 第3集，且 4K 不当作集号'
   assert.equal(naming.isVideoFile('a.mkv'), true);
   assert.equal(naming.isVideoFile('poster.jpg'), false);
   assert.equal(naming.safeName('剧名/含斜杠:测试'), '剧名 含斜杠 测试');
-});
-
-test('STRM URL 模板替换：{path} 按段编码，{fid}/{name} 可用', () => {
-  const url = naming.buildStrmUrl('http://host/d/quark{path}', {
-    path: '/影音库/剧集/爱情公寓/Season.1/S01E01.mp4',
-    fid: 'abc',
-    name: 'S01E01.mp4',
-  });
-  assert.match(url, /^http:\/\/host\/d\/quark\/%E5%BD%B1%E9%9F%B3%E5%BA%93/);
-  assert.ok(url.includes('S01E01.mp4'));
-  assert.equal(naming.buildStrmUrl('http://h/{fid}', { fid: 'f1' }), 'http://h/f1');
 });
 
 /* ============================ PanSou 搜索 ============================ */
@@ -259,7 +247,7 @@ test('转存：只转分享内子目录，落库真实文件清单，网盘出�
     detail.body.data.files.map((file) => file.name).sort(),
     ['S01E01.mp4', 'S01E02.mp4'],
   );
-  // 路径必须带目标目录前缀，否则 STRM 会指向错误地址
+  // 路径必须带目标目录前缀，保证文件清单落在正确的转存目录
   assert.ok(detail.body.data.files.every((file) => file.path.startsWith('/PanHub/')));
 
   // 网盘里确实出现了 1080P 目录
@@ -318,89 +306,4 @@ test('转存：提取码错误时任务失败并记录原因，不伪装成功',
   const detail = await h.api(`/api/transfers/${body.data.transfers[0].id}`);
   assert.equal(detail.body.data.status, 'failed');
   assert.match(detail.body.data.error, /提取码/);
-});
-
-/* ============================ STRM 整理 ============================ */
-
-test('STRM：未配置输出目录或模板时明确报错，且不生成任何文件', async () => {
-  await h.api('/api/settings', {
-    method: 'PUT',
-    body: { values: { 'strm.rootPath': '', 'strm.urlTemplate': '' } },
-  });
-  const { body } = await h.api('/api/organizer/strm', { method: 'POST', body: {} });
-  const task = await h.waitForTask(body.data.task.id);
-  assert.equal(task.status, 'failed');
-  assert.match(task.error, /STRM/);
-});
-
-test('STRM：整理网盘目录，按 TMDB 元数据生成规范命名与播放地址', async () => {
-  const quark = await setupQuark();
-  const emby = await createMockEmbyServer({
-    serverName: 'Mock Emby STRM',
-    pageLimit: 10,
-    data: {
-      movies: [],
-      series: [buildSeriesItem('sr-demo', '示例剧', 2023, null)],
-      seasons: [buildSeasonItem('sr-demo', 1, '第 1 季')],
-      episodes: [
-        buildEpisodeItem('sr-demo', 1, 1, '第 1 集'),
-        buildEpisodeItem('sr-demo', 1, 2, '第 2 集'),
-      ],
-    },
-    views: [{ Id: 'lib-tv-demo', Name: '电视剧', CollectionType: 'tvshows' }],
-  });
-  created.emby.push(emby);
-
-  const createdServer = await h.api('/api/libraries', {
-    method: 'POST',
-    body: { name: 'STRM Emby', type: 'emby', baseUrl: emby.url, apiKey: 'test-key' },
-  });
-  await h.waitForTask(createdServer.body.data.probeTaskId);
-  const sync = await h.api(`/api/libraries/${createdServer.body.data.id}/sync`, { method: 'POST', body: {} });
-  await h.waitForTask(sync.body.data.task.id);
-
-  const list = await h.api('/api/media?type=series&q=' + encodeURIComponent('示例剧'));
-  assert.equal(list.body.data.total, 1);
-  const seriesId = list.body.data.items[0].id;
-
-  const { tmpdir } = await import('node:os');
-  const fs = await import('node:fs/promises');
-  const path = await import('node:path');
-  const root = await fs.mkdtemp(path.join(tmpdir(), 'panhub-strm-'));
-
-  await h.api('/api/settings', {
-    method: 'PUT',
-    body: {
-      values: {
-        'strm.rootPath': root,
-        'strm.urlTemplate': 'http://nas.local:5244/d/quark{path}',
-        'strm.overwrite': false,
-      },
-    },
-  });
-
-  const { body } = await h.api('/api/organizer/scan', {
-    method: 'POST',
-    body: { dirPath: '/影音库/剧集/示例剧 (2023) S01', mediaItemId: seriesId },
-  });
-  const task = await h.waitForTask(body.data.task.id);
-  assert.equal(task.status, 'completed', task.error);
-  assert.equal(task.result.scanned, 2);
-  assert.equal(task.result.generated, 2);
-
-  const expected = path.join(root, '示例剧 (2023)', 'Season 01', '示例剧 - S01E01.strm');
-  const content = await fs.readFile(expected, 'utf8');
-  assert.match(content.trim(), /^http:\/\/nas\.local:5244\/d\/quark\/%E5%BD%B1%E9%9F%B3%E5%BA%93/);
-  assert.ok(content.includes('S01E01.mp4'));
-
-  // 幂等：再次整理应全部跳过，不覆盖
-  const again = await h.api('/api/organizer/scan', {
-    method: 'POST',
-    body: { dirPath: '/影音库/剧集/示例剧 (2023) S01', mediaItemId: seriesId },
-  });
-  const task2 = await h.waitForTask(again.body.data.task.id);
-  assert.equal(task2.result.generated, 0);
-  assert.equal(task2.result.skipped, 2);
-
-  await fs.rm(root, { recursive: true, force: true });
 });

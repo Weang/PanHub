@@ -32,12 +32,7 @@ export const SETTING_DEFS = [
   { key: 'quark.driveEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（drive）', description: '留空使用官方地址；仅在自建镜像或联调时需要' },
   { key: 'quark.shareEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（share）', description: '留空使用官方地址' },
   { key: 'quark.accountEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（account）', description: '留空使用官方地址' },
-  { key: 'quark.autoOrganize', group: 'cloud', type: 'boolean', default: false, label: '转存完成后自动生成 STRM', description: '需要先配置 STRM 输出目录与播放地址模板' },
   { key: 'litepan.baseUrl', group: 'storage', type: 'string', default: '', label: 'LitePan / 挂载服务地址', description: '可选，仅用于文档提示，不参与文件操作' },
-  { key: 'strm.rootPath', group: 'storage', type: 'string', default: '', label: 'STRM 输出根目录', description: 'PanHub 容器内可写的目录，例如 /app/data/strm，再映射给媒体服务器' },
-  { key: 'strm.urlTemplate', group: 'storage', type: 'string', default: '', label: 'STRM 播放地址模板', description: '支持 {path} {rawPath} {fid} {name} 占位符，例如 http://192.168.1.10:5244/d/quark{path}' },
-  { key: 'strm.overwrite', group: 'storage', type: 'boolean', default: false, label: '允许覆盖已存在的 STRM', description: '关闭时遇到同名不同内容会跳过并记录，不会静默覆盖' },
-  { key: 'strm.notifyScan', group: 'storage', type: 'boolean', default: false, label: 'STRM 生成后通知媒体服务器扫描', description: '对已启用的 Emby / Jellyfin / 飞牛影视触发全库扫描' },
 ];
 
 const DEF_MAP = new Map(SETTING_DEFS.map((def) => [def.key, def]));

@@ -318,7 +318,7 @@ export function getLibraryDetail(id) {
 /** 汇总各服务器状态，用于顶部状态条与 Dashboard */
 /**
  * 通知所有已启用的媒体服务器扫描媒体库。
- * 用于 STRM 生成后让 Emby/Jellyfin 识别新增文件。
+ * 用于手动/定时触发媒体库重新扫描，让 Emby/Jellyfin 识别新增文件。
  */
 export async function notifyScanAll({ logger: log = logger } = {}) {
   const servers = repo.listEnabledServers();

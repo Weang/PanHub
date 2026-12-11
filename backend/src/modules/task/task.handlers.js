@@ -6,7 +6,6 @@ import { runMetadataScan } from '../metadata/metadata.service.js';
 import { runMissingScan } from '../missing/missing.service.js';
 import { getSetting, getTmdbSettings } from '../settings/settings.service.js';
 import { runTransferTask } from '../transfer/transfer.service.js';
-import { runOrganizeStrmTask, runScanDirOrganizeTask } from '../organizer/organizer.service.js';
 import { searchResources } from '../resource/resource.service.js';
 
 /** 注册任务处理器：所有耗时操作统一在任务队列中执行 */
@@ -84,43 +83,18 @@ export function registerTaskHandlers(queue = taskQueue) {
   });
 
   queue.register('transfer.run', async (ctx) => {
-    const { transferIds = [], segments = [], targetPath = null, autoOrganize = false } =
-      ctx.task.payload || {};
-    return runTransferTask(ctx, { transferIds, segments, targetPath, autoOrganize });
+    const { transferIds = [], segments = [], targetPath = null } = ctx.task.payload || {};
+    return runTransferTask(ctx, { transferIds, segments, targetPath });
   });
 
-  queue.register('organize.strm', async (ctx) => {
-    const { transferIds = [] } = ctx.task.payload || {};
-    const summary = await runOrganizeStrmTask(ctx, { transferIds });
-    const written = summary.generated + summary.updated;
-    if (written > 0 && getSetting('strm.notifyScan')) {
-      ctx.update({ progress: 99, step: '通知媒体服务器扫描' });
-      try {
-        const scan = await libraryService.notifyScanAll({ logger: ctx.logger });
-        summary.scan = scan;
-        ctx.log('info', `已通知 ${scan.filter((item) => item.ok).length}/${scan.length} 台服务器扫描`, {
-          results: scan,
-        });
-      } catch (error) {
-        ctx.log('warn', `通知扫描失败：${error.message}`);
-      }
-    }
-    return summary;
+  // STRM 整理已移除。保留任务类型注册以兼容队列中可能残留的历史记录，
+  // 但明确报错，不伪造成功、不生成空结果。
+  queue.register('organize.strm', async () => {
+    throw Errors.unsupported('STRM 整理功能已移除');
   });
 
-  queue.register('organize.scan', async (ctx) => {
-    const { dirPath, mediaItemId = null, maxDepth = 6 } = ctx.task.payload || {};
-    const summary = await runScanDirOrganizeTask(ctx, { dirPath, mediaItemId, maxDepth });
-    const written = summary.generated + summary.updated;
-    if (written > 0 && getSetting('strm.notifyScan')) {
-      ctx.update({ progress: 99, step: '通知媒体服务器扫描' });
-      try {
-        summary.scan = await libraryService.notifyScanAll({ logger: ctx.logger });
-      } catch (error) {
-        ctx.log('warn', `通知扫描失败：${error.message}`);
-      }
-    }
-    return summary;
+  queue.register('organize.scan', async () => {
+    throw Errors.unsupported('STRM 整理功能已移除');
   });
 
   queue.register('library.scan', async (ctx) => {

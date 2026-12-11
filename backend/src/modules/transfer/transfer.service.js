@@ -4,7 +4,7 @@ import * as cloudRepo from '../cloud/cloud.repository.js';
 import { requireQuarkAdapter, ensureDirPath } from '../cloud/cloud.service.js';
 import { getResourceDetail } from '../resource/resource.service.js';
 import { shareIdFromUrl } from '../resource/resource.parser.js';
-import { parseEpisodeFromFileName, isVideoFile } from '../organizer/organizer.naming.js';
+import { parseEpisodeFromFileName, isVideoFile } from '../../utils/fileNaming.js';
 import { getSetting } from '../settings/settings.service.js';
 import { taskQueue } from '../task/task.queue.js';
 import { Errors } from '../../utils/errors.js';
@@ -31,7 +31,7 @@ function resolveTargetPath(input) {
  * 创建转存任务。
  * 支持传入 resourceId（已入库资源）或 shareUrl（临时链接）。
  */
-export function createTransfers({ items = [], targetPath = null, mediaItemId = null, autoOrganize = false } = {}) {
+export function createTransfers({ items = [], targetPath = null, mediaItemId = null } = {}) {
   if (!Array.isArray(items) || !items.length) {
     throw Errors.validation('请至少选择一个资源');
   }
@@ -113,7 +113,6 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
       transferIds: transfers.map((item) => item.id),
       segments,
       targetPath: resolvedTargetPath,
-      autoOrganize: Boolean(autoOrganize),
     },
     priority: 4,
     dedupeKey: `transfer.run:${transfers.map((item) => item.id).join('-')}`,
@@ -203,7 +202,7 @@ async function locateShareTarget(adapter, { shareId, stoken, sharePath }) {
 }
 
 /** 任务执行：转存 + 记录真实文件清单 */
-export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null, autoOrganize = false } = {}) {
+export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null } = {}) {
   if (!transferIds.length) throw Errors.badRequest('任务缺少 transferIds');
 
   const adapter = requireQuarkAdapter();
@@ -364,21 +363,6 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
   }
 
   ctx.update({ progress: 98, step: '转存任务汇总' });
-
-  if (autoOrganize && summary.files > 0) {
-    try {
-      const { task } = taskQueue.enqueue({
-        type: 'organize.strm',
-        payload: { transferIds },
-        priority: 6,
-        dedupeKey: `organize.strm:${transferIds.join('-')}`,
-        maxAttempts: 2,
-      });
-      ctx.log('info', '已排队生成 STRM', { taskId: task.id });
-    } catch (error) {
-      ctx.log('warn', `STRM 入队失败：${error.message}`);
-    }
-  }
 
   logger.info('转存任务完成', summary);
   return summary;
