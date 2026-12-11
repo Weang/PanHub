@@ -44,7 +44,8 @@
 
             <div class="hero-meta">
               <span>收集进度 {{ completeness }}%</span>
-              <span class="dot-item">{{ ownedCount }} / {{ items.length }} 部已入库</span>
+              <span class="dot-item">{{ ownedCount }} / {{ dueCount }} 部已入库</span>
+              <span v-if="upcomingCount" class="dot-item">{{ upcomingCount }} 部未上映（不计缺失）</span>
               <span v-if="collection.itemCount" class="dot-item">TMDB 收录 {{ collection.itemCount }} 部</span>
             </div>
 
@@ -103,6 +104,7 @@
               @click="openItem(item)"
             >
               <div class="member-cover">
+                <div class="member-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
                 <img
                   v-if="item.posterUrl"
                   :src="item.posterUrl"
@@ -110,9 +112,8 @@
                   loading="lazy"
                   @error="$event.target.style.display = 'none'"
                 />
-                <div class="member-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
-                <span class="member-badge" :class="item.owned ? 'ok' : 'miss'">
-                  {{ item.owned ? '已入库' : '缺失' }}
+                <span class="member-badge" :class="item.owned ? 'ok' : (item.released ? 'miss' : 'upcoming')">
+                  {{ item.owned ? '已入库' : (item.released ? '缺失' : '未上映') }}
                 </span>
               </div>
               <div class="member-meta">
@@ -148,14 +149,18 @@ const filter = ref('all');
 const collection = computed(() => detail.value?.collection || { name: '' });
 const items = computed(() => detail.value?.items || []);
 const ownedCount = computed(() => items.value.filter((item) => item.owned).length);
-const missingCount = computed(() => items.value.length - ownedCount.value);
+// 未上映（released=false）不计缺失，与后端统计口径一致
+const missingCount = computed(() => items.value.filter((item) => !item.owned && item.released !== false).length);
+const upcomingCount = computed(() => items.value.filter((item) => !item.owned && item.released === false).length);
+// 应入库总数只算已上映（未上映不计缺失）
+const dueCount = computed(() => items.value.filter((item) => item.owned || item.released !== false).length);
 const completeness = computed(() => {
-  if (!items.value.length) return 0;
-  return Math.round((ownedCount.value / items.value.length) * 100);
+  if (!dueCount.value) return 0;
+  return Math.round((ownedCount.value / dueCount.value) * 100);
 });
 const initials = computed(() => String(collection.value.name || '?').replace(/\s+/g, '').slice(0, 4));
 const visibleItems = computed(() => {
-  if (filter.value === 'missing') return items.value.filter((item) => !item.owned);
+  if (filter.value === 'missing') return items.value.filter((item) => !item.owned && item.released !== false);
   if (filter.value === 'owned') return items.value.filter((item) => item.owned);
   return items.value;
 });
@@ -454,6 +459,9 @@ watch(() => route.params.id, load);
 }
 .member-badge.miss {
   background: var(--ph-danger);
+}
+.member-badge.upcoming {
+  background: var(--ph-text-3);
 }
 .member-meta {
   padding: 8px 10px 10px;

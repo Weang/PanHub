@@ -9,9 +9,16 @@ import { Errors } from '../../utils/errors.js';
  *
  * 数据来源约定：
  * - 合集成员一律来自 TMDB /collection/{id}，本地不猜测、不合并同名合集。
- * - 「合集中缺失的电影」= collection_item.media_item_id IS NULL，
- *   即 TMDB 有该片、本地媒体库没有入库。
+ * - 「合集中缺失的电影」= collection_item.media_item_id IS NULL 且该片已上映，
+ *   即 TMDB 有该片且已上映、本地媒体库没有入库；未上映的不算缺失。
  */
+
+/** 是否已上映：release_date 为空视为无法判断，不算应入库；未来日期为未上映 */
+function isReleased(row) {
+  const date = String(row?.releaseDate || row?.release_date || '').trim().slice(0, 10);
+  if (!date) return false;
+  return date <= new Date().toISOString().slice(0, 10);
+}
 
 function collectionDto(row) {
   return {
@@ -44,6 +51,7 @@ function itemDto(row) {
     sortOrder: row.sort_order,
     mediaItemId: row.media_item_id,
     owned: Boolean(row.media_item_id),
+    released: isReleased(row),
     collectionId: row.collection_id ?? null,
     collectionName: row.collection_name ?? null,
     collectionTmdbId: row.tmdb_collection_id ?? null,
@@ -71,15 +79,16 @@ export function getCollectionDetail(id) {
   if (!row) throw Errors.notFound('合集不存在');
   const items = repo.listCollectionItems(row.id).map(itemDto);
   const owned = items.filter((item) => item.owned);
+  const missing = items.filter((item) => !item.owned && item.released);
   return {
     collection: collectionDto({
       ...row,
       owned_count: owned.length,
-      missing_count: items.length - owned.length,
+      missing_count: missing.length,
     }),
     items,
     ownedCount: owned.length,
-    missingCount: items.length - owned.length,
+    missingCount: missing.length,
   };
 }
 

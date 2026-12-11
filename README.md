@@ -109,7 +109,7 @@ PanHub/
 │   │   ├── scheduler/             # 定时同步
 │   │   ├── middleware/            # 请求日志、统一错误处理
 │   │   └── utils/                 # logger(脱敏)、crypto、errors、validate
-│   └── test/                      # 115 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
+│   └── test/                      # 116 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
 └── frontend/
     └── src/
         ├── layouts/MainLayout.vue # 侧边导航 + 顶部工具栏 + 主题
@@ -141,7 +141,7 @@ PanHub/
 | `transfer` / `transfer_file` | 转存记录与**真实文件清单**（`transfer_file` 来自转存后扫描网盘，不是根据资源名推测） |
 | `follow_rule` | 自动追更规则。`UNIQUE(media_item_id)`；含关键词、分辨率/编码偏好、合集策略、自动转存/确认开关、检查时间与最近匹配集 |
 | `follow_run` | 每次补集/追更的运行记录，含候选资源、转存 ID、同步任务、补集前后缺失集数与结果；只把「同步后缺失减少」标记为已确认 |
-| `collection` / `collection_item` | 电影合集与成员。成员唯一来源是 TMDB `/collection/{id}`，`media_item_id` 为空即「合集中缺失」 |
+| `collection` / `collection_item` | 电影合集与成员。成员唯一来源是 TMDB `/collection/{id}`，`media_item_id` 为空且已上映才算「合集中缺失」（未上映不计） |
 | `ingest_run` | 添加入库运行记录：候选资源、转存 ID、临时/正式路径、整理与跳过文件数、状态与错误 |
 
 **去重与合并规则**：先按 `type + tmdb_id` 查，再按 `type + match_key`（标题归一化 + 年份）查，命中则合并更新（空值不覆盖已有值）。因此「家里 Emby 有 TMDB ID、备用 Emby 没有」也能合并成一条。
@@ -263,7 +263,7 @@ cd ../backend && npm start   # 打开 http://127.0.0.1:3000
 cd backend && npm test
 ```
 
-115 个用例，分十类：
+116 个用例，分十类：
 
 - `test/core.test.js`：纯函数与安全相关 —— 地址归一化、标题去重键、分辨率换算、条目字段映射、凭据加解密、日志脱敏。
 - `test/e2e.test.js`：真实 HTTP 链路。用 `test/mock-emby.js` 起一个按 Emby 4.x 结构实现的模拟服务器（并故意把每页条数限制为 2 来验证分页），完整跑：
@@ -278,7 +278,7 @@ cd backend && npm test
 - `test/cloud-providers.test.js`：多网盘骨架。类型清单只声明夸克可转存、未接入网盘的凭据以「未验证」落库且加密、测试/浏览/建目录都返回 `NOT_IMPLEMENTED`、缺凭据与未知类型直接拒绝。
 - `test/v050-additions.test.js`：在线影音库分类与新增能力。校验风格/地区/年代/排序确实落到 TMDB `/discover` 请求参数（而非前端假筛选）、剧集用 `first_air_date`、近期热度走 `/trending`、本地条目 `local` 标记；复现「普通元数据扫描跳过已同步存量电影不回填合集」并验证 `collection.sync` 补齐；验证临时 Cookie 连接/下钻目录/新建文件夹（重名复用、拒绝斜杠）且凭据不落库。
 
-当前结果：**115 passed / 0 failed**。
+当前结果：**116 passed / 0 failed**。
 
 ### 7.2 手工联调（推荐用假服务器先跑通链路）
 
@@ -584,7 +584,7 @@ docker compose start panhub
 - 数据来源唯一是 TMDB：元数据扫描时记录 `belongs_to_collection`（迁移 008 新增 `collection` / `collection_item` 表与 `media_item.tmdb_collection_id`）。
 - 合集成员首次只记录当前片；打开合集页时按需从 TMDB 拉全量成员，避免扫描阶段打满 TMDB。
 - 合集详情页与影视详情一致，采用沉浸式头部（背景图 + 海报 + 进度 + 简介），下方可按「全部 / 缺失 / 已入库」筛选成员。
-- 「合集中缺失的电影」= `collection_item.media_item_id IS NULL`，即 TMDB 有、本地媒体库没有的片。
+- 「合集中缺失的电影」= `collection_item.media_item_id IS NULL` 且该片已上映（`release_date` 为空或晚于今天都不算缺失），即 TMDB 有且已上映、本地媒体库没有的片；合集详情页对未上映成员标「未上映」、不计入缺失与完整度分母。
 - **已有合集没显示？** 合集归属只在元数据扫描时写入，而扫描默认按 `metadata.refreshDays` 跳过近期已同步的电影——升级前就同步完的存量电影不会被回填。迁移 012 新增 `collection_checked_at`，用「缺失」页合集缺失标签里的「从本地电影补齐合集」（`POST /api/movie-collections/sync` → `collection.sync` 任务）逐部按 TMDB ID 检查 `belongs_to_collection` 并拉取成员；之后用「拉取合集成员」保持最新。
 
 ### 4) 影视详情（沉浸式）

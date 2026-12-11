@@ -124,3 +124,34 @@ test('合集统计与真实数据一致（不伪造已收全）', async () => {
   assert.equal(stats.body.data.owned, 1);
   assert.equal(stats.body.data.missing, 1);
 });
+
+test('未上映的合集成员不计缺失', async () => {
+  const db = getDb();
+  const row = db.prepare("SELECT id FROM collection_item WHERE tmdb_movie_id = '693134'").get();
+  assert.ok(row, '沙丘 2 应是合集成员');
+  const original = db.prepare('SELECT release_date FROM collection_item WHERE id = ?').get(row.id).release_date;
+
+  try {
+    // 改成未来上映日期：不应再算缺失
+    db.prepare('UPDATE collection_item SET release_date = ? WHERE id = ?').run('2099-01-01', row.id);
+
+    const stats = await h.api('/api/movie-collections/stats');
+    assert.equal(stats.body.data.missing, 0, '未上映不计入缺失统计');
+
+    const missing = await h.api('/api/movie-collections/missing');
+    assert.equal(missing.body.data.total, 0, '缺失清单不应包含未上映影片');
+
+    const list = await h.api('/api/movie-collections');
+    assert.equal(list.body.data.items[0].missingCount, 0);
+    assert.equal(list.body.data.items[0].ownedCount, 1);
+
+    const id = list.body.data.items[0].id;
+    const detail = await h.api(`/api/movie-collections/${id}`);
+    assert.equal(detail.body.data.missingCount, 0);
+    const dune2 = detail.body.data.items.find((item) => item.tmdbMovieId === '693134');
+    assert.equal(dune2.released, false, '应标记未上映');
+    assert.equal(dune2.owned, false);
+  } finally {
+    db.prepare('UPDATE collection_item SET release_date = ? WHERE id = ?').run(original, row.id);
+  }
+});

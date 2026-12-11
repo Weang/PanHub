@@ -5,6 +5,12 @@ import { getDb } from '../../database/client.js';
  * 合集成员来自 TMDB，本地只做缓存与「是否已入库」回填，不猜成员。
  */
 
+/**
+ * 合集成员「缺失」判定：未入库且已上映（release_date 为空视为无法判断，不算缺失）。
+ * 未上映（日期在未来）不计缺失，与剧集「未播出不计缺失」口径一致。
+ */
+const MISSING_SQL = `(ci.media_item_id IS NULL AND ci.release_date IS NOT NULL AND ci.release_date <> '' AND date(ci.release_date) <= date('now'))`;
+
 function parseJson(value) {
   if (!value) return [];
   try {
@@ -69,7 +75,8 @@ export function listCollections({ q = null, page = 1, pageSize = 24, onlyMissing
     .prepare(
       `SELECT c.*,
         (SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ci.media_item_id IS NOT NULL) AS owned_count,
-        (SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ci.media_item_id IS NULL) AS missing_count
+        (SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ci.media_item_id IS NULL
+           AND ci.release_date IS NOT NULL AND ci.release_date <> '' AND date(ci.release_date) <= date('now')) AS missing_count
        FROM collection c ${clause}
        ORDER BY missing_count DESC, c.name ASC
        LIMIT @limit OFFSET @offset`,
@@ -102,7 +109,7 @@ export function listCollectionItems(collectionId) {
 export function listMissingMovies({ collectionId = null, page = 1, pageSize = 48 } = {}) {
   const db = getDb();
   const params = {};
-  let clause = 'WHERE ci.media_item_id IS NULL';
+  let clause = `WHERE ${MISSING_SQL}`;
   if (collectionId) {
     clause += ' AND ci.collection_id = @collectionId';
     params.collectionId = Number(collectionId);
@@ -283,7 +290,8 @@ export function collectionStats() {
         (SELECT COUNT(*) FROM collection) AS collections,
         (SELECT COUNT(*) FROM collection_item) AS members,
         (SELECT COUNT(*) FROM collection_item WHERE media_item_id IS NOT NULL) AS owned,
-        (SELECT COUNT(*) FROM collection_item WHERE media_item_id IS NULL) AS missing`,
+        (SELECT COUNT(*) FROM collection_item WHERE media_item_id IS NULL
+           AND release_date IS NOT NULL AND release_date <> '' AND date(release_date) <= date('now')) AS missing`,
     )
     .get();
 }
