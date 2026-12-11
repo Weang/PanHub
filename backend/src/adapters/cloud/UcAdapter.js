@@ -1,19 +1,17 @@
-import { PendingCloudAdapter } from './PendingCloudAdapter.js';
+import { QuarkAdapter } from '../quark/QuarkAdapter.js';
 
 /**
- * UC 网盘（UC Drive）
+ * UC 网盘适配器。
  *
- * 说明：UC 网盘与夸克同源（阿里云盘系），接口形态接近但域名与签名不同。
- * 当前只接入凭据管理，文件操作接口尚未实现，因此所有操作会明确报「暂不支持」。
- * 需要转存时请使用夸克，或在实现接口后打开 capabilities。
+ * UC 与夸克同属阿里云盘系，接口形态、响应结构与错误码完全一致，
+ * 差异仅在域名 / query / UA / Referer，由 QuarkAdapter 的 family profile 注入。
+ * 因此直接继承并复用全部文件与分享转存方法，不复制实现。
+ *
+ * 分享链接形如 https://drive.uc.cn/s/<pwd_id>，解析出的 pwd_id 与夸克通用。
  */
-export class UcAdapter extends PendingCloudAdapter {
-  get provider() {
-    return 'uc';
-  }
-
-  get displayName() {
-    return 'UC 网盘';
+export class UcAdapter extends QuarkAdapter {
+  constructor({ credential = '', cookie = '', ...options } = {}) {
+    super({ ...options, cookie: cookie || credential, profile: 'uc' });
   }
 
   get docs() {

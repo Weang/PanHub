@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import * as repo from './transfer.repository.js';
 import * as cloudRepo from '../cloud/cloud.repository.js';
-import { requireQuarkAdapter, ensureDirPath } from '../cloud/cloud.service.js';
+import { requireQuarkAdapter, ensureDirPath, adapterForAccount } from '../cloud/cloud.service.js';
+import { getCloudProviderMeta } from '../../adapters/cloud/index.js';
 import { getResourceDetail } from '../resource/resource.service.js';
 import { shareIdFromUrl } from '../resource/resource.parser.js';
 import { parseEpisodeFromFileName, isVideoFile } from '../../utils/fileNaming.js';
@@ -71,8 +72,10 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
       rejected.push({ resourceId: item.resourceId || null, reason: '缺少分享链接' });
       continue;
     }
-    if (String(cloudType).toLowerCase() !== 'quark') {
-      rejected.push({ resourceId: item.resourceId || null, title, reason: `暂只支持夸克网盘，当前为 ${cloudType}` });
+    const providerMeta = getCloudProviderMeta(String(cloudType).toLowerCase());
+    if (!providerMeta?.capabilities?.transfer) {
+      const label = providerMeta?.label || cloudType;
+      rejected.push({ resourceId: item.resourceId || null, title, reason: `${label} 暂不支持转存：接口尚未接入` });
       continue;
     }
 
@@ -91,7 +94,7 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
 
     const transfer = repo.createTransfer({
       resourceId: resource?.id || null,
-      cloudAccountId: cloudAccountIdOrNull(),
+      cloudAccountId: cloudAccountIdOrNull(cloudType, item.cloudAccountId),
       mediaItemId: mediaItemId || null,
       targetPath: resolvedTargetPath,
       shareUrl,
@@ -139,8 +142,9 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
   };
 }
 
-function cloudAccountIdOrNull() {
-  const account = cloudRepo.getAccountByProvider('quark');
+function cloudAccountIdOrNull(cloudType = 'quark', explicitAccountId = null) {
+  if (explicitAccountId) return Number(explicitAccountId);
+  const account = cloudRepo.getAccountByProvider(String(cloudType || 'quark').toLowerCase());
   return account?.id || null;
 }
 
@@ -205,10 +209,15 @@ async function locateShareTarget(adapter, { shareId, stoken, sharePath }) {
 export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null } = {}) {
   if (!transferIds.length) throw Errors.badRequest('任务缺少 transferIds');
 
-  const adapter = requireQuarkAdapter();
-  ctx.update({ status: 'running', progress: 3, step: '校验夸克账号' });
+  // 按第一条转存记录的账号取适配器（同一批转存属于同一网盘），兼容历史空账号
+  const first = repo.getTransfer(transferIds[0]);
+  const adapter = first?.cloudAccountId
+    ? adapterForAccount(first.cloudAccountId)
+    : requireQuarkAdapter();
+  const label = adapter.familyLabel || '网盘';
+  ctx.update({ status: 'running', progress: 3, step: `校验${label}账号` });
   const account = await adapter.getAccountInfo({ refresh: true });
-  ctx.log('info', `夸克账号已就绪：${account.nickname || '未知账号'}`, {
+  ctx.log('info', `${label}账号已就绪：${account.nickname || '未知账号'}`, {
     quotaUsed: account.quotaUsed,
     quotaTotal: account.quotaTotal,
   });
@@ -216,10 +225,12 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
   const resolvedPath = resolveTargetPath(targetPath);
   const pathSegments = segments.length ? segments : resolvedPath.split('/').filter(Boolean);
   ctx.update({ progress: 8, step: `准备目标目录 ${resolvedPath}` });
-  const target = await ensureDirPath(pathSegments);
+  const target = await ensureDirPath(pathSegments, adapter);
   ctx.log('info', `目标目录已就绪：${target.path}`, { fid: target.fid });
 
-  const accountRecord = cloudRepo.getAccountByProvider('quark');
+  const accountRecord = first?.cloudAccountId
+    ? cloudRepo.getAccount(first.cloudAccountId)
+    : cloudRepo.getAccountByProvider('quark');
   const summary = { total: transferIds.length, completed: 0, failed: 0, skipped: 0, files: 0, bytes: 0 };
 
   for (let index = 0; index < transferIds.length; index += 1) {

@@ -109,7 +109,7 @@ PanHub/
 │   │   ├── scheduler/             # 定时同步
 │   │   ├── middleware/            # 请求日志、统一错误处理
 │   │   └── utils/                 # logger(脱敏)、crypto、errors、validate
-│   └── test/                      # 118 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
+│   └── test/                      # 124 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
 └── frontend/
     └── src/
         ├── layouts/MainLayout.vue # 侧边导航 + 顶部工具栏 + 主题
@@ -263,7 +263,7 @@ cd ../backend && npm start   # 打开 http://127.0.0.1:3000
 cd backend && npm test
 ```
 
-118 个用例，分十类：
+124 个用例，分十类：
 
 - `test/core.test.js`：纯函数与安全相关 —— 地址归一化、标题去重键、分辨率换算、条目字段映射、凭据加解密、日志脱敏。
 - `test/e2e.test.js`：真实 HTTP 链路。用 `test/mock-emby.js` 起一个按 Emby 4.x 结构实现的模拟服务器（并故意把每页条数限制为 2 来验证分页），完整跑：
@@ -275,10 +275,11 @@ cd backend && npm test
 - `test/collection.test.js`：电影合集。元数据扫描写入 `belongs_to_collection`、详情页合集入口、从 TMDB 刷新全量成员、合集中缺失的电影、统计与真实数据一致（不伪造「已收全」）。
 - `test/ingest.test.js`：添加入库。自动选优（分辨率下限/年份校验/电影排除整包/剧集只要整季包）、网盘能力校验、整理计划（电影主文件与字幕跟随、剧集 SxxEyy 与分季目录、解析不到集号必须跳过）。
 - `test/missing-specials.test.js`：缺失口径。特别篇默认不计入、开关打开后立即重算、显式查第 0 季仍返回、只剩 season 级来源的孤立条目不计入列表与统计。
-- `test/cloud-providers.test.js`：多网盘骨架。类型清单只声明夸克可转存、未接入网盘的凭据以「未验证」落库且加密、测试/浏览/建目录都返回 `NOT_IMPLEMENTED`、缺凭据与未知类型直接拒绝。
+- `test/cloud-providers.test.js`：多网盘能力声明。六种网盘均可转存、115 明确不提供分享文件预览、凭据加密、缺凭据与未知类型直接拒绝。
+- `test/cloud-adapters.test.js`：网盘适配器协议（mock fetch，不联网）。验证 UC 复用夸克协议但用 UC 域名/query、115 字段映射、123 的 Bearer + CRC32 签名、光鸭 Did 头、天翼 18 位整数 id 保真与 sessionKey 位置。
 - `test/v050-additions.test.js`：在线影音库分类与新增能力。校验风格/地区/年代/排序确实落到 TMDB `/discover` 请求参数（而非前端假筛选）、剧集用 `first_air_date`、近期热度走 `/trending`、本地条目 `local` 标记；复现「普通元数据扫描跳过已同步存量电影不回填合集」并验证 `collection.sync` 补齐；验证临时 Cookie 连接/下钻目录/新建文件夹（重名复用、拒绝斜杠）且凭据不落库。
 
-当前结果：**118 passed / 0 failed**。
+当前结果：**124 passed / 0 failed**。
 
 ### 7.2 手工联调（推荐用假服务器先跑通链路）
 
@@ -649,8 +650,13 @@ docker compose start panhub
 - **连接前凭据不落库**：`/api/cloud/connect`、`/api/cloud/browse-credential`、`/api/cloud/mkdir-credential` 的 Cookie 只走 POST 请求体，不进 URL、不写日志、不写数据库；账号保存时才加密入库。目录层级由前端维护面包屑栈（夸克不返回父路径回溯），新建同名文件夹会复用已有 fid。
 - **电影 / 剧集可分别设置转存路径**：`movie_path` / `tv_path`，留空回退到全局 `quark.targetPath`（默认 `/PanHub`）。添加入库时按媒体类型取对应路径（`resolveAccountPath`），预览与实际执行使用同一份解析结果。
 - 支持 UC / 115 / 123 / 光鸭 / 天翼 的凭据管理（加密存储）。
-- **能力如实声明**：只有夸克 `capabilities.transfer = true`；其余网盘的浏览/建目录/转存调用会返回 `NOT_IMPLEMENTED`，界面按钮不给出「点了才知道不行」的假象。
-- 未接入接口的网盘保存凭据后状态记为 `unknown`（未验证），不会伪造成 `online`。删除账号只删本地凭据与配置，**不会删除网盘里的文件**。
+- **六种网盘均已接入真实文件接口**（参考 mediary-scout 协议）：
+  - 夸克 / UC：阿里云盘系同协议，UC 用独立 profile（域名、query、UA），都支持扫码登录、列/建目录、分享解析与转存；
+  - 115：网页 WebAPI（UID/CID/SEID/KID Cookie），支持列/建目录与分享「接收」；**115 没有分享文件预览接口**，因此不支持「查看文件」，如实声明 `shareResolve=false`；
+  - 123：Bearer token + CRC32 签名，分享 `share/get` → `file/copy/async`；
+  - 光鸭：Bearer token + Did 设备码凭据，分享 accessToken → `restore_share`；
+  - 天翼：sessionKey 放 query，18 位 int64 id 解析前转字符串防丢精度，分享 → `createBatchTask`。
+- **能力如实声明**：所有网盘 `transfer=true`，但 `download=false`（不提供本地下载）；不支持的能力一律返回 `NOT_IMPLEMENTED`，不伪造成功。凭据失效明确报登录态失效，不静默重试假成功。删除账号只删本地凭据与配置，**不会删除网盘里的文件**。
 
 ### 7) 系统设置
 

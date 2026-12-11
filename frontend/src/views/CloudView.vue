@@ -103,9 +103,9 @@
             @input="onCredentialChange"
           />
           <div class="form-hint">凭据使用本地密钥加密存储，日志中不会出现原文。</div>
-          <div v-if="selectedProvider.value === 'quark'" class="qr-entry">
-            <el-button size="small" :icon="Camera" @click="openQrLogin">扫码登录（夸克 App）</el-button>
-            <span class="form-hint">不想粘贴 Cookie？用夸克 App 扫码自动获取登录凭据。</span>
+          <div v-if="['quark', 'uc'].includes(selectedProvider.value)" class="qr-entry">
+            <el-button size="small" :icon="Camera" @click="openQrLogin">扫码登录（{{ selectedProvider.label }} App）</el-button>
+            <span class="form-hint">不想粘贴 Cookie？用对应 App 扫码自动获取登录凭据。</span>
           </div>
         </div>
 
@@ -219,13 +219,13 @@
       </template>
     </el-dialog>
 
-    <!-- 夸克扫码登录：App 扫码 → 轮询确认 → 自动获取 Cookie -->
-    <el-dialog v-model="qrVisible" title="夸克扫码登录" width="min(440px, 94vw)" append-to-body @closed="stopQrPolling">
+    <!-- 阿里云盘系扫码登录：App 扫码 → 轮询确认 → 自动获取 Cookie -->
+    <el-dialog v-model="qrVisible" :title="`${qrProvider === 'uc' ? 'UC' : '夸克'}扫码登录`" width="min(440px, 94vw)" append-to-body @closed="stopQrPolling">
       <div class="qr-body">
         <div v-if="qrLoading" class="ph-muted" style="padding: 20px 0; text-align: center">正在获取二维码…</div>
         <template v-else-if="qrToken">
           <div class="qr-image-wrap">
-            <img :src="api.cloud.qrImageUrl(qrToken)" alt="夸克登录二维码" />
+            <img :src="api.cloud.qrImageUrl(qrToken)" :alt="`${qrProvider === 'uc' ? 'UC' : '夸克'}登录二维码`" />
             <div v-if="qrExpired" class="qr-expired">
               <p>二维码已过期</p>
               <el-button size="small" type="primary" @click="startQrLogin">刷新二维码</el-button>
@@ -236,7 +236,7 @@
             {{ qrStatusText }}
           </div>
           <div class="ph-muted" style="font-size: 12px; line-height: 1.6; margin-top: 6px">
-            请用<strong>夸克 App</strong> 扫码并在手机上确认登录；成功后会自动创建账号并刷新列表。
+            请用<strong>{{ qrProvider === 'uc' ? 'UC' : '夸克' }} App</strong> 扫码并在手机上确认登录；成功后会自动创建账号并刷新列表。
           </div>
         </template>
         <EmptyState v-else title="二维码获取失败" description="请稍后重试，或改用粘贴 Cookie 的方式。" />
@@ -418,6 +418,7 @@ const pickerAccount = ref(null);     // 编辑模式下的账号对象
 const qrVisible = ref(false);
 const qrLoading = ref(false);
 const qrToken = ref('');
+const qrProvider = ref('quark');
 const qrStatus = ref('waiting');
 const qrExpired = ref(false);
 let qrTimer = null;
@@ -469,6 +470,7 @@ function stopQrPolling() {
 }
 
 async function openQrLogin() {
+  qrProvider.value = selectedProvider.value === 'uc' ? 'uc' : 'quark';
   qrVisible.value = true;
   await startQrLogin();
 }
@@ -479,7 +481,7 @@ async function startQrLogin() {
   qrExpired.value = false;
   qrStatus.value = 'waiting';
   try {
-    const result = await api.cloud.qrToken();
+    const result = await api.cloud.qrToken({ provider: qrProvider.value });
     qrToken.value = result.token;
     qrTimer = setInterval(pollQr, 2000);
   } catch (error) {
@@ -499,6 +501,7 @@ async function pollQr() {
       stopQrPolling();
       const saved = await api.cloud.qrConfirm({
         token: qrToken.value,
+        provider: qrProvider.value,
         serviceTicket: result.serviceTicket,
         name: form.name || undefined,
         moviePath: form.moviePath || undefined,

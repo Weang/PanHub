@@ -93,7 +93,7 @@ export const api = {
     refreshAccount: (id) => http.post(`/cloud/accounts/${id}/refresh`, {}),
     sync: (payload = {}) => http.post('/cloud/accounts/sync', payload),
     test: (payload = {}) => http.post('/cloud/accounts/test', payload),
-    qrToken: () => http.post('/cloud/qr/token'),
+    qrToken: (payload) => http.post('/cloud/qr/token', payload || {}),
     qrStatus: (token) => http.get('/cloud/qr/status', { params: { token } }),
     qrConfirm: (payload) => http.post('/cloud/qr/confirm', payload),
     qrImageUrl: (token) => `/api/cloud/qr/image?token=${encodeURIComponent(token)}`,

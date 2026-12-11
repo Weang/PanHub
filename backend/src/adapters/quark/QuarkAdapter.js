@@ -38,31 +38,79 @@ const AUTH_CODES = new Set([31001, 31002, 31003, 31004]);
 /** 需要重试的瞬时错误码（风控 / 限频 / 服务繁忙） */
 const RETRY_CODES = new Set([121, 429, 500, 50000, 50001]);
 
+/**
+ * 阿里云盘系 profile。UC 与夸克协议完全一致，仅域名 / query / UA / 展示名不同，
+ * 因此共用本适配器，由 profile 注入差异（避免复制一整份实现）。
+ */
+export const FAMILY_PROFILES = {
+  quark: {
+    provider: 'quark',
+    label: '夸克网盘',
+    queryParams: { pr: 'ucpro', fr: 'pc' },
+    host: 'quark.cn',
+    drive: DRIVE_HOST,
+    share: SHARE_HOST,
+    account: ACCOUNT_HOST,
+    userAgent: DEFAULT_UA,
+    referer: 'https://pan.quark.cn/',
+  },
+  uc: {
+    provider: 'uc',
+    label: 'UC 网盘',
+    queryParams: { pr: 'UCBrowser', fr: 'pc', sys: 'darwin', ve: '1.8.6' },
+    host: 'uc.cn',
+    drive: 'https://pc-api.uc.cn',
+    share: 'https://pc-api.uc.cn',
+    account: 'https://drive.uc.cn',
+    userAgent:
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) uc-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4 Safari/537.36 Channel/pckk_other_ch',
+    referer: 'https://drive.uc.cn/',
+  },
+};
+
 export class QuarkAdapter extends CloudStorageAdapter {
   constructor({
     cookie = '',
     logger = rootLogger,
     timeoutMs = 25000,
-    userAgent = DEFAULT_UA,
+    userAgent = null,
     endpoints = null,
+    profile = 'quark',
   } = {}) {
     super({ logger, timeoutMs });
+    this.family = FAMILY_PROFILES[profile] || FAMILY_PROFILES.quark;
     this.cookie = String(cookie || '').trim();
-    this.userAgent = userAgent;
+    this.userAgent = userAgent || this.family.userAgent;
     // 允许覆盖接口域名，仅用于本地 Mock 与镜像部署，默认走官方地址
     this.endpoints = {
-      drive: endpoints?.drive || DRIVE_HOST,
-      share: endpoints?.share || SHARE_HOST,
-      account: endpoints?.account || ACCOUNT_HOST,
+      drive: endpoints?.drive || this.family.drive,
+      share: endpoints?.share || this.family.share,
+      account: endpoints?.account || this.family.account,
     };
     this.account = null;
-    /** 简单节流：夸克对高频请求有风控 */
+    /** 简单节流：云盘对高频请求有风控 */
     this.minIntervalMs = 120;
     this.lastRequestAt = 0;
   }
 
   get provider() {
-    return 'quark';
+    return this.family.provider;
+  }
+
+  get familyLabel() {
+    return this.family.label;
+  }
+
+  get capabilities() {
+    return {
+      accountInfo: true,
+      listDir: true,
+      mkdir: true,
+      shareResolve: true,
+      shareSave: true,
+      download: false,
+      transfer: true,
+    };
   }
 
   get configured() {
@@ -78,7 +126,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
 
   async #request(url, { method = 'GET', body = null, host = DRIVE_HOST, retries = 2, timeout = null } = {}) {
     if (!this.configured) {
-      throw Errors.validation('尚未配置夸克网盘 Cookie：系统设置 → 网盘');
+      throw Errors.validation(`尚未配置${this.familyLabel} Cookie：系统设置 → 网盘`);
     }
 
     const wait = this.minIntervalMs - (Date.now() - this.lastRequestAt);
@@ -111,12 +159,12 @@ export class QuarkAdapter extends CloudStorageAdapter {
         const text = await response.text();
 
         if (response.status === 401 || response.status === 403) {
-          throw Errors.upstreamAuth('夸克网盘登录态已失效，请重新获取 Cookie', { status: response.status });
+          throw Errors.upstreamAuth(`${this.familyLabel}登录态已失效，请重新获取 Cookie`, { status: response.status });
         }
         if (response.status === 429) {
-          lastError = Errors.upstream('夸克网盘触发访问频率限制，请稍后重试', { status: 429 });
+          lastError = Errors.upstream(`${this.familyLabel}触发访问频率限制，请稍后重试`, { status: 429 });
         } else if (!response.ok) {
-          lastError = Errors.upstream(`夸克网盘请求失败 HTTP ${response.status}`, {
+          lastError = Errors.upstream(`${this.familyLabel}请求失败 HTTP ${response.status}`, {
             status: response.status,
             body: text.slice(0, 200),
           });
@@ -125,7 +173,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
           try {
             payload = JSON.parse(text);
           } catch {
-            throw Errors.upstream('夸克网盘返回了非 JSON 内容', { body: text.slice(0, 200) });
+            throw Errors.upstream(`${this.familyLabel}返回了非 JSON 内容`, { body: text.slice(0, 200) });
           }
 
           // 夸克有两类响应：{ code: 0, status: 200 } 与 { code: 'OK', success: true }
@@ -143,15 +191,15 @@ export class QuarkAdapter extends CloudStorageAdapter {
 
           const message = payload.message || (Number.isFinite(numericCode) ? `错误码 ${numericCode}` : String(rawCode));
           if (/require login|not login|登录|未登录/i.test(String(message)) || String(rawCode) === '401') {
-            throw Errors.upstreamAuth(`夸克网盘登录态已失效：${message}`);
+            throw Errors.upstreamAuth(`${this.familyLabel}登录态已失效：${message}`);
           }
           if (AUTH_CODES.has(numericCode)) {
-            throw Errors.upstreamAuth(`夸克网盘登录态已失效：${message}`, { code: numericCode });
+            throw Errors.upstreamAuth(`${this.familyLabel}登录态已失效：${message}`, { code: numericCode });
           }
           if (RETRY_CODES.has(numericCode) && attempt <= retries) {
-            lastError = Errors.upstream(`夸克网盘返回 ${message}`, { code: numericCode });
+            lastError = Errors.upstream(`${this.familyLabel}返回 ${message}`, { code: numericCode });
           } else {
-            throw Errors.upstream(`夸克网盘接口错误：${message}`, {
+            throw Errors.upstream(`${this.familyLabel}接口错误：${message}`, {
               code: Number.isFinite(numericCode) ? numericCode : String(rawCode),
               url: url.split('?')[0],
             });
@@ -160,9 +208,9 @@ export class QuarkAdapter extends CloudStorageAdapter {
       } catch (error) {
         if (error?.name === 'AppError') throw error;
         if (error?.name === 'AbortError') {
-          lastError = Errors.upstream('夸克网盘请求超时');
+          lastError = Errors.upstream(`${this.familyLabel}请求超时`);
         } else {
-          lastError = Errors.upstream(`夸克网盘网络错误：${error.message}`);
+          lastError = Errors.upstream(`${this.familyLabel}网络错误：${error.message}`);
         }
       } finally {
         clearTimeout(timer);
@@ -171,11 +219,11 @@ export class QuarkAdapter extends CloudStorageAdapter {
       if (attempt <= retries) await delay(400 * attempt);
     }
 
-    throw lastError || Errors.upstream('夸克网盘请求失败');
+    throw lastError || Errors.upstream(`${this.familyLabel}请求失败`);
   }
 
   #qs(params) {
-    const search = new URLSearchParams({ pr: 'ucpro', fr: 'pc', ...params });
+    const search = new URLSearchParams({ ...this.family.queryParams, ...params });
     return search.toString();
   }
 
@@ -190,7 +238,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
     );
 
     if (!payload.success || !payload.data) {
-      throw Errors.upstreamAuth('夸克网盘 Cookie 无效或已过期，请重新获取');
+      throw Errors.upstreamAuth(`${this.familyLabel} Cookie 无效或已过期，请重新获取`);
     }
 
     let quota = { total: null, used: null };
@@ -204,7 +252,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
         used: Number(data.use_capacity) || null,
       };
     } catch (error) {
-      this.logger.debug('读取夸克容量失败', { message: error.message });
+      this.logger.debug(`读取${this.familyLabel}容量失败`, { message: error.message });
     }
 
     this.account = {
@@ -286,7 +334,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
       body: { pdir_fid: String(parentFid || '0'), file_name: String(name), dir_path: '', dir_init_lock: false },
     });
     const fid = payload?.data?.fid;
-    if (!fid) throw Errors.upstream('夸克网盘创建目录未返回 fid');
+    if (!fid) throw Errors.upstream(`${this.familyLabel}创建目录未返回 fid`);
     return { fid, name: String(name), parentFid: String(parentFid || '0') };
   }
 
@@ -333,7 +381,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
     } catch (error) {
       // 23018 = 账号权益限制，明确告知，不伪装成成功
       if (error.details?.code === 23018 || String(error.message).includes('download file size limit')) {
-        throw Errors.unsupported('夸克账号当前权益不允许下载该文件（非会员/体验会员会受到单文件大小限制）');
+        throw Errors.unsupported(`${this.familyLabel}账号当前权益不允许下载该文件（非会员/体验会员会受到单文件大小限制）`);
       }
       throw error;
     }

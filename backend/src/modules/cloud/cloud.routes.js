@@ -143,11 +143,12 @@ router.post('/mkdir', async (req, res) => {
   ok(res, await ensureDirPath(segments));
 });
 
-/* ---------------- 夸克扫码登录 ---------------- */
+/* ---------------- 阿里云盘系扫码登录（夸克 / UC） ---------------- */
 
 /** 创建扫码会话，返回 token（二维码内容不回传，图像走 /qr/image） */
 router.post('/qr/token', async (req, res) => {
-  ok(res, await createQrSession());
+  const provider = String(req.body?.provider || 'quark').trim();
+  ok(res, await createQrSession(provider));
 });
 
 /** 渲染二维码 PNG：?content=（由 token 接口内部生成，前端不构造） */
@@ -165,16 +166,20 @@ router.get('/qr/status', async (req, res) => {
   ok(res, await pollQrStatus(String(req.query.token || '').trim()));
 });
 
-/** 用一次性 serviceTicket 换取 Cookie 并保存账号 */
+/** 用一次性 serviceTicket 换取 Cookie 并保存账号（夸克/UC） */
 router.post('/qr/confirm', async (req, res) => {
   const ticket = String(req.body?.serviceTicket || '').trim();
   const token = String(req.body?.token || '').trim();
+  const provider = String(req.body?.provider || 'quark').trim();
   if (!ticket) throw Errors.validation('缺少 serviceTicket');
-  const cookie = await exchangeTicket(ticket);
+  if (!['quark', 'uc'].includes(provider)) throw Errors.validation(`扫码登录暂不支持：${provider}`);
+  const cookie = await exchangeTicket(ticket, provider);
   const name = String(req.body?.name || '').trim() || null;
   const moviePath = req.body?.moviePath ? String(req.body.moviePath) : undefined;
   const tvPath = req.body?.tvPath ? String(req.body.tvPath) : undefined;
-  const account = await syncQuarkAccount({ cookie, name, moviePath, tvPath });
+  const account = provider === 'uc'
+    ? (await syncProviderAccount({ provider, credential: cookie, name, moviePath, tvPath })).account
+    : await syncQuarkAccount({ cookie, name, moviePath, tvPath });
   consumeSession(token);
   ok(res, { account });
 });

@@ -291,11 +291,31 @@ export async function makeDirWithCookie({ cookie, parentFid = '0', name, account
 }
 
 /** 在当前网盘里按路径创建（或复用）目录，返回末级 fid 与路径 */
-export async function ensureDirPath(segments = []) {
-  const adapter = requireQuarkAdapter();
+/**
+ * 按网盘账号取适配器：用该账号自己的解密凭据，避免多账号串号。
+ * 未指定账号时回退到默认夸克适配器（兼容历史调用）。
+ */
+export function adapterForAccount(accountId = null, { provider = null } = {}) {
+  if (!accountId) return requireQuarkAdapter();
+  const account = repo.getAccount(accountId);
+  if (!account) throw Errors.notFound('网盘账号不存在');
+  const meta = getCloudProviderMeta(provider || account.provider);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${account.provider}`);
+  if (!meta.capabilities.transfer) {
+    throw Errors.unsupported(`${meta.label} 暂不支持转存：接口尚未接入`);
+  }
+  const credential = repo.accountCredential(account, getSetting(meta.credentialSettingKey) || '');
+  // 夸克走既有工厂以保留 endpoints 覆盖（测试 mock / 镜像部署）
+  const adapter = meta.value === 'quark' ? quarkAdapter(credential) : createCloudAdapter(meta.value, { credential });
+  if (!adapter?.configured) throw Errors.validation(`${meta.label} 凭据未配置`);
+  return adapter;
+}
+
+export async function ensureDirPath(segments = [], adapter = null) {
+  const target = adapter || requireQuarkAdapter();
   const clean = segments.map((item) => String(item || '').trim()).filter(Boolean);
   if (!clean.length) return { fid: '0', path: '/' };
-  const fid = await ensureCloudPath(adapter, clean, { startFid: '0' });
+  const fid = await ensureCloudPath(target, clean, { startFid: '0' });
   return { fid, path: `/${clean.join('/')}` };
 }
 
@@ -343,7 +363,33 @@ export async function syncProviderAccount({ provider, credential } = {}) {
   if (!value) throw Errors.validation(`尚未填写${meta.label}的${meta.credentialLabel}`);
 
   const accountName = meta.label;
-  // 接口未接入：不做任何真实校验，如实记录为「未验证」，不伪造 online
+  // 已接入账号信息接口的网盘（如 UC）做真实验证，成功才标 online；失败明确报错，不伪造成功
+  if (meta.capabilities.accountInfo) {
+    const adapter = createCloudAdapter(meta.value, { credential: value });
+    if (!adapter?.configured) throw Errors.validation(`${meta.label} 凭据无效`);
+    const info = await adapter.getAccountInfo({ refresh: true });
+    const profile = {
+      nickname: info.nickname || null,
+      avatar: info.avatar || null,
+      quotaTotal: info.quotaTotal || null,
+      quotaUsed: info.quotaUsed || null,
+    };
+    const account = repo.upsertAccount({
+      name: accountName,
+      provider: meta.value,
+      credentialEnc: encryptSecret(value),
+      status: 'online',
+      statusMessage: null,
+      nickname: info.nickname || null,
+      avatar: info.avatar || null,
+      moviePath: undefined,
+      tvPath: undefined,
+      profile,
+    });
+    return { account, profile, capabilities: meta.capabilities, note: meta.note };
+  }
+
+  // 未接入接口：不做任何真实校验，如实记录为「未验证」，不伪造 online
   const account = repo.upsertAccount({
     name: accountName,
     provider: meta.value,

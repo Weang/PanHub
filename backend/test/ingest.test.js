@@ -116,10 +116,10 @@ test('添加入库：未知网盘类型与不支持转存的网盘都明确拒�
 
   const unsupported = await h.api('/api/ingest/run', {
     method: 'POST',
-    body: { tmdbId: '438631', type: 'movie', provider: 'uc' },
+    body: { tmdbId: '438631', type: 'movie', provider: 'unknown-drive' },
   });
-  assert.equal(unsupported.status, 501);
-  assert.match(unsupported.body.error.message, /UC 网盘.*尚未接入/);
+  assert.equal(unsupported.status, 422);
+  assert.match(unsupported.body.error.message, /不支持的网盘类型/);
 });
 
 test('添加入库：TMDB ID 非法直接拒绝', async () => {

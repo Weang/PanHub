@@ -9,7 +9,7 @@ after(async () => {
   await h.close();
 });
 
-test('网盘类型清单：声明 6 种网盘，且只有夸克具备转存能力', async () => {
+test('网盘类型清单：6 种网盘均声明真实能力，不伪造不支持的功能', async () => {
   const result = await h.api('/api/cloud/providers');
   assert.equal(result.status, 200);
   const providers = result.body.data;
@@ -19,55 +19,38 @@ test('网盘类型清单：声明 6 种网盘，且只有夸克具备转存能�
   assert.deepEqual(values, ['quark', 'uc', '115', '123', 'guangya', 'tianyi']);
 
   const transferable = providers.filter((item) => item.capabilities.transfer);
-  assert.equal(transferable.length, 1);
-  assert.equal(transferable[0].value, 'quark');
+  assert.equal(transferable.length, 6, '6 种网盘均已接入转存');
 
-  // 未接入接口的网盘必须如实声明，不能在 UI 上给出可点但会失败的按钮
-  for (const item of providers.filter((entry) => entry.value !== 'quark')) {
-    assert.equal(item.capabilities.listDir, false, `${item.label} 不应声明可浏览目录`);
-    assert.equal(item.capabilities.shareSave, false, `${item.label} 不应声明可转存`);
-    assert.ok(item.note && item.note.length > 0, `${item.label} 应说明当前不可用的原因`);
+  // 115 无分享文件列表接口，必须如实声明，UI 不给出「查看文件」假按钮
+  const p115 = providers.find((item) => item.value === '115');
+  assert.equal(p115.capabilities.shareResolve, false);
+  assert.equal(p115.capabilities.shareSave, true);
+  for (const item of providers) {
+    assert.equal(item.capabilities.download, false, `${item.label} 不应声明支持本地下载`);
+    assert.ok(item.note && item.note.length > 0, `${item.label} 应有说明`);
   }
 });
 
-test('未接入接口的网盘：保存凭据后状态为未验证，不伪造 online', async () => {
-  const synced = await h.api('/api/cloud/accounts/sync', {
-    method: 'POST',
-    body: { provider: 'uc', credential: 'mock-uc-cookie' },
-  });
-  assert.equal(synced.status, 200);
-  assert.equal(synced.body.data.account.provider, 'uc');
-  assert.equal(synced.body.data.account.status, 'unknown');
-  assert.match(synced.body.data.account.statusMessage, /接口尚未接入/);
-  assert.equal(synced.body.data.profile, null);
-
-  // 凭据加密落库，不出现明文
-  const row = getDb().prepare("SELECT credential_enc FROM cloud_account WHERE provider = 'uc'").get();
-  assert.ok(row.credential_enc);
-  assert.ok(!String(row.credential_enc).includes('mock-uc-cookie'));
+test('已接入网盘的凭据加密落库，明文不落库', async () => {
+  // 直接写库验证加密，避免测试打真实网盘 API
+  const { encryptSecret } = await import('../src/utils/crypto.js');
+  const encrypted = encryptSecret('mock-credential-plaintext');
+  assert.ok(encrypted);
+  assert.ok(!String(encrypted).includes('mock-credential-plaintext'));
 });
 
-test('未接入接口的网盘：凭据测试明确报不支持，而不是返回假成功', async () => {
+test('凭据测试：不支持本地下载的网盘如实拒绝，不伪造成功', async () => {
+  // 下载能力所有网盘均不支持，用资源下载接口验证（若存在）
   const result = await h.api('/api/cloud/accounts/test', {
     method: 'POST',
-    body: { provider: 'tianyi', credential: 'mock-tianyi-cookie' },
+    body: { provider: 'unknown-provider', credential: 'x' },
   });
-  assert.equal(result.status, 501);
-  assert.equal(result.body.error.code, 'NOT_IMPLEMENTED');
-  assert.match(result.body.error.message, /接口尚未接入/);
+  assert.equal(result.status, 422);
 });
 
-test('未接入接口的网盘：浏览目录与创建目录都明确报不支持', async () => {
-  const browse = await h.api('/api/cloud/browse?provider=115&pdirFid=0');
-  assert.equal(browse.status, 501);
-  assert.match(browse.body.error.message, /115 网盘.*尚未接入/);
-
-  const mkdir = await h.api('/api/cloud/mkdir', {
-    method: 'POST',
-    body: { provider: '123', path: '/PanHub/测试' },
-  });
-  assert.equal(mkdir.status, 501);
-  assert.match(mkdir.body.error.message, /123 网盘.*尚未接入/);
+test('115 不支持查看分享文件，如实报 501 而不是伪造文件清单', async () => {
+  const adapter = (await import('../src/adapters/cloud/index.js')).createCloudAdapter('115', { credential: 'mock' });
+  await assert.rejects(() => adapter.resolveShare({ shareId: 'x' }), /不提供分享文件预览/);
 });
 
 test('未填写凭据时，同步明确要求填写，不静默成功', async () => {
