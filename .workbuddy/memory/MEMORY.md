@@ -1,5 +1,10 @@
 # PanHub 项目长期记忆
 
+## 提交约定
+- **每次改动完成后立即提交 git**（用户 2026-12-11 要求），不攒改动、不等用户催。
+- 一个改动涉及多个独立主题时按主题拆多个 commit，每个 commit 必须能独立构建且 `npm test` 通过。
+- 提交信息用中文 + Conventional Commits 前缀（`feat:` / `fix:` / `refactor:` / `feat(ui):`），正文列具体改动。
+
 ## 技术约定
 - 前端 Vue3 + Vite + Element Plus + Pinia；后端 Node22 + Express5(ESM) + better-sqlite3。
 - 数据库迁移：新增/修改表结构必须新增 `backend/src/database/migrations/00X_*.sql`，不要改已应用的迁移文件（有 checksum 校验）。
