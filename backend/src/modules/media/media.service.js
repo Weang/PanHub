@@ -1,4 +1,5 @@
 import * as repo from './media.repository.js';
+import { collectionOfMovie } from '../collection/collection.service.js';
 import { Errors } from '../../utils/errors.js';
 
 function mediaDto(row) {
@@ -12,6 +13,7 @@ function mediaDto(row) {
     backdropUrl: row.backdrop_url || null,
     tmdbId: row.tmdb_id,
     imdbId: row.imdb_id,
+    tmdbCollectionId: row.tmdb_collection_id || null,
     rating: row.rating,
     genres: row.genres || [],
     runtimeMinutes: row.runtime_minutes,
@@ -146,6 +148,9 @@ export function getMediaDetail(id) {
     })),
     fileGroups: [...fileGroups.values()],
     fileCount: files.length,
+    // 文件级信息是否可用：飞牛影视 API 不返回路径/大小/编码，前端据此给出说明而不是空白表
+    fileInfoAvailable: files.some((file) => file.path || file.sizeBytes || file.resolution || file.videoCodec),
+    collection: item.type === 'movie' ? collectionOfMovie(item.id) : null,
   };
 }
 

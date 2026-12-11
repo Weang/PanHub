@@ -1,0 +1,45 @@
+import { Router } from 'express';
+import * as service from './collection.service.js';
+import { taskQueue } from '../task/task.queue.js';
+
+const router = Router();
+
+// 固定路径必须先于 /:id 注册
+router.get('/', (req, res) => {
+  res.json({ ok: true, data: service.listCollections(req.query || {}) });
+});
+
+router.get('/stats', (req, res) => {
+  res.json({ ok: true, data: service.stats() });
+});
+
+router.get('/missing', (req, res) => {
+  res.json({ ok: true, data: service.listMissingMovies(req.query || {}) });
+});
+
+/** 从 TMDB 重新拉取全部合集成员（后台任务） */
+router.post('/refresh', (req, res) => {
+  const { task, deduplicated } = taskQueue.enqueue({
+    type: 'collection.refresh',
+    payload: {},
+    dedupeKey: 'collection.refresh',
+  });
+  res.json({ ok: true, data: { task, deduplicated } });
+});
+
+router.get('/:id', (req, res) => {
+  res.json({ ok: true, data: service.getCollectionDetail(req.params.id) });
+});
+
+/** 刷新单个合集（同步返回结果，合集成员通常几十条，耗时可接受） */
+router.post('/:id/refresh', async (req, res, next) => {
+  try {
+    const row = service.getCollectionDetail(req.params.id).collection;
+    const data = await service.refreshCollection(row.tmdbCollectionId);
+    res.json({ ok: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+export default router;

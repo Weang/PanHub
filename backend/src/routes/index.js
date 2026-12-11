@@ -12,6 +12,10 @@ import missingRoutes from '../modules/missing/missing.routes.js';
 import resourceRoutes from '../modules/resource/resource.routes.js';
 import cloudRoutes from '../modules/cloud/cloud.routes.js';
 import transferRoutes from '../modules/transfer/transfer.routes.js';
+import followRoutes from '../modules/follow/follow.routes.js';
+import movieCollectionRoutes from '../modules/collection/collection.routes.js';
+import ingestRoutes from '../modules/ingest/ingest.routes.js';
+import discoverRoutes from '../modules/discover/discover.routes.js';
 import { getLibraryDetail, listLibraries } from '../modules/library/library.service.js';
 import { ok } from '../utils/respond.js';
 
@@ -29,6 +33,11 @@ router.use('/missing', missingRoutes);
 router.use('/resources', resourceRoutes);
 router.use('/cloud', cloudRoutes);
 router.use('/transfers', transferRoutes);
+router.use('/follow', followRoutes);
+// 注意：/collections 已被「扁平媒体库列表」占用，电影合集用 /movie-collections
+router.use('/movie-collections', movieCollectionRoutes);
+router.use('/ingest', ingestRoutes);
+router.use('/discover', discoverRoutes);
 router.use('/', eventsRoutes);
 
 // 扁平媒体库列表（跨服务器）

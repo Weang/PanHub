@@ -175,9 +175,14 @@ test('Dashboard 统计来自真实数据库', async () => {
   assert.equal(body.data.media.series, 1);
   assert.equal(body.data.media.episodes, 4);
   assert.equal(body.data.media.files, 7);
-  assert.equal(body.data.recentMedia.length, 4);
   assert.equal(body.data.missing.available, false);
-  assert.ok(body.data.libraries.total >= 3);
+  // 首页已简化：分布 / 最近入库 / 最近任务 / 系统信息不再返回
+  assert.equal(body.data.recentMedia, undefined);
+  assert.equal(body.data.recentTasks, undefined);
+  assert.equal(body.data.libraries, undefined);
+  assert.equal(body.data.system, undefined);
+  assert.equal(body.data.follow.available, true);
+  assert.ok(Array.isArray(body.data.follow.watching));
 });
 
 test('电影列表、筛选与排序', async () => {

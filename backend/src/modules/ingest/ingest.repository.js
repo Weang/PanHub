@@ -1,0 +1,144 @@
+import crypto from 'node:crypto';
+import { getDb } from '../../database/client.js';
+import { Errors } from '../../utils/errors.js';
+
+/** 「添加入库」运行记录持久化 */
+
+function now() {
+  return new Date().toISOString();
+}
+
+export function createRun(payload) {
+  const info = getDb()
+    .prepare(
+      `INSERT INTO ingest_run
+        (tmdb_id, type, title, year, provider, status, resource_id, transfer_id,
+         temp_path, target_path, candidates, selected_resource, created_at)
+       VALUES
+        (@tmdbId, @type, @title, @year, @provider, @status, @resourceId, @transferId,
+         @tempPath, @targetPath, @candidates, @selectedResource, @createdAt)`,
+    )
+    .run({
+      tmdbId: String(payload.tmdbId),
+      type: payload.type === 'series' ? 'series' : 'movie',
+      title: payload.title || null,
+      year: payload.year ?? null,
+      provider: payload.provider || 'quark',
+      status: payload.status || 'pending',
+      resourceId: payload.resourceId ?? null,
+      transferId: payload.transferId ?? null,
+      tempPath: payload.tempPath || null,
+      targetPath: payload.targetPath || null,
+      candidates: Number(payload.candidates) || 0,
+      selectedResource: payload.selectedResource ? JSON.stringify(payload.selectedResource) : null,
+      createdAt: now(),
+    });
+  return getRun(Number(info.lastInsertRowid));
+}
+
+export function getRun(id) {
+  const row = getDb().prepare('SELECT * FROM ingest_run WHERE id = ?').get(Number(id));
+  return row ? hydrate(row) : null;
+}
+
+export function updateRun(id, patch = {}) {
+  const columns = {
+    status: 'status',
+    transferId: 'transfer_id',
+    tempPath: 'temp_path',
+    targetPath: 'target_path',
+    movedFiles: 'moved_files',
+    skippedFiles: 'skipped_files',
+    message: 'message',
+    error: 'error',
+    finishedAt: 'finished_at',
+  };
+  const sets = [];
+  const params = { id: Number(id) };
+  for (const [key, column] of Object.entries(columns)) {
+    if (patch[key] === undefined) continue;
+    sets.push(`${column} = @${key}`);
+    params[key] = patch[key];
+  }
+  if (!sets.length) return getRun(id);
+  getDb().prepare(`UPDATE ingest_run SET ${sets.join(', ')} WHERE id = @id`).run(params);
+  return getRun(id);
+}
+
+export function listRuns({ tmdbId = null, type = null, status = null, page = 1, pageSize = 20 } = {}) {
+  const db = getDb();
+  const where = [];
+  const params = {};
+  if (tmdbId) {
+    where.push('tmdb_id = @tmdbId');
+    params.tmdbId = String(tmdbId);
+  }
+  if (type) {
+    where.push('type = @type');
+    params.type = String(type);
+  }
+  if (status) {
+    where.push('status = @status');
+    params.status = String(status);
+  }
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
+  const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
+  const total = db.prepare(`SELECT COUNT(*) AS count FROM ingest_run ${clause}`).get(params).count;
+  const rows = db
+    .prepare(`SELECT * FROM ingest_run ${clause} ORDER BY id DESC LIMIT @limit OFFSET @offset`)
+    .all({ ...params, limit, offset });
+  return { items: rows.map(hydrate), total, page: Number(page) || 1, pageSize: limit };
+}
+
+/** 同一 TMDB 条目是否有正在进行的添加任务（防重复点击） */
+export function hasActiveRun(tmdbId, type) {
+  const row = getDb()
+    .prepare(
+      `SELECT id FROM ingest_run
+       WHERE tmdb_id = ? AND type = ? AND status IN ('pending','running')
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(String(tmdbId), type === 'series' ? 'series' : 'movie');
+  return Boolean(row);
+}
+
+export function dedupeKeyFor({ shareId, targetPath }) {
+  return crypto
+    .createHash('sha256')
+    .update(`${shareId}|${targetPath}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+function hydrate(row) {
+  let selected = null;
+  if (row.selected_resource) {
+    try {
+      selected = JSON.parse(row.selected_resource);
+    } catch {
+      selected = null;
+    }
+  }
+  return {
+    id: row.id,
+    tmdbId: row.tmdb_id,
+    type: row.type,
+    title: row.title,
+    year: row.year,
+    provider: row.provider,
+    status: row.status,
+    resourceId: row.resource_id,
+    transferId: row.transfer_id,
+    tempPath: row.temp_path,
+    targetPath: row.target_path,
+    movedFiles: row.moved_files,
+    skippedFiles: row.skipped_files,
+    candidates: row.candidates,
+    selectedResource: selected,
+    message: row.message,
+    error: row.error,
+    createdAt: row.created_at,
+    finishedAt: row.finished_at,
+  };
+}

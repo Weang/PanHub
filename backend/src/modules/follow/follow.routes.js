@@ -1,0 +1,105 @@
+import { Router } from 'express';
+import {
+  createRule,
+  deleteRule,
+  getRule,
+  listRules,
+  listRuns,
+  previewSupplement,
+  updateRule,
+} from './follow.service.js';
+import { taskQueue } from '../task/task.queue.js';
+import { ok } from '../../utils/respond.js';
+
+const router = Router();
+
+/* 固定路径必须先于 /:id，避免被当成 id 匹配 */
+router.get('/rules', (req, res) => {
+  ok(res, listRules(req.query));
+});
+
+router.post('/rules', (req, res) => {
+  ok(res, createRule(req.body || {}), 201);
+});
+
+router.get('/rules/:id', (req, res) => {
+  ok(res, getRule(req.params.id));
+});
+
+router.put('/rules/:id', (req, res) => {
+  ok(res, updateRule(req.params.id, req.body || {}));
+});
+
+router.delete('/rules/:id', (req, res) => {
+  ok(res, { deleted: deleteRule(req.params.id) });
+});
+
+router.post('/rules/:id/run', (req, res) => {
+  getRule(req.params.id); // 存在性校验，错误在入队前返回
+  const { task, deduplicated } = taskQueue.enqueue({
+    type: 'follow.run',
+    payload: {
+      ruleId: Number(req.params.id),
+      force: Boolean(req.body?.force),
+    },
+    priority: 5,
+    dedupeKey: `follow.run:rule:${req.params.id}`,
+    maxAttempts: 2,
+  });
+  ok(res, { task, deduplicated }, 202);
+});
+
+router.get('/runs', (req, res) => {
+  ok(
+    res,
+    listRuns({
+      mediaItemId: req.query.mediaItemId,
+      ruleId: req.query.ruleId,
+      page: req.query.page,
+      pageSize: req.query.pageSize,
+    }),
+  );
+});
+
+router.get('/preview', async (req, res) => {
+  if (!req.query.mediaItemId) {
+    ok(res, { mediaItem: null, keyword: null, missing: 0, groups: [], items: [], note: '请指定 mediaItemId' });
+    return;
+  }
+  ok(res, await previewSupplement(req.query.mediaItemId));
+});
+
+/** 手动触发一次全量规则检查（只入队，不直接联网）。 */
+router.post('/check', (req, res) => {
+  const { task, deduplicated } = taskQueue.enqueue({
+    type: 'follow.check',
+    payload: {},
+    priority: 6,
+    dedupeKey: 'follow.check',
+    maxAttempts: 2,
+  });
+  ok(res, { task, deduplicated }, 202);
+});
+
+/** 手动补集：不依赖规则，适合从缺失剧集页直接发起。 */
+router.post('/supplement', (req, res) => {
+  const body = req.body || {};
+  if (!body.mediaItemId) {
+    ok(res, { error: '缺少 mediaItemId' }, 400);
+    return;
+  }
+  const { task, deduplicated } = taskQueue.enqueue({
+    type: 'follow.supplement',
+    payload: {
+      mediaItemId: Number(body.mediaItemId),
+      targetPath: body.targetPath || null,
+      autoScan: body.autoScan !== false,
+    },
+    priority: 5,
+    dedupeKey: `follow.supplement:${body.mediaItemId}`,
+    maxAttempts: 2,
+  });
+  ok(res, { task, deduplicated }, 202);
+});
+
+export default router;

@@ -51,6 +51,50 @@ const MOVIES = {
     imdb_id: 'tt1160419',
     external_ids: { imdb_id: 'tt1160419' },
     status: 'Released',
+    belongs_to_collection: {
+      id: 726871,
+      name: '沙丘合集',
+      poster_path: '/collection-dune.jpg',
+      backdrop_path: '/collection-dune-bd.jpg',
+    },
+  },
+  // 同合集的第二部：本地没有入库，用来验证「合集中缺失的电影」
+  693134: {
+    id: 693134,
+    title: '沙丘 2',
+    original_title: 'Dune: Part Two',
+    release_date: '2024-02-27',
+    overview: '保罗与弗雷曼人联手复仇。',
+    poster_path: '/movie-dune2.jpg',
+    backdrop_path: null,
+    vote_average: 8.2,
+    genres: [{ id: 878, name: '科幻' }],
+    runtime: 166,
+    imdb_id: 'tt15239678',
+    external_ids: { imdb_id: 'tt15239678' },
+    status: 'Released',
+    belongs_to_collection: {
+      id: 726871,
+      name: '沙丘合集',
+      poster_path: '/collection-dune.jpg',
+      backdrop_path: '/collection-dune-bd.jpg',
+    },
+  },
+};
+
+/** TMDB /collection/{id} 的成员列表 */
+const COLLECTIONS = {
+  726871: {
+    id: 726871,
+    name: '沙丘合集',
+    original_name: 'Dune Collection',
+    overview: '厄拉科斯系列。',
+    poster_path: '/collection-dune.jpg',
+    backdrop_path: '/collection-dune-bd.jpg',
+    parts: [
+      { id: 438631, title: '沙丘', original_title: 'Dune', release_date: '2021-09-15', poster_path: '/movie-dune.jpg', overview: '第一部分。', vote_average: 7.8 },
+      { id: 693134, title: '沙丘 2', original_title: 'Dune: Part Two', release_date: '2024-02-27', poster_path: '/movie-dune2.jpg', overview: '第二部分。', vote_average: 8.2 },
+    ],
   },
 };
 
@@ -176,6 +220,17 @@ export function createMockTmdb(options = {}) {
         return;
       }
       json(res, 200, { ...tv });
+      return;
+    }
+
+    match = pathname.match(/^\/collection\/(\d+)$/);
+    if (match) {
+      const collection = COLLECTIONS[Number(match[1])];
+      if (!collection) {
+        json(res, 404, { status_code: 34, status_message: 'The resource you requested could not be found.', success: false });
+        return;
+      }
+      json(res, 200, { ...collection, total_results: collection.parts.length, total_pages: 1 });
       return;
     }
 

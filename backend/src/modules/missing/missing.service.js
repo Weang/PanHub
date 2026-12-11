@@ -42,14 +42,13 @@ export function getMissingOverview() {
   const db = getDb();
   const settings = getTmdbSettings();
   const counts = mediaRepo.getCounts();
+  // 统计口径必须与列表一致：只认 movie/series 级来源，season/episode 残留不算
+  const inLibrary = "EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id AND s.item_type IN ('movie', 'series'))";
   const unmatched = db
-    .prepare("SELECT COUNT(*) AS count FROM media_item WHERE metadata_state = 'unmatched'")
+    .prepare(`SELECT COUNT(*) AS count FROM media_item mi WHERE mi.metadata_state = 'unmatched' AND ${inLibrary}`)
     .get().count;
   const seriesTotal = db
-    .prepare(
-      `SELECT COUNT(*) AS count FROM media_item mi WHERE mi.type = 'series'
-         AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id)`,
-    )
+    .prepare(`SELECT COUNT(*) AS count FROM media_item mi WHERE mi.type = 'series' AND ${inLibrary}`)
     .get().count;
   const lastScan = db.prepare('SELECT MAX(tmdb_last_synced_at) AS at FROM media_item').get();
 
@@ -61,7 +60,8 @@ export function getMissingOverview() {
     seriesWithMissing: counts.seriesWithMissing,
     missingEpisodes: counts.missingEpisodes,
     airedEpisodes: db
-      .prepare("SELECT IFNULL(SUM(aired_episode_count), 0) AS count FROM media_item WHERE type = 'series'")
+      .prepare(`SELECT IFNULL(SUM(mi.aired_episode_count), 0) AS count FROM media_item mi
+                WHERE mi.type = 'series' AND ${inLibrary}`)
       .get().count,
     unmatchedSeries: unmatched,
     note: settings.apiKey

@@ -1,0 +1,126 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startHarness } from './harness.js';
+
+const h = await startHarness();
+const { createMockEmbyServer } = await import('./mock-emby.js');
+const { createMockTmdb } = await import('./mock-tmdb.js');
+const { getDb } = await import('../src/database/client.js');
+const collectionRepo = await import('../src/modules/collection/collection.repository.js');
+
+let emby;
+let tmdb;
+let serverId;
+let duneMediaItemId;
+
+before(async () => {
+  emby = await createMockEmbyServer({ serverName: 'Mock Emby', pageLimit: 2 });
+  tmdb = await createMockTmdb({ apiKey: 'test-tmdb-key' });
+
+  await h.api('/api/settings', {
+    method: 'PUT',
+    body: {
+      values: {
+        'tmdb.apiKey': 'test-tmdb-key',
+        'tmdb.baseUrl': tmdb.url,
+        'tmdb.imageBaseUrl': 'https://img.test/t/p',
+        'tmdb.language': 'zh-CN',
+      },
+    },
+  });
+
+  const created = await h.api('/api/libraries', {
+    method: 'POST',
+    body: { name: 'Emby', type: 'emby', baseUrl: emby.url, apiKey: 'test-key' },
+  });
+  serverId = created.body.data.id;
+  await h.waitForTask(created.body.data.probeTaskId);
+
+  const sync = await h.api(`/api/libraries/${serverId}/sync`, { method: 'POST', body: {} });
+  const task = await h.waitForTask(sync.body.data.task.id);
+  assert.equal(task.status, 'completed', task.error);
+
+  const scan = await h.api('/api/metadata/scan', { method: 'POST', body: { force: true } });
+  const scanTask = await h.waitForTask(scan.body.data.task.id);
+  assert.equal(scanTask.status, 'completed', scanTask.error);
+
+  const movies = await h.api('/api/media?type=movie&q=沙丘');
+  duneMediaItemId = movies.body.data.items[0].id;
+});
+
+after(async () => {
+  if (emby) await emby.close();
+  if (tmdb) await tmdb.close();
+  await h.close();
+});
+
+test('元数据扫描会记录 TMDB 合集归属，并把该片记为合集成员', async () => {
+  const db = getDb();
+  const media = db.prepare('SELECT tmdb_collection_id FROM media_item WHERE id = ?').get(duneMediaItemId);
+  assert.equal(media.tmdb_collection_id, '726871');
+
+  const collection = collectionRepo.getCollectionByTmdbId('726871');
+  assert.ok(collection, '合集应已落库');
+  assert.equal(collection.name, '沙丘合集');
+
+  const items = collectionRepo.listCollectionItems(collection.id);
+  const own = items.find((item) => item.tmdb_movie_id === '438631');
+  assert.ok(own, '本地已入库的那部应成为合集成员');
+  assert.equal(own.media_item_id, duneMediaItemId);
+});
+
+test('影视详情返回合集入口（含已入库数与缺失数）', async () => {
+  const detail = await h.api(`/api/media/${duneMediaItemId}`);
+  assert.equal(detail.status, 200);
+  const collection = detail.body.data.collection;
+  assert.ok(collection, '详情应返回合集信息');
+  assert.equal(collection.tmdbCollectionId, '726871');
+  assert.equal(collection.name, '沙丘合集');
+  assert.ok(collection.ownedCount >= 1);
+});
+
+test('合集列表：从 TMDB 拉取全部成员后才能统计缺失', async () => {
+  // 扫描阶段只记录了归属，成员尚未全量拉取；此时缺失数是 0
+  const before = await h.api('/api/movie-collections');
+  assert.equal(before.status, 200);
+  assert.equal(before.body.data.total, 1);
+  const beforeItem = before.body.data.items[0];
+  assert.equal(beforeItem.ownedCount, 1);
+
+  const refreshed = await h.api(`/api/movie-collections/${beforeItem.id}/refresh`, { method: 'POST', body: {} });
+  assert.equal(refreshed.status, 200);
+  assert.equal(refreshed.body.data.items.length, 2, 'TMDB 合集应有 2 部');
+  assert.equal(refreshed.body.data.ownedCount, 1);
+  assert.equal(refreshed.body.data.missingCount, 1);
+});
+
+test('合集中缺失的电影：只列出 TMDB 有、本地没有的那部', async () => {
+  const missing = await h.api('/api/movie-collections/missing');
+  assert.equal(missing.status, 200);
+  assert.equal(missing.body.data.total, 1);
+  const item = missing.body.data.items[0];
+  assert.equal(item.tmdbMovieId, '693134');
+  assert.equal(item.title, '沙丘 2');
+  assert.equal(item.owned, false);
+  assert.equal(item.collectionName, '沙丘合集');
+});
+
+test('合集详情：成员按上映顺序返回，并标注哪些已入库', async () => {
+  const list = await h.api('/api/movie-collections');
+  const id = list.body.data.items[0].id;
+  const detail = await h.api(`/api/movie-collections/${id}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.data.items.length, 2);
+  assert.equal(detail.body.data.items[0].tmdbMovieId, '438631');
+  assert.equal(detail.body.data.items[0].owned, true);
+  assert.equal(detail.body.data.items[1].owned, false);
+});
+
+test('合集统计与真实数据一致（不伪造已收全）', async () => {
+  const stats = await h.api('/api/movie-collections/stats');
+  assert.equal(stats.status, 200);
+  assert.equal(stats.body.data.collections, 1);
+  assert.equal(stats.body.data.members, 2);
+  assert.equal(stats.body.data.owned, 1);
+  assert.equal(stats.body.data.missing, 1);
+});

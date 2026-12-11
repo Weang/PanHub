@@ -71,14 +71,14 @@ export class TaskQueue {
   }
 
   /** 入队；相同 dedupeKey 的活跃任务不会重复创建 */
-  enqueue({ type, payload = null, priority = 5, dedupeKey = null, maxAttempts = 3 }) {
+  enqueue({ type, payload = null, priority = 5, dedupeKey = null, maxAttempts = 3, availableAt = null }) {
     if (dedupeKey) {
       const existing = repo.findActiveByDedupe(dedupeKey);
       if (existing) return { task: existing, deduplicated: true };
     }
     let task;
     try {
-      task = repo.createTask({ type, payload, priority, dedupeKey, maxAttempts });
+      task = repo.createTask({ type, payload, priority, dedupeKey, maxAttempts, availableAt });
     } catch (error) {
       if (String(error.message).includes('UNIQUE')) {
         const existing = repo.findActiveByDedupe(dedupeKey);

@@ -2,6 +2,7 @@ import { getDb } from '../../database/client.js';
 import { createTmdbAdapter, pickBestMatch } from '../../adapters/tmdb/TmdbAdapter.js';
 import { getTmdbSettings } from '../settings/settings.service.js';
 import * as mediaRepo from '../media/media.repository.js';
+import * as collectionService from '../collection/collection.service.js';
 import { Errors } from '../../utils/errors.js';
 import { normalizeTitle } from '../../adapters/normalize.js';
 
@@ -123,6 +124,18 @@ async function syncItemMetadata(db, adapter, item, ctx) {
       vote_average: detail.vote_average,
       status: detail.status,
     });
+    // 记录 TMDB 合集归属；成员详情等打开合集页时再拉，避免扫描打满 TMDB
+    try {
+      collectionService.attachMovieCollection(
+        db,
+        item.id,
+        detail.belongs_to_collection || null,
+        (path, size) => adapter.imageUrl(path, size),
+      );
+    } catch (error) {
+      // 合集归属失败不影响主元数据
+      void error;
+    }
     return { matched: true, tmdbId, matchedBy: resolved.matchedBy };
   }
 

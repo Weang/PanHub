@@ -12,7 +12,7 @@ router.get('/meta', (req, res) => {
       name: 'PanHub',
       version: config.version,
       env: config.env,
-      stage: 'P2',
+      stage: 'P3',
     },
     adapters: ADAPTER_TYPES,
     paths: {
@@ -33,8 +33,8 @@ router.get('/meta', (req, res) => {
       missingEpisodes: { available: true, stage: 'P1' },
       resourceSearch: { available: true, stage: 'P2' },
       cloudStorage: { available: true, stage: 'P2' },
-      autoFollow: { available: false, stage: 'P3', reason: '自动追更依赖补集策略，尚未实现' },
-      auth: { available: false, stage: 'P4', reason: '当前为内网单用户模式' },
+      autoFollow: { available: true, stage: 'P3' },
+      auth: { available: false, stage: null, reason: '不开发：定位为内网单用户工具，请勿直接暴露公网' },
     },
   });
 });

@@ -7,6 +7,7 @@ import {
   facets,
   checkValidity,
 } from './resource.service.js';
+import { findLocalByTmdbId, getTmdbTitle, resolveTargetPath, searchTmdbTitles } from './tmdbSearch.service.js';
 import { PansouAdapter } from '../../adapters/pansou/PansouAdapter.js';
 import { getSetting } from '../settings/settings.service.js';
 import { ok } from '../../utils/respond.js';
@@ -26,6 +27,46 @@ router.post('/search', async (req, res) => {
     save: body.save !== false,
   });
   ok(res, result);
+});
+
+/** 按 TMDB 影视条目搜索（先定片，再找资源，避免同名混淆） */
+router.get('/tmdb-search', async (req, res) => {
+  ok(
+    res,
+    await searchTmdbTitles({
+      q: req.query.q,
+      type: req.query.type || null,
+      year: req.query.year || null,
+      page: req.query.page,
+    }),
+  );
+});
+
+/** 单条 TMDB 详情 + 本地是否已有 */
+router.get('/tmdb-title', async (req, res) => {
+  ok(res, await getTmdbTitle({ tmdbId: req.query.tmdbId, type: req.query.type || 'movie' }));
+});
+
+/** 本地存在性检查：一律按 tmdb_id，不用标题猜 */
+router.get('/local-lookup', (req, res) => {
+  ok(res, { local: findLocalByTmdbId(req.query.tmdbId, req.query.type || null) });
+});
+
+/** 目标目录建议：本地已存在时区分「替换 / 新增」 */
+router.post('/target-path', (req, res) => {
+  const body = req.body || {};
+  ok(
+    res,
+    {
+      path: resolveTargetPath({
+        basePath: body.basePath || getSetting('quark.targetPath') || '/PanHub',
+        title: body.title,
+        year: body.year,
+        localExists: Boolean(body.localExists),
+        mode: body.mode === 'replace' ? 'replace' : 'add',
+      }),
+    },
+  );
 });
 
 /** 已入库资源列表（收藏、历史搜索结果） */

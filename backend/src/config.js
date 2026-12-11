@@ -20,7 +20,7 @@ const dataDir = path.resolve(process.env.PANHUB_DATA_DIR || path.join(backendRoo
 export const config = {
   env: process.env.NODE_ENV || 'development',
   isProd: process.env.NODE_ENV === 'production',
-  version: '0.3.0',
+  version: '0.5.0',
   port: envInt('PANHUB_PORT', envInt('PORT', 3000)),
   host: process.env.PANHUB_HOST || '0.0.0.0',
   dataDir,

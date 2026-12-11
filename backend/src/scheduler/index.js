@@ -6,10 +6,36 @@ import { getSetting } from '../modules/settings/settings.service.js';
 
 const logger = createLogger({ module: 'scheduler' });
 let timer = null;
+let lastFollowCheckAt = 0;
+
+/** P3：按全局开关与检查间隔，周期触发追更规则检查（只入队）。 */
+function tickFollow() {
+  try {
+    if (!getSetting('follow.enabled')) return;
+    const interval = Number(getSetting('follow.checkIntervalMinutes')) || 360;
+    const gateMs = Math.min(interval, 60) * 60000;
+    if (Date.now() - lastFollowCheckAt < gateMs) return;
+    const { task, deduplicated } = taskQueue.enqueue({
+      type: 'follow.check',
+      payload: {},
+      priority: 7,
+      dedupeKey: 'follow.check',
+      maxAttempts: 2,
+    });
+    if (!deduplicated) {
+      lastFollowCheckAt = Date.now();
+      logger.info('追更检查已入队', { taskId: task.id, intervalMinutes: interval });
+    }
+  } catch (error) {
+    logger.error('追更调度异常', { message: error.message });
+  }
+}
 
 /** 按各服务器配置的间隔触发同步；未到间隔不重复入队（队列内部还会按 dedupeKey 去重） */
 function tick() {
   try {
+    // 追更检查与媒体库同步开关相互独立，先执行避免被 autoSyncEnabled=false 提前返回。
+    tickFollow();
     if (!getSetting('sync.autoSyncEnabled')) return;
     const servers = libraryRepo.listSyncableServers();
     const nowMs = Date.now();

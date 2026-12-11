@@ -1,4 +1,5 @@
 import { getDb, stmt } from '../../database/client.js';
+import { getSetting } from '../settings/settings.service.js';
 
 const now = () => new Date().toISOString();
 
@@ -305,7 +306,6 @@ export function pruneStaleSources(db, libraryId, taskId) {
     .prepare(
       `DELETE FROM media_item_source
        WHERE library_id = @libraryId
-         AND item_type IN ('movie', 'series')
          AND IFNULL(last_seen_task_id, '') <> @taskId`,
     )
     .run({ libraryId, taskId }).changes;
@@ -372,7 +372,7 @@ function parseGenres(row) {
 }
 
 const LIST_COLUMNS = `mi.id, mi.type, mi.title, mi.original_title, mi.year, mi.poster_url, mi.tmdb_id,
-    mi.imdb_id, mi.rating, mi.genres, mi.season_count, mi.episode_count, mi.runtime_minutes, mi.created_at, mi.updated_at,
+    mi.imdb_id, mi.tmdb_collection_id, mi.rating, mi.genres, mi.season_count, mi.episode_count, mi.runtime_minutes, mi.created_at, mi.updated_at,
     mi.metadata_state, mi.tmdb_status, mi.in_production, mi.total_seasons, mi.last_air_date,
     mi.aired_episode_count, mi.available_aired_episode_count, mi.missing_episode_count, mi.completeness,
     (SELECT MAX(COALESCE(mf.added_at, mf.created_at)) FROM media_file mf WHERE mf.media_item_id = mi.id) AS last_added_at,
@@ -383,7 +383,8 @@ const LIST_COLUMNS = `mi.id, mi.type, mi.title, mi.original_title, mi.year, mi.p
 
 function buildFilters({ type, q, year, serverId, libraryId, ids, completeness, metadata }) {
   // 没有任何服务器来源的条目属于孤立元数据（例如服务器已删除），不在列表中展示，但数据保留
-  const where = ['EXISTS (SELECT 1 FROM media_item_source src0 WHERE src0.media_item_id = mi.id)'];
+  // 只认 movie/series 级来源：season/episode 级来源可能残留，不能据此判定条目仍在库
+  const where = [`EXISTS (SELECT 1 FROM media_item_source src0 WHERE src0.media_item_id = mi.id AND src0.item_type IN ('movie', 'series'))`];
   const params = {};
   if (type) {
     where.push('mi.type = @type');
@@ -567,21 +568,23 @@ export function getCounts() {
     .prepare(
       `SELECT
         (SELECT COUNT(*) FROM media_item mi WHERE type = 'movie'
-           AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id)) AS movies,
+           AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id AND s.item_type IN ('movie', 'series'))) AS movies,
         (SELECT COUNT(*) FROM media_item mi WHERE type = 'series'
-           AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id)) AS series,
+           AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id AND s.item_type IN ('movie', 'series'))) AS series,
         (SELECT COUNT(*) FROM episode e WHERE EXISTS (
-           SELECT 1 FROM media_item_source s WHERE s.media_item_id = e.media_item_id)) AS episodes,
+           SELECT 1 FROM media_item_source s WHERE s.media_item_id = e.media_item_id AND s.item_type IN ('movie', 'series'))) AS episodes,
         (SELECT COUNT(*) FROM media_file) AS files,
         (SELECT COUNT(*) FROM season se WHERE EXISTS (
-           SELECT 1 FROM media_item_source s WHERE s.media_item_id = se.media_item_id)) AS seasons,
+           SELECT 1 FROM media_item_source s WHERE s.media_item_id = se.media_item_id AND s.item_type IN ('movie', 'series'))) AS seasons,
         (SELECT IFNULL(SUM(size_bytes), 0) FROM media_file) AS total_size,
         (SELECT COUNT(*) FROM media_item mi WHERE type = 'series' AND episode_count > 0) AS series_with_episodes,
-        (SELECT IFNULL(SUM(missing_episode_count), 0) FROM media_item WHERE type = 'series') AS missing_episodes,
-        (SELECT COUNT(*) FROM media_item WHERE type = 'series' AND missing_episode_count > 0) AS series_with_missing,
+        (SELECT IFNULL(SUM(mi.missing_episode_count), 0) FROM media_item mi WHERE mi.type = 'series'
+           AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id AND s.item_type IN ('movie', 'series'))) AS missing_episodes,
+        (SELECT COUNT(*) FROM media_item mi WHERE mi.type = 'series' AND mi.missing_episode_count > 0
+           AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id AND s.item_type IN ('movie', 'series'))) AS series_with_missing,
         (SELECT COUNT(*) FROM media_item WHERE metadata_state = 'matched') AS matched_items,
         (SELECT COUNT(*) FROM media_item mi WHERE EXISTS (
-           SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id)) AS total_items`,
+           SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id AND s.item_type IN ('movie', 'series'))) AS total_items`,
     )
     .get();
   return {
@@ -692,7 +695,7 @@ export function listItemsForMetadata({ refreshDays = 7, ids = null, force = fals
   const threshold = new Date(Date.now() - Math.max(1, refreshDays) * 86400000).toISOString();
   const where = [];
   const params = {};
-  where.push("EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = media_item.id)");
+  where.push("EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = media_item.id AND s.item_type IN ('movie', 'series'))");
   where.push("(type = 'movie' OR type = 'series')");
   if (!force) {
     where.push('(tmdb_last_synced_at IS NULL OR tmdb_last_synced_at < @threshold)');
@@ -715,13 +718,23 @@ export function listItemsForMetadata({ refreshDays = 7, ids = null, force = fals
     .all(params);
 }
 
-/** 重算某部剧的完整度统计（只统计已播出的集） */
-export function recomputeSeriesStats(db, mediaItemId) {
+/**
+ * 是否把特别篇（第 0 季）计入缺失统计。
+ * 特别篇通常不参与正片追更，默认不计入；可在系统设置里打开。
+ */
+export function includeSpecialsInMissing() {
+  return getSetting('missing.includeSpecials') === true;
+}
+
+/** 重算某部剧的完整度统计（只统计已播出的集；特别篇是否计入由设置决定） */
+export function recomputeSeriesStats(db, mediaItemId, { includeSpecials = null } = {}) {
+  const withSpecials = includeSpecials === null ? includeSpecialsInMissing() : Boolean(includeSpecials);
+  const seasonFilter = withSpecials ? '' : ' AND e.season_number > 0';
   const row = db
     .prepare(
       `SELECT
-         SUM(CASE WHEN e.aired = 1 THEN 1 ELSE 0 END) AS aired,
-         SUM(CASE WHEN e.aired = 1 AND EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id) THEN 1 ELSE 0 END) AS available
+         SUM(CASE WHEN e.aired = 1${seasonFilter} THEN 1 ELSE 0 END) AS aired,
+         SUM(CASE WHEN e.aired = 1${seasonFilter} AND EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id) THEN 1 ELSE 0 END) AS available
        FROM episode e WHERE e.media_item_id = ?`,
     )
     .get(mediaItemId);
@@ -734,14 +747,14 @@ export function recomputeSeriesStats(db, mediaItemId) {
        missing_episode_count = @missing, completeness = @completeness, updated_at = @at
      WHERE id = @id`,
   ).run({ id: mediaItemId, aired, available, missing, completeness, at: now() });
-  return { aired, available, missing, completeness };
+  return { aired, available, missing, completeness, includeSpecials: withSpecials };
 }
 
 export function listSeriesIds() {
   return getDb()
     .prepare(
       `SELECT id FROM media_item WHERE type = 'series'
-         AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = media_item.id)`,
+         AND EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = media_item.id AND s.item_type IN ('movie', 'series'))`,
     )
     .all()
     .map((row) => row.id);
@@ -750,7 +763,11 @@ export function listSeriesIds() {
 /** 缺失剧集汇总：按剧集聚合 */
 export function missingSummary({ q = null, page = 1, pageSize = 24, sort = 'missing' } = {}) {
   const db = getDb();
-  const where = ["mi.type = 'series'", 'mi.missing_episode_count > 0'];
+  const where = [
+    "mi.type = 'series'",
+    'mi.missing_episode_count > 0',
+    "EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id AND s.item_type IN ('movie', 'series'))",
+  ];
   const params = {};
   if (q) {
     where.push("(mi.title LIKE @q OR IFNULL(mi.original_title, '') LIKE @q)");
@@ -767,6 +784,8 @@ export function missingSummary({ q = null, page = 1, pageSize = 24, sort = 'miss
   const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
 
   const total = db.prepare(`SELECT COUNT(*) AS count FROM media_item mi ${clause}`).get(params).count;
+  // 缺失季标签必须与「缺失集数」同一口径，否则会出现「特别篇」标签却没有对应缺失集
+  const seasonFilter = includeSpecialsInMissing() ? '' : ' AND e.season_number > 0';
   const rows = db
     .prepare(
       `SELECT mi.id, mi.title, mi.original_title, mi.year, mi.poster_url, mi.tmdb_id, mi.season_count,
@@ -774,11 +793,11 @@ export function missingSummary({ q = null, page = 1, pageSize = 24, sort = 'miss
               mi.completeness, mi.tmdb_status, mi.in_production, mi.next_episode_air_date,
               mi.last_air_date,
               (SELECT COUNT(DISTINCT e.season_number) FROM episode e
-                 WHERE e.media_item_id = mi.id AND e.aired = 1
+                 WHERE e.media_item_id = mi.id AND e.aired = 1${seasonFilter}
                    AND NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id)) AS missing_seasons,
               (SELECT GROUP_CONCAT(season_number, ',') FROM (
                  SELECT DISTINCT e.season_number FROM episode e
-                 WHERE e.media_item_id = mi.id AND e.aired = 1
+                 WHERE e.media_item_id = mi.id AND e.aired = 1${seasonFilter}
                    AND NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id)
                  ORDER BY e.season_number
                )) AS missing_season_numbers
@@ -848,13 +867,20 @@ export function missingEpisodes({ mediaItemId = null, seasonNumber = null, q = n
     "mi.type = 'series'",
     'e.aired = 1',
     'NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id)',
+    // 只列仍在库的剧集，避免已从服务器移除的孤立条目出现在缺失清单
+    "EXISTS (SELECT 1 FROM media_item_source s WHERE s.media_item_id = mi.id AND s.item_type IN ('movie', 'series'))",
   ];
   const params = {};
+  // 特别篇（第 0 季）默认不计入缺失；用户显式查看第 0 季时仍返回
+  const explicitSeason = seasonNumber !== null && seasonNumber !== undefined && seasonNumber !== '';
+  if (!explicitSeason && !includeSpecialsInMissing()) {
+    where.push('e.season_number > 0');
+  }
   if (mediaItemId) {
     where.push('e.media_item_id = @mediaItemId');
     params.mediaItemId = Number(mediaItemId);
   }
-  if (seasonNumber !== null && seasonNumber !== undefined && seasonNumber !== '') {
+  if (explicitSeason) {
     where.push('e.season_number = @seasonNumber');
     params.seasonNumber = Number(seasonNumber);
   }

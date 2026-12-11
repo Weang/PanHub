@@ -3,6 +3,12 @@ import { getSetting } from '../settings/settings.service.js';
 import { encryptSecret } from '../../utils/crypto.js';
 import { getQuarkAdapter } from '../../adapters/quark/QuarkAdapter.js';
 import { ensureCloudPath } from '../../adapters/base/CloudStorageAdapter.js';
+import {
+  cloudProviderTypes,
+  configuredCloudProviders,
+  createCloudAdapter,
+  getCloudProviderMeta,
+} from '../../adapters/cloud/index.js';
 import { Errors } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
 
@@ -21,59 +27,190 @@ function quarkEndpoints() {
   };
 }
 
+/**
+ * 默认夸克账号的凭据：
+ * 优先用 cloud_account 里默认账号保存的凭据（多账号模式），
+ * 回退到系统设置里的 quark.cookie（旧版本只存了一处）。
+ */
+function defaultQuarkCookie() {
+  const account = repo.getAccountByProvider('quark');
+  if (account) return repo.accountCredential(account, getSetting('quark.cookie') || '');
+  return getSetting('quark.cookie') || '';
+}
+
 function quarkAdapter(cookieOverride = undefined) {
-  const cookie = cookieOverride !== undefined ? cookieOverride : getSetting('quark.cookie') || '';
+  const cookie = cookieOverride !== undefined ? cookieOverride : defaultQuarkCookie();
   return getQuarkAdapter({ cookie, endpoints: quarkEndpoints() });
 }
 
 export function requireQuarkAdapter() {
   const adapter = quarkAdapter();
   if (!adapter.configured) {
-    throw Errors.validation('尚未配置夸克网盘 Cookie：系统设置 → 网盘');
+    throw Errors.validation('尚未配置夸克网盘 Cookie：请到「网盘管理」添加账号');
   }
   return adapter;
 }
 
 /**
- * 用当前设置里的 Cookie 校验并同步账号信息。
- * 凭据的唯一来源是系统设置（加密存储），cloud_account 只保存账号画像与状态，
- * 避免同一份 Cookie 存在两处、轮换时漏更新。
+ * 校验并同步夸克账号。
+ *
+ * 多账号规则：
+ * - 传了 accountId → 更新该账号（凭据不传表示沿用旧值）
+ * - 没传 accountId 但有 cookie → 新建账号（同网盘可多个）
+ * - 都没传 → 用系统设置里的 Cookie 更新/创建默认账号（兼容旧版本）
  */
-export async function syncQuarkAccount({ cookie } = {}) {
-  const adapter = quarkAdapter(cookie);
+export async function syncQuarkAccount({ cookie, accountId = null, name = null, moviePath = null, tvPath = null } = {}) {
+  const existing = accountId ? repo.getAccount(accountId) : null;
+  const effectiveCookie =
+    cookie !== undefined && cookie !== null && cookie !== ''
+      ? String(cookie)
+      : existing
+        ? repo.accountCredential(existing, getSetting('quark.cookie') || '')
+        : getSetting('quark.cookie') || '';
+
+  const adapter = quarkAdapter(effectiveCookie);
   if (!adapter.configured) throw Errors.validation('尚未配置夸克网盘 Cookie');
 
+  const isNew = !existing && cookie !== undefined && cookie !== null && cookie !== '';
   try {
     const info = await adapter.getAccountInfo({ refresh: true });
-    const account = repo.upsertAccount({
-      name: QUARK_ACCOUNT_NAME,
-      provider: 'quark',
-      credentialEnc: cookie ? encryptSecret(cookie) : encryptSecret(getSetting('quark.cookie') || ''),
-      status: 'online',
-      statusMessage: null,
-      profile: {
-        nickname: info.nickname,
-        avatar: info.avatar,
-        quotaTotal: info.quotaTotal,
-        quotaUsed: info.quotaUsed,
-        extra: { memberType: info.memberType },
-      },
-    });
+    const profile = {
+      nickname: info.nickname,
+      avatar: info.avatar,
+      quotaTotal: info.quotaTotal,
+      quotaUsed: info.quotaUsed,
+      extra: { memberType: info.memberType },
+    };
+    const credentialEnc = effectiveCookie ? encryptSecret(effectiveCookie) : null;
+
+    const account = existing
+      ? repo.updateAccount(existing.id, {
+          credentialEnc,
+          status: 'online',
+          statusMessage: null,
+          nickname: info.nickname || existing.nickname,
+          moviePath: moviePath === undefined ? undefined : moviePath,
+          tvPath: tvPath === undefined ? undefined : tvPath,
+          profile,
+        })
+      : repo.createAccount({
+          name: name || info.nickname || QUARK_ACCOUNT_NAME,
+          provider: 'quark',
+          credentialEnc,
+          status: 'online',
+          statusMessage: null,
+          nickname: info.nickname,
+          avatar: info.avatar,
+          moviePath,
+          tvPath,
+          profile,
+          isDefault: isNew && !repo.getAccountByProvider('quark'),
+        });
     return { account, profile: info };
   } catch (error) {
-    repo.upsertAccount({
-      name: QUARK_ACCOUNT_NAME,
-      provider: 'quark',
-      status: 'offline',
-      statusMessage: error.message,
-      profile: {},
-    });
+    if (existing) {
+      repo.updateAccount(existing.id, { status: 'offline', statusMessage: error.message });
+    }
     throw error;
   }
 }
 
 export function listAccounts() {
   return repo.listAccounts();
+}
+
+/* ---------------- 多账号管理 ---------------- */
+
+/**
+ * 新增网盘账号。
+ * 引导式流程：先选网盘类型，再填凭据与转存路径。
+ * 未接入文件接口的网盘只保存凭据，状态记 unknown，不伪造 online。
+ */
+export async function createCloudAccount({
+  provider,
+  credential,
+  name = null,
+  moviePath = null,
+  tvPath = null,
+} = {}) {
+  const meta = getCloudProviderMeta(provider);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
+  const value = String(credential || '').trim();
+  if (!value) throw Errors.validation(`请填写${meta.label}的${meta.credentialLabel}`);
+
+  if (meta.value === 'quark') {
+    const result = await syncQuarkAccount({
+      cookie: value,
+      name: name || null,
+      moviePath: normalizePath(moviePath),
+      tvPath: normalizePath(tvPath),
+    });
+    return { account: result.account, verified: true };
+  }
+
+  const account = repo.createAccount({
+    name: name || meta.label,
+    provider: meta.value,
+    credentialEnc: encryptSecret(value),
+    status: 'unknown',
+    statusMessage: `${meta.label} 接口尚未接入，凭据已保存但无法验证`,
+    moviePath: normalizePath(moviePath),
+    tvPath: normalizePath(tvPath),
+  });
+  return { account, verified: false };
+}
+
+export function updateCloudAccount(id, patch = {}) {
+  const account = repo.getAccount(id);
+  if (!account) throw Errors.notFound('网盘账号不存在');
+  const updated = repo.updateAccount(id, {
+    name: patch.name === undefined ? undefined : String(patch.name).trim() || account.name,
+    nickname: patch.nickname === undefined ? undefined : patch.nickname,
+    moviePath: patch.moviePath === undefined ? undefined : normalizePath(patch.moviePath),
+    tvPath: patch.tvPath === undefined ? undefined : normalizePath(patch.tvPath),
+  });
+  return updated;
+}
+
+export function setDefaultCloudAccount(id) {
+  const account = repo.setDefaultAccount(id);
+  if (!account) throw Errors.notFound('网盘账号不存在');
+  return account;
+}
+
+export function deleteCloudAccount(id) {
+  const account = repo.getAccount(id);
+  if (!account) throw Errors.notFound('网盘账号不存在');
+  return repo.deleteAccount(id);
+}
+
+/** 用已保存的凭据重新检测账号 */
+export async function refreshCloudAccount(id) {
+  const account = repo.getAccount(id);
+  if (!account) throw Errors.notFound('网盘账号不存在');
+  if (account.provider === 'quark') {
+    const result = await syncQuarkAccount({ accountId: id });
+    return { account: result.account, verified: true };
+  }
+  const meta = getCloudProviderMeta(account.provider);
+  throw Errors.unsupported(`${meta?.label || account.provider} 的接口尚未接入，无法检测账号`);
+}
+
+function normalizePath(input) {
+  if (input === undefined) return undefined;
+  const text = String(input || '').trim();
+  if (!text) return null;
+  const withSlash = text.startsWith('/') ? text : `/${text}`;
+  return withSlash.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || null;
+}
+
+/** 按媒体类型取该网盘的转存路径：账号级 > 全局设置 > /PanHub */
+export function resolveAccountPath(provider = 'quark', mediaType = null) {
+  const account = repo.getAccountByProvider(provider);
+  const configured = getSetting('quark.targetPath') || '/PanHub';
+  if (!account) return configured;
+  const byType = mediaType === 'series' || mediaType === 'tv' ? account.tvPath : account.moviePath;
+  return byType || configured;
 }
 
 /** 目录浏览：返回当前目录内容，前端维护路径栈（夸克不提供父路径回溯） */
@@ -122,3 +259,89 @@ export async function testCookie(cookie) {
 export function accountName() {
   return QUARK_ACCOUNT_NAME;
 }
+
+/* ---------------- 多网盘：类型清单 / 账号同步 / 凭据测试 ---------------- */
+
+/** 网盘类型清单（含能力声明与凭据配置状态） */
+export function listProviderTypes() {
+  return configuredCloudProviders();
+}
+
+/** 通用账号同步：夸克做真实校验，其余网盘仅登记凭据并标记「接口未接入」 */
+export async function syncProviderAccount({ provider, credential } = {}) {
+  const meta = getCloudProviderMeta(provider);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
+
+  if (meta.value === 'quark') {
+    return syncQuarkAccount({ cookie: credential });
+  }
+
+  const value = String(credential ?? getSetting(meta.credentialSettingKey) ?? '').trim();
+  if (!value) throw Errors.validation(`尚未填写${meta.label}的${meta.credentialLabel}`);
+
+  const accountName = meta.label;
+  // 接口未接入：不做任何真实校验，如实记录为「未验证」，不伪造 online
+  const account = repo.upsertAccount({
+    name: accountName,
+    provider: meta.value,
+    credentialEnc: encryptSecret(value),
+    status: 'unknown',
+    statusMessage: `${meta.label} 接口尚未接入，凭据已保存但无法验证`,
+    profile: {},
+  });
+  return {
+    account,
+    profile: null,
+    capabilities: meta.capabilities,
+    note: meta.note,
+  };
+}
+
+/** 通用凭据测试：未接入接口的网盘明确拒绝，不返回假成功 */
+export async function testProviderCredential({ provider, credential } = {}) {
+  const meta = getCloudProviderMeta(provider);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
+  if (meta.value === 'quark') return testCookie(credential);
+
+  const value = String(credential ?? getSetting(meta.credentialSettingKey) ?? '').trim();
+  if (!value) throw Errors.validation(`请填写${meta.label}的${meta.credentialLabel}`);
+  throw Errors.unsupported(
+    `${meta.label} 的接口尚未接入，无法校验凭据。当前仅支持保存 Cookie，不提供假成功。`,
+  );
+}
+
+/** 通用目录浏览：只有声明了 listDir 能力的网盘才放行 */
+export async function browseProviderDir({ provider, pdirFid = '0', page = 1, pageSize = 100 } = {}) {
+  const value = String(provider || 'quark');
+  const meta = getCloudProviderMeta(value);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${value}`);
+  if (!meta.capabilities.listDir) {
+    throw Errors.unsupported(`${meta.label} 暂不支持浏览目录：接口尚未接入`);
+  }
+  if (meta.value === 'quark') return browseDir({ pdirFid, page, pageSize });
+
+  const adapter = createCloudAdapter(meta.value);
+  const listing = await adapter.listDir({ pdirFid: String(pdirFid || '0'), page, pageSize });
+  return {
+    provider: meta.value,
+    pdirFid: String(pdirFid || '0'),
+    items: listing.items
+      .filter((item) => item.isDir)
+      .map((item) => ({ fid: item.fid, name: item.name, isDir: true })),
+    total: listing.total,
+    fileCount: listing.items.filter((item) => !item.isDir).length,
+  };
+}
+
+/** 取某网盘适配器；声明不可转存时直接报错，避免上层继续拼流程 */
+export function requireTransferableAdapter(provider = 'quark') {
+  const meta = getCloudProviderMeta(provider);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
+  if (!meta.capabilities.transfer) {
+    throw Errors.unsupported(`${meta.label} 暂不支持转存：接口尚未接入，不会伪造成功`);
+  }
+  if (meta.value === 'quark') return requireQuarkAdapter();
+  return createCloudAdapter(meta.value);
+}
+
+export { cloudProviderTypes };

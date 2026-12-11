@@ -24,6 +24,7 @@ export const SETTING_DEFS = [
   { key: 'tmdb.imageBaseUrl', group: 'metadata', type: 'string', default: 'https://image.tmdb.org/t/p', label: 'TMDB 图片地址', description: '图片 CDN 可单独走反代' },
   { key: 'tmdb.refreshDays', group: 'metadata', type: 'number', default: 7, min: 1, max: 90, label: '元数据刷新间隔（天）', description: '在追剧集可设小一点，例如 1-3 天' },
   { key: 'missing.autoAfterSync', group: 'metadata', type: 'boolean', default: false, label: '媒体库同步后自动检测缺失', description: '需要先配置 TMDB' },
+  { key: 'missing.includeSpecials', group: 'metadata', type: 'boolean', default: false, label: '特别篇（第 0 季）计入缺失', description: '关闭后第 0 季的特别篇不参与缺失集统计与完整度计算；改动后需重新检测一次缺失' },
   { key: 'pansou.baseUrl', group: 'resource', type: 'string', default: '', label: 'PanSou 服务地址', description: '如 http://192.168.1.10:8085' },
   { key: 'pansou.defaultSources', group: 'resource', type: 'select', options: ['all', 'tg', 'plugin'], default: 'all', label: '默认搜索源', description: 'all 同时搜索频道与插件' },
   { key: 'resource.maxResults', group: 'resource', type: 'number', default: 200, min: 20, max: 500, label: '每次搜索展示上限', description: '超过部分不再写入资源库' },
@@ -32,7 +33,22 @@ export const SETTING_DEFS = [
   { key: 'quark.driveEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（drive）', description: '留空使用官方地址；仅在自建镜像或联调时需要' },
   { key: 'quark.shareEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（share）', description: '留空使用官方地址' },
   { key: 'quark.accountEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（account）', description: '留空使用官方地址' },
+  // 以下网盘当前只接入凭据管理，文件接口尚未接入；对应操作会明确报错
+  { key: 'uc.cookie', group: 'cloud', type: 'secret', default: '', label: 'UC 网盘 Cookie', description: '从浏览器登录 drive.uc.cn 后复制完整 Cookie（接口尚未接入）' },
+  { key: 'p115.cookie', group: 'cloud', type: 'secret', default: '', label: '115 网盘 Cookie', description: '从浏览器登录 115.com 后复制完整 Cookie（接口尚未接入）' },
+  { key: 'p123.cookie', group: 'cloud', type: 'secret', default: '', label: '123 网盘 Cookie', description: '从浏览器登录 123pan.com 后复制完整 Cookie（接口尚未接入）' },
+  { key: 'guangya.cookie', group: 'cloud', type: 'secret', default: '', label: '光鸭云盘 Cookie', description: '从光鸭云盘网页端复制完整 Cookie（接口尚未接入）' },
+  { key: 'tianyi.cookie', group: 'cloud', type: 'secret', default: '', label: '天翼云盘 Cookie', description: '从浏览器登录 cloud.189.cn 后复制完整 Cookie（接口尚未接入）' },
   { key: 'litepan.baseUrl', group: 'storage', type: 'string', default: '', label: 'LitePan / 挂载服务地址', description: '可选，仅用于文档提示，不参与文件操作' },
+  { key: 'follow.enabled', group: 'follow', type: 'boolean', default: false, label: '启用自动追更', description: '开启后调度器会按规则检查间隔自动补集' },
+  { key: 'follow.checkIntervalMinutes', group: 'follow', type: 'number', default: 360, min: 30, max: 10080, label: '追更检查间隔（分钟）', description: '每条规则距上次检查超过该间隔才会执行' },
+  { key: 'follow.maxTransfersPerRun', group: 'follow', type: 'number', default: 3, min: 1, max: 20, label: '每次补集最多转存资源数', description: '防止一次搜索把网盘塞满' },
+  { key: 'follow.confirmSync', group: 'follow', type: 'boolean', default: true, label: '转存后重新同步媒体库确认入库', description: '关闭后只转存，不做入库确认；不会伪造成功' },
+  { key: 'ingest.tempPath', group: 'ingest', type: 'string', default: '/PanHub/_inbox', label: '临时转存目录', description: '转存先落到这里，整理后再移动到正式目录；不会被媒体库扫描' },
+  { key: 'ingest.targetPath', group: 'ingest', type: 'string', default: '', label: '整理后的正式目录', description: '留空则使用夸克的默认转存目录（/PanHub）' },
+  { key: 'ingest.minResolution', group: 'ingest', type: 'select', options: ['2160p', '1080p', '720p'], default: '1080p', label: '自动选片最低分辨率', description: '低于该分辨率的资源不会被自动选中' },
+  { key: 'ingest.autoOrganize', group: 'ingest', type: 'boolean', default: true, label: '转存后自动整理重命名', description: '关闭则只转存到临时目录，保持原文件名' },
+  { key: 'ingest.notifyScan', group: 'ingest', type: 'boolean', default: true, label: '整理后通知媒体库扫描', description: '通知后由媒体服务器自行刮削；入库结果以媒体库同步为准' },
 ];
 
 const DEF_MAP = new Map(SETTING_DEFS.map((def) => [def.key, def]));

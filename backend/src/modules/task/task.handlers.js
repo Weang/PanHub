@@ -7,6 +7,14 @@ import { runMissingScan } from '../missing/missing.service.js';
 import { getSetting, getTmdbSettings } from '../settings/settings.service.js';
 import { runTransferTask } from '../transfer/transfer.service.js';
 import { searchResources } from '../resource/resource.service.js';
+import {
+  runFollowCheck,
+  runFollowConfirm,
+  runFollowRule,
+  runSupplement,
+} from '../follow/follow.service.js';
+import { refreshAllCollections } from '../collection/collection.service.js';
+import { runIngest } from '../ingest/ingest.service.js';
 
 /** 注册任务处理器：所有耗时操作统一在任务队列中执行 */
 export function registerTaskHandlers(queue = taskQueue) {
@@ -105,9 +113,23 @@ export function registerTaskHandlers(queue = taskQueue) {
     return { total: results.length, ok: okCount, results };
   });
 
-  queue.register('follow.run', async () => {
-    throw Errors.unsupported('自动追更尚未实现（P3 阶段）');
+  // P3：自动补集 / 自动追更。所有网络操作在任务队列中执行，
+  // 入库确认采用「转存 → 通知媒体库扫描 → 重新同步 → 缺失集减少」的链路，不生成 STRM。
+  queue.register('follow.check', async (ctx) => runFollowCheck(ctx));
+  queue.register('follow.run', async (ctx) => runFollowRule(ctx));
+  queue.register('follow.supplement', async (ctx) => runSupplement(ctx));
+  queue.register('follow.confirm', async (ctx) => runFollowConfirm(ctx));
+
+  // 电影合集：按 TMDB 重新拉取全部合集成员
+  queue.register('collection.refresh', async (ctx) => {
+    ctx.update({ progress: 2, step: '读取合集列表' });
+    const summary = await refreshAllCollections(ctx);
+    ctx.update({ progress: 98, step: '完成' });
+    return summary;
   });
+
+  // 添加入库：搜索 → 自动选优 → 转存临时目录 → 整理重命名 → 移动到正式目录
+  queue.register('ingest.run', async (ctx) => runIngest(ctx, ctx.payload || {}));
 
   return queue;
 }

@@ -100,6 +100,11 @@ export class TmdbAdapter {
     return this.get(`/tv/${id}`, { language: this.language, append_to_response: 'external_ids' });
   }
 
+  /** 电影合集详情：返回 belongs_to_collection 里的 id/name/poster/backdrop + parts 成员列表 */
+  async getCollection(id) {
+    return this.get(`/collection/${id}`, { language: this.language });
+  }
+
   async getTvSeason(id, seasonNumber) {
     return this.get(`/tv/${id}/season/${seasonNumber}`, { language: this.language });
   }

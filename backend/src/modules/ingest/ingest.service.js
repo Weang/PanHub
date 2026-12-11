@@ -1,0 +1,518 @@
+import * as repo from './ingest.repository.js';
+import * as transferRepo from '../transfer/transfer.repository.js';
+import { runTransferTask } from '../transfer/transfer.service.js';
+import { searchResources } from '../resource/resource.service.js';
+import { getTmdbTitle, findLocalByTmdbId } from '../resource/tmdbSearch.service.js';
+import { ensureDirPath, requireTransferableAdapter, resolveAccountPath } from '../cloud/cloud.service.js';
+import { getCloudProviderMeta } from '../../adapters/cloud/index.js';
+import { shareIdFromUrl } from '../resource/resource.parser.js';
+import { getSetting } from '../settings/settings.service.js';
+import { taskQueue } from '../task/task.queue.js';
+import { isVideoFile, isSubtitleFile, parseEpisodeFromFileName, safeName, pad2 } from '../../utils/fileNaming.js';
+import { Errors } from '../../utils/errors.js';
+
+/**
+ * 「添加入库」：从一个 TMDB 条目出发，全自动完成
+ *   搜索 → 自动选优 → 转存到临时目录 → 整理重命名 → 移动到正式目录 → 通知媒体库扫描
+ *
+ * 设计约束（与项目其它模块一致）：
+ * - 只做真实操作，任何一步失败都如实报错，不写「已入库」这种需要媒体库同步才能确认的结论。
+ * - 整理只处理能确定季集的文件；解析不到的文件保持原名并计入 skipped，绝不猜集号。
+ * - 只有夸克声明了 transfer 能力，其余网盘直接拒绝，不伪造成功。
+ */
+
+const RESOLUTION_RANK = { '2160p': 4, '1080p': 3, '720p': 2, '480p': 1 };
+const CODEC_RANK = { H265: 2, H264: 1 };
+
+function resRank(value) {
+  return RESOLUTION_RANK[String(value || '')] || 0;
+}
+
+function codecRank(value) {
+  return CODEC_RANK[String(value || '')] || 0;
+}
+
+function normalizeRoot(value, fallback) {
+  const text = String(value || fallback).trim();
+  const withSlash = text.startsWith('/') ? text : `/${text}`;
+  return withSlash.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || fallback;
+}
+
+/** 从资源标题里找 4 位年份（1900-2099），找不到返回 null */
+function yearFromTitle(title) {
+  const matches = String(title || '').match(/(?:^|[^\d])((?:19|20)\d{2})(?![\d])/g);
+  if (!matches || !matches.length) return null;
+  // 取最后一个：标题里年份通常出现在片名之后（如「沙丘 2021 4K」）
+  const last = matches[matches.length - 1].replace(/[^\d]/g, '');
+  return Number(last);
+}
+
+/**
+ * 年份过滤：同名不同年的翻拍片是最常见的错配来源。
+ * 标题里明确带了年份且与目标相差超过 1 年的直接排除；没带年份的保留（保守，不误杀）。
+ */
+function matchesYear(item, year) {
+  if (!year) return true;
+  const resourceYear = Number(item.year) || yearFromTitle(item.title);
+  if (!resourceYear) return true;
+  return Math.abs(resourceYear - Number(year)) <= 1;
+}
+
+export function ingestSettings() {
+  return {
+    tempRoot: normalizeRoot(getSetting('ingest.tempPath'), '/PanHub/_inbox'),
+    targetRoot: normalizeRoot(getSetting('ingest.targetPath') || getSetting('quark.targetPath'), '/PanHub'),
+    minResolution: String(getSetting('ingest.minResolution') || '1080p'),
+    autoOrganize: getSetting('ingest.autoOrganize') !== false,
+    notifyScan: getSetting('ingest.notifyScan') !== false,
+  };
+}
+
+function folderNameOf(title, year) {
+  const safe = safeName(title, '未命名');
+  return year ? `${safe} (${year})` : safe;
+}
+
+/**
+ * 自动选优：为「整部添加」挑一个资源。
+ * 与追更不同，这里要的是能覆盖整季的包，而不是零散单集。
+ */
+export function pickResource(items = [], { type = 'movie', minResolution = '1080p', year = null } = {}) {
+  const minRank = resRank(minResolution);
+  const usable = items.filter((item) => {
+    if (String(item.cloudType || '').toLowerCase() !== 'quark') return false;
+    if (!item.shareUrl) return false;
+    if (minResolution && resRank(item.resolution) < minRank) return false;
+    if (!matchesYear(item, year)) return false;
+    return true;
+  });
+
+  // 各分量归一到 0~1，加权后总分落在 0~1：既便于排序，也便于前端直接展示百分比
+  const resNorm = (value) => Math.min(1, resRank(value) / 4);
+  const codecNorm = (value) => Math.min(1, codecRank(value) / 2);
+  const matchNorm = (value) => Math.min(1, Math.max(0, Number(value) || 0));
+
+  if (type === 'movie') {
+    // 单部电影不能选「1-2 合集」这类整包：整理时无法判断哪个文件才是正片
+    const singles = usable.filter((item) => !item.isSeasonPack);
+    const scored = singles.map((item) => ({
+      item,
+      score:
+        resNorm(item.resolution) * 0.35 +
+        codecNorm(item.codec) * 0.05 +
+        matchNorm(item.matchScore) * 0.5 +
+        (item.isComplete ? 0.05 : 0) +
+        (item.sizeBytes ? 0.05 : 0),
+    }));
+    scored.sort((a, b) => b.score - a.score);
+    return {
+      best: scored[0] || null,
+      alternatives: scored.slice(1, 5),
+      total: singles.length,
+      reason: scored.length
+        ? null
+        : usable.length
+          ? '只找到整包合集（含多部影片），单部添加无法确定正片；请到「资源搜索」手动选择'
+          : `没有找到符合最低分辨率（${minResolution}）的夸克资源`,
+    };
+  }
+
+  // 剧集：必须是能覆盖整季的包（isSeasonPack），否则无法一次性补齐，明确拒绝
+  const packs = usable.filter((item) => item.isSeasonPack);
+  const scored = packs.map((item) => ({
+    item,
+    score:
+      resNorm(item.resolution) * 0.35 +
+      codecNorm(item.codec) * 0.05 +
+      matchNorm(item.matchScore) * 0.5 +
+      (item.isComplete ? 0.1 : 0),
+  }));
+  scored.sort((a, b) => b.score - a.score);
+  if (!scored.length) {
+    return {
+      best: null,
+      alternatives: [],
+      total: usable.length,
+      reason: usable.length
+        ? '只找到零散单集，没有整季资源；为避免拼错集号，请到「资源搜索」手动选择'
+        : `没有找到符合最低分辨率（${minResolution}）的夸克资源`,
+    };
+  }
+  return { best: scored[0], alternatives: scored.slice(1, 5), total: usable.length, reason: null };
+}
+
+/** 只读预览：搜索 + 选优，不写库、不转存 */
+export async function previewIngest({ tmdbId, type = 'movie', keyword = null } = {}) {
+  const normalizedType = type === 'series' ? 'series' : 'movie';
+  const detail = await getTmdbTitle({ tmdbId, type: normalizedType });
+  const settings = ingestSettings();
+  const result = await searchResources({
+    keyword: keyword || detail.title,
+    source: getSetting('pansou.defaultSources') || 'all',
+    filters: {},
+    save: false,
+  });
+  const picked = pickResource(result.items || [], {
+    type: normalizedType,
+    minResolution: settings.minResolution,
+    year: detail.year,
+  });
+  return {
+    title: detail,
+    local: findLocalByTmdbId(detail.tmdbId, normalizedType),
+    searched: result.items?.length || 0,
+    candidates: picked.total,
+    reason: picked.reason,
+    best: picked.best
+      ? {
+          resourceId: picked.best.item.id || null,
+          shareUrl: picked.best.item.shareUrl,
+          title: picked.best.item.title,
+          resolution: picked.best.item.resolution,
+          codec: picked.best.item.codec,
+          sizeBytes: picked.best.item.sizeBytes,
+          isSeasonPack: picked.best.item.isSeasonPack,
+          score: Number(picked.best.score.toFixed(3)),
+        }
+      : null,
+    alternatives: picked.alternatives.map((entry) => ({
+      title: entry.item.title,
+      resolution: entry.item.resolution,
+      sizeBytes: entry.item.sizeBytes,
+      isSeasonPack: entry.item.isSeasonPack,
+    })),
+    settings: {
+      tempRoot: settings.tempRoot,
+      // 正式目录按媒体类型取账号级配置，前端展示的必须与实际执行一致
+      targetRoot: resolveAccountPath('quark', normalizedType) || settings.targetRoot,
+      minResolution: settings.minResolution,
+      autoOrganize: settings.autoOrganize,
+    },
+  };
+}
+
+/** 创建添加任务 */
+export function startIngest({ tmdbId, type = 'movie', provider = 'quark' } = {}) {
+  const normalizedType = type === 'series' ? 'series' : 'movie';
+  if (!/^\d+$/.test(String(tmdbId || ''))) throw Errors.validation('TMDB ID 不合法');
+
+  const meta = getCloudProviderMeta(provider);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
+  if (!meta.capabilities.transfer) {
+    throw Errors.unsupported(`${meta.label} 暂不支持转存：接口尚未接入，无法添加`);
+  }
+  if (repo.hasActiveRun(tmdbId, normalizedType)) {
+    throw Errors.conflict('该影视已有添加任务在执行，请稍后再试');
+  }
+
+  const run = repo.createRun({ tmdbId, type: normalizedType, provider: meta.value, status: 'pending' });
+  const { task, deduplicated } = taskQueue.enqueue({
+    type: 'ingest.run',
+    payload: { runId: run.id, tmdbId: String(tmdbId), type: normalizedType, provider: meta.value },
+    priority: 3,
+    dedupeKey: `ingest.run:${tmdbId}:${normalizedType}`,
+    maxAttempts: 1,
+  });
+  return { run, task, deduplicated };
+}
+
+export function listRuns(query = {}) {
+  return repo.listRuns({
+    tmdbId: query.tmdbId || null,
+    type: query.type || null,
+    status: query.status || null,
+    page: query.page,
+    pageSize: query.pageSize,
+  });
+}
+
+/* ---------------- 整理：重命名 + 移动到正式目录 ---------------- */
+
+export function buildOrganizePlan(files, { title, year, type }) {
+  const folder = folderNameOf(title, year);
+  const plan = [];
+  const skipped = [];
+
+  const videos = files.filter((file) => isVideoFile(file.name));
+  if (!videos.length) return { plan, skipped: files, folder, reason: '临时目录里没有视频文件' };
+
+  if (type === 'movie') {
+    // 主文件 = 最大的视频；其余保持原名，避免把花絮当成正片
+    const sorted = [...videos].sort((a, b) => (b.sizeBytes || b.size || 0) - (a.sizeBytes || a.size || 0));
+    const main = sorted[0];
+    const ext = main.name.slice(main.name.lastIndexOf('.'));
+    plan.push({ file: main, targetDir: folder, newName: `${folder}${ext}` });
+    for (const extra of sorted.slice(1)) {
+      plan.push({ file: extra, targetDir: folder, newName: safeName(extra.name, extra.name) });
+    }
+  } else {
+    for (const file of videos) {
+      const parsed = parseEpisodeFromFileName(file.name);
+      if (!parsed.episodeNumber) {
+        skipped.push(file);
+        continue;
+      }
+      const seasonNumber = parsed.seasonNumber ?? 1;
+      const ext = file.name.slice(file.name.lastIndexOf('.'));
+      const newName = `${safeName(title, '未命名')} - S${pad2(seasonNumber)}E${pad2(parsed.episodeNumber)}${ext}`;
+      plan.push({ file, targetDir: `${folder}/Season ${pad2(seasonNumber)}`, newName });
+    }
+  }
+
+  // 字幕跟随同名字幕重命名
+  const subtitles = files.filter((file) => isSubtitleFile(file.name));
+  for (const sub of subtitles) {
+    const subStem = sub.name.replace(/\.[^.]+$/, '').toLowerCase();
+    const match = plan.find((entry) => {
+      const videoStem = entry.file.name.replace(/\.[^.]+$/, '').toLowerCase();
+      return videoStem === subStem || subStem.startsWith(videoStem) || videoStem.startsWith(subStem);
+    });
+    if (!match) {
+      skipped.push(sub);
+      continue;
+    }
+    const ext = sub.name.slice(sub.name.lastIndexOf('.'));
+    const newStem = match.newName.slice(0, match.newName.lastIndexOf('.'));
+    plan.push({ file: sub, targetDir: match.targetDir, newName: `${newStem}${ext}` });
+  }
+
+  const others = files.filter((file) => !isVideoFile(file.name) && !isSubtitleFile(file.name));
+  skipped.push(...others);
+
+  return { plan, skipped, folder, reason: null };
+}
+
+async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot }) {
+  const { plan, skipped, folder, reason } = buildOrganizePlan(files, { title, year, type });
+  if (reason) {
+    return { moved: 0, skipped: files.length, folder, reason };
+  }
+  if (!plan.length) {
+    return { moved: 0, skipped: skipped.length, folder, reason: '没有可整理的文件（无法确定季集）' };
+  }
+
+  ctx.log('info', `整理计划：${plan.length} 个文件 → ${targetRoot}/${folder}`, {
+    skipped: skipped.length,
+  });
+
+  // 目标目录按需创建，缓存 fid
+  const dirFids = new Map();
+  async function ensureTargetDir(relativeDir) {
+    if (dirFids.has(relativeDir)) return dirFids.get(relativeDir);
+    const segments = [...targetRoot.split('/').filter(Boolean), ...relativeDir.split('/').filter(Boolean)];
+    const result = await ensureDirPath(segments);
+    dirFids.set(relativeDir, result.fid);
+    return result.fid;
+  }
+
+  let moved = 0;
+  const failures = [];
+  for (let index = 0; index < plan.length; index += 1) {
+    ctx.throwIfCancelled();
+    const entry = plan[index];
+    try {
+      // 先改名，再移动到目标目录：夸克 move 只搬 fid，不改名
+      if (entry.file.name !== entry.newName) {
+        await adapter.rename({ fid: entry.file.fid, name: entry.newName });
+      }
+      const toFid = await ensureTargetDir(entry.targetDir);
+      await adapter.move({ fids: [entry.file.fid], toPdirFid: toFid });
+      moved += 1;
+      ctx.update({
+        progress: 70 + Math.round(((index + 1) / plan.length) * 25),
+        step: `整理文件 ${index + 1}/${plan.length}：${entry.newName}`,
+      });
+    } catch (error) {
+      failures.push({ name: entry.file.name, message: error.message });
+      ctx.log('warn', `整理失败：${entry.file.name} —— ${error.message}`);
+    }
+  }
+
+  return {
+    moved,
+    skipped: skipped.length + failures.length,
+    folder,
+    reason: failures.length ? `${failures.length} 个文件整理失败` : null,
+    failures: failures.slice(0, 10),
+    tempFid,
+  };
+}
+
+/* ---------------- 主任务 ---------------- */
+
+export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider = 'quark' } = {}) {
+  const run = repo.getRun(runId);
+  if (!run) throw Errors.notFound('添加记录不存在');
+  const normalizedType = type === 'series' ? 'series' : 'movie';
+  const settings = ingestSettings();
+
+  repo.updateRun(runId, { status: 'running' });
+  ctx.update({ status: 'running', progress: 2, step: '读取 TMDB 影视信息' });
+
+  try {
+    const detail = await getTmdbTitle({ tmdbId, type: normalizedType });
+    repo.updateRun(runId, { title: detail.title, year: detail.year });
+    ctx.log('info', `目标影视：${detail.title}（${detail.year || '年份未知'}）`, { tmdbId, type: normalizedType });
+
+    // 1. 搜索 + 选优
+    ctx.update({ progress: 8, step: '搜索网盘资源' });
+    const searched = await searchResources({
+      keyword: detail.title,
+      source: getSetting('pansou.defaultSources') || 'all',
+      filters: {},
+      save: true,
+    });
+    ctx.update({ progress: 22, step: `筛选候选资源（共 ${searched.items?.length || 0} 条）` });
+
+    const picked = pickResource(searched.items || [], {
+      type: normalizedType,
+      minResolution: settings.minResolution,
+      year: detail.year,
+    });
+    if (!picked.best) {
+      repo.updateRun(runId, {
+        status: 'skipped',
+        message: picked.reason,
+        candidates: picked.total,
+        finishedAt: new Date().toISOString(),
+      });
+      ctx.log('warn', `未找到可用资源：${picked.reason}`);
+      return { status: 'skipped', reason: picked.reason, candidates: picked.total };
+    }
+
+    const resource = picked.best.item;
+    repo.updateRun(runId, {
+      resourceId: resource.id || null,
+      candidates: picked.total,
+      selectedResource: {
+        title: resource.title,
+        resolution: resource.resolution,
+        codec: resource.codec,
+        sizeBytes: resource.sizeBytes,
+        isSeasonPack: resource.isSeasonPack,
+        shareUrl: resource.shareUrl,
+      },
+    });
+    ctx.log('info', `已选中资源：${resource.title}`, {
+      resolution: resource.resolution,
+      size: resource.sizeBytes,
+    });
+
+    // 2. 转存到临时目录
+    // 正式目录按媒体类型取账号级配置（电影/剧集可分别设置），再回退到全局设置
+    const targetRoot = resolveAccountPath('quark', normalizedType) || settings.targetRoot;
+    const folder = folderNameOf(detail.title, detail.year);
+    const tempPath = `${settings.tempRoot}/${folder}`;
+    const shareId = shareIdFromUrl(resource.shareUrl);
+    if (!shareId) throw Errors.validation('无法从分享链接识别分享 ID');
+
+    const transfer = transferRepo.createTransfer({
+      resourceId: resource.id || null,
+      cloudAccountId: null,
+      mediaItemId: null,
+      targetPath: tempPath,
+      shareUrl: resource.shareUrl,
+      shareId,
+      sharePath: null,
+      dedupeKey: repo.dedupeKeyFor({ shareId, targetPath: tempPath }),
+      status: 'pending',
+    });
+    repo.updateRun(runId, { transferId: transfer.id, tempPath, targetPath: `${targetRoot}/${folder}` });
+
+    ctx.update({ progress: 28, step: `转存到临时目录 ${tempPath}` });
+    const segments = tempPath.split('/').filter(Boolean);
+    await runTransferTask(ctx, { transferIds: [transfer.id], segments, targetPath: tempPath });
+
+    const finishedTransfer = transferRepo.getTransfer(transfer.id);
+    if (!finishedTransfer || finishedTransfer.status !== 'completed') {
+      const message = finishedTransfer?.error || '转存未完成';
+      repo.updateRun(runId, { status: 'failed', error: message, finishedAt: new Date().toISOString() });
+      ctx.log('error', `转存失败：${message}`);
+      return { status: 'failed', error: message };
+    }
+
+    // 3. 整理
+    const adapter = requireTransferableAdapter(provider);
+    const temp = await ensureDirPath(segments);
+    const files = await adapter.walk({ rootFid: temp.fid, maxDepth: 6 });
+    const realFiles = files.filter((file) => !file.isDir);
+
+    if (!realFiles.length) {
+      repo.updateRun(runId, {
+        status: 'failed',
+        error: '转存完成但临时目录里没有文件（可能目标目录已存在同名内容被跳过）',
+        finishedAt: new Date().toISOString(),
+      });
+      return { status: 'failed', error: '临时目录为空' };
+    }
+
+    if (!settings.autoOrganize) {
+      repo.updateRun(runId, {
+        status: 'completed',
+        message: `已转存 ${realFiles.length} 个文件到 ${tempPath}（未开启自动整理）`,
+        movedFiles: 0,
+        finishedAt: new Date().toISOString(),
+      });
+      return { status: 'completed', moved: 0, tempPath };
+    }
+
+    ctx.update({ progress: 68, step: '整理并重命名' });
+    const organized = await organizeFiles(ctx, adapter, {
+      tempFid: temp.fid,
+      files: realFiles,
+      title: detail.title,
+      year: detail.year,
+      type: normalizedType,
+      targetRoot,
+    });
+
+    // 4. 通知媒体库扫描（不等待，交给队列）
+    let scanTaskIds = [];
+    if (settings.notifyScan && organized.moved > 0) {
+      const { task: scanTask } = taskQueue.enqueue({
+        type: 'library.scan',
+        payload: {},
+        priority: 5,
+        dedupeKey: 'ingest.scan:after-organize',
+        maxAttempts: 1,
+      });
+      scanTaskIds.push(scanTask.id);
+      ctx.log('info', '已通知媒体服务器扫描，入库结果以媒体库同步为准');
+    }
+
+    const message = organized.reason
+      ? `已整理 ${organized.moved} 个文件到 ${targetRoot}/${organized.folder}；${organized.reason}`
+      : `已整理 ${organized.moved} 个文件到 ${targetRoot}/${organized.folder}`;
+
+    repo.updateRun(runId, {
+      status: organized.moved > 0 ? 'completed' : 'skipped',
+      message,
+      movedFiles: organized.moved,
+      skippedFiles: organized.skipped || 0,
+      finishedAt: new Date().toISOString(),
+    });
+    ctx.log(organized.moved > 0 ? 'info' : 'warn', message, {
+      moved: organized.moved,
+      skipped: organized.skipped,
+      failures: organized.failures,
+      scanTaskIds,
+    });
+
+    return {
+      status: organized.moved > 0 ? 'completed' : 'skipped',
+      moved: organized.moved,
+      skipped: organized.skipped || 0,
+      targetPath: `${targetRoot}/${organized.folder}`,
+      tempPath,
+      scanTaskIds,
+      failures: organized.failures || [],
+    };
+  } catch (error) {
+    repo.updateRun(runId, {
+      status: 'failed',
+      error: error.message,
+      finishedAt: new Date().toISOString(),
+    });
+    throw error;
+  }
+}

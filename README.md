@@ -2,7 +2,7 @@
 
 NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统一管理多台 Emby / Jellyfin / 飞牛影视，把电影、电视剧、季、集和「每台服务器上的实际入库情况」收进同一个数据库。
 
-> 当前版本：`0.3.0` · **已完成 P0（媒体库接入与同步）+ P1（TMDB 元数据与缺失剧集检测）+ P2（PanSou 搜索、夸克转存）**，P3–P4 尚未实现，界面中已明确标注，不会用假数据填充。
+> 当前版本：`0.5.0` · **已完成 P0（媒体库接入与同步）+ P1（TMDB 元数据与缺失剧集检测）+ P2（PanSou 搜索、夸克转存）+ P3（自动补集、自动追更规则）+ 界面重构（电影合集、TMDB 影视搜索、多网盘凭据）**。P4（认证/权限/备份）**不再开发**，PanHub 定位为内网单用户自用工具，界面中不会用假数据填充。
 
 ---
 
@@ -21,14 +21,22 @@ NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统
 | 电视剧季集 | ✅ | 季选择器 + 集数网格 + 每集在哪些服务器上有文件（分辨率/编码/大小/路径） |
 | 任务中心 | ✅ | 持久化任务队列、实时进度（SSE）、日志、取消、重试、清理、重启恢复 |
 | TMDB 元数据 | ✅ | 搜索匹配（标题+年份/原始标题兜底）、电影与剧集详情、季集与播出日期、海报/评分/类型、手动刷新 |
-| 缺失剧集检测 | ✅ | 用 TMDB 完整剧集对比实际入库；区分已入库/已播出缺失/未播出/特别篇/未匹配；完整度与缺失集统计 |
+| 缺失剧集检测 | ✅ | 用 TMDB 完整剧集对比实际入库；区分已入库/已播出缺失/未播出/特别篇/未匹配；完整度与缺失集统计（特别篇是否计入可开关） |
 | 缺失可视化 | ✅ | 缺失清单、按剧聚合、单剧缺失明细抽屉、集数网格缺失高亮、列表完整度筛选、首页最近缺失 |
 | PanSou 搜索 | ✅ | 调用你自己的 PanSou：关键词搜索、网盘/分辨率/季集/大小筛选、同链接去重、收藏、分享有效性校验 |
 | 资源解析 | ✅ | 从资源名解析季集范围/分辨率/编码/来源/字幕/大小；解析不到显示「未知」，不猜 |
 | 夸克网盘 | ✅ | Cookie 账号（加密存储）、容量、目录浏览、建目录、重命名、移动、删除、下载链接 |
 | 分享转存 | ✅ | 解析分享 → 检查目标目录同名去重 → 转存 → 轮询任务 → 递归落库真实文件清单 |
 | 只转子目录 | ✅ | 支持 `分享内路径`（如 `某剧 S01/1080P`），不必整包转存 |
-| 系统设置 | ✅ | 分类配置项持久化、运行环境信息、功能阶段矩阵、TMDB / PanSou 连通性测试 |
+| 自动补集 | ✅ | 缺失集 → 搜索 → 按覆盖率/分辨率/编码/合集规则选优 → 真实转存 → 通知媒体库扫描并重新同步，以缺失集是否减少确认入库 |
+| 自动追更规则 | ✅ | 每部剧一条规则（关键词、分辨率下限、编码偏好、是否接受合集、自动转存/确认），定时检查并自动补集，运行记录可审计 |
+| 电影合集 | ✅ | 按 TMDB `belongs_to_collection` 归类，合集页显示已入库/缺失，独立「合集中缺失的电影」清单，详情页可直达合集 |
+| TMDB 影视搜索 | ✅ | 先搜 TMDB 定片，再用条目标题找 PanSou 资源，避免同名不同片混淆；结果标注本地是否已有 |
+| 一键添加（替换/新增） | ✅ | 按 `tmdb_id` 判断本地是否已有：已存在则询问「替换 / 新增」，不存在直接转存；PanHub 从不删除网盘文件 |
+| 在线影音库 | ✅ | TMDB 与豆瓣热门影视聚合，支持分类/地区/年份/排序筛选与顶部搜索；豆瓣封面经白名单代理加载 |
+| 多网盘凭据 | ✅ | 同一网盘可多账号、可设默认、可分别配置电影/剧集转存路径；UC / 115 / 123 / 光鸭 / 天翼 可保存凭据并加密存储；能力未接入的操作会明确报错，不伪造成功 |
+| 添加入库 | ✅ | 从 TMDB 条目一键全自动：搜索 → 筛选（分辨率/年份/整包规则）→ 转存临时目录 → 整理重命名 → 移动到正式目录 → 通知扫描 |
+| 系统设置 | ✅ | 分类配置项持久化、数据与备份路径、TMDB / PanSou 连通性测试 |
 | 深/浅色主题 | ✅ | 跟随系统或手动切换，移动端适配 |
 
 **还没做（不会假装做了）**
@@ -36,8 +44,8 @@ NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统
 | 能力 | 阶段 | 现状 |
 | --- | --- | --- |
 | 本地存储模式（下载到 NAS） | P2 | ⚠️ 受夸克账号权益限制：非会员下载会被拒（`code 23018`）。当前仅提供在线转存，页面明确说明原因 |
-| 自动补集、自动追更 | P3 | 搜索/转存已就绪，补集策略与 Follow Engine 未实现 |
-| 用户认证、权限、备份恢复界面、自动更新 | P4 | 当前为内网单用户模式 |
+| UC / 115 / 123 / 光鸭 / 天翼 的文件接口 | — | 仅接入凭据管理。浏览、建目录、转存在这些网盘上**尚未接入**，调用会返回 `NOT_IMPLEMENTED`，不会伪造成功 |
+| 用户认证、权限、备份恢复界面、自动更新 | — | 不开发。定位为内网单用户自用工具，请勿直接暴露公网 |
 
 ---
 
@@ -86,9 +94,13 @@ PanHub/
 │   │   │   ├── metadata/          # TMDB 匹配与季集补齐
 │   │   │   ├── missing/           # 缺失集检测
 │   │   │   ├── resource/          # PanSou 搜索、解析、去重、筛选
-│   │   │   ├── cloud/             # 网盘账号与目录
+│   │   │   ├── discover/          # 在线影音库（TMDB 热门/分类 + 豆瓣）、TMDB 完整详情
+│   │   │   ├── collection/        # 电影合集（成员按需从 TMDB 拉取）
+│   │   │   ├── ingest/            # 添加入库：搜索 → 选优 → 临时目录 → 整理 → 移动
+│   │   │   ├── follow/            # 自动追更规则与补集
+│   │   │   ├── cloud/             # 网盘账号（多账号/默认/分类型路径）与目录
 │   │   │   ├── transfer/          # 转存任务与真实文件清单
-│   │   │   ├── task/              # 任务队列、日志、SSE
+│   │   │   ├── task/              # 任务队列（支持 availableAt 延迟执行）、日志、SSE
 │   │   │   ├── dashboard/
 │   │   │   ├── settings/
 │   │   │   ├── images/            # 海报代理（不暴露 API Key）
@@ -97,11 +109,11 @@ PanHub/
 │   │   ├── scheduler/             # 定时同步
 │   │   ├── middleware/            # 请求日志、统一错误处理
 │   │   └── utils/                 # logger(脱敏)、crypto、errors、validate
-│   └── test/                      # 62 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
+│   └── test/                      # 97 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
 └── frontend/
     └── src/
         ├── layouts/MainLayout.vue # 侧边导航 + 顶部工具栏 + 主题
-        ├── views/                 # 首页/媒体库/影视/详情/缺失/搜索/网盘/追更/任务/设置
+        ├── views/                 # 首页/影视库/在线影音库/详情(沉浸式)/合集/缺失/网盘/追更/任务/设置
         ├── components/            # 统计卡、海报墙、剧集网格、任务状态、服务器表单…
         ├── stores/app.js          # 主题 + SSE 事件订阅
         ├── api/                   # Axios 封装 + 接口定义
@@ -124,10 +136,13 @@ PanHub/
 | `media_file` | 实际文件，`UNIQUE(server_id, external_item_id)`，含路径/大小/分辨率/编码 |
 | `task` / `task_log` | 任务与日志，任务全量落库，重启后自动重新排队 |
 | `system_setting` | 配置项，敏感值加密后入库 |
-| `cloud_account` | 网盘账号画像：昵称、容量、状态。凭据唯一来源是 `system_setting.quark.cookie`（加密），这里只存状态与配额 |
+| `cloud_account` | 网盘账号：昵称、容量、状态、`is_default`、`movie_path` / `tv_path`（分类型转存路径）。**同一网盘可多条**，`name` 唯一约束靠自动追加序号满足；凭据加密后存在 `credential_enc`，旧版本数据回退读 `system_setting.quark.cookie` |
 | `resource` | 搜索结果，`dedupe_hash = hash(网盘类型|归一化链接)` 唯一，重复搜索只更新不新增，收藏标记不被覆盖 |
 | `transfer` / `transfer_file` | 转存记录与**真实文件清单**（`transfer_file` 来自转存后扫描网盘，不是根据资源名推测） |
-| `follow_rule` | P3 预留结构，当前不写入 |
+| `follow_rule` | 自动追更规则。`UNIQUE(media_item_id)`；含关键词、分辨率/编码偏好、合集策略、自动转存/确认开关、检查时间与最近匹配集 |
+| `follow_run` | 每次补集/追更的运行记录，含候选资源、转存 ID、同步任务、补集前后缺失集数与结果；只把「同步后缺失减少」标记为已确认 |
+| `collection` / `collection_item` | 电影合集与成员。成员唯一来源是 TMDB `/collection/{id}`，`media_item_id` 为空即「合集中缺失」 |
+| `ingest_run` | 添加入库运行记录：候选资源、转存 ID、临时/正式路径、整理与跳过文件数、状态与错误 |
 
 **去重与合并规则**：先按 `type + tmdb_id` 查，再按 `type + match_key`（标题归一化 + 年份）查，命中则合并更新（空值不覆盖已有值）。因此「家里 Emby 有 TMDB ID、备用 Emby 没有」也能合并成一条。
 
@@ -248,7 +263,7 @@ cd ../backend && npm start   # 打开 http://127.0.0.1:3000
 cd backend && npm test
 ```
 
-65 个用例，分四类：
+97 个用例，分九类：
 
 - `test/core.test.js`：纯函数与安全相关 —— 地址归一化、标题去重键、分辨率换算、条目字段映射、凭据加解密、日志脱敏。
 - `test/e2e.test.js`：真实 HTTP 链路。用 `test/mock-emby.js` 起一个按 Emby 4.x 结构实现的模拟服务器（并故意把每页条数限制为 2 来验证分页），完整跑：
@@ -256,8 +271,13 @@ cd backend && npm test
 - `test/p1.test.js` + `test/mock-tmdb.js`：TMDB 匹配与缺失检测。Mock TMDB 里第 1 季有 4 集而媒体库只有 3 集，用来验证「S01E04 缺失」；第 2 季第 2 集是未来播出，验证「未播出不算缺失」。
 - `test/fnos.test.js` + `test/mock-fnos.js`：飞牛影视 TriMeMedia 协议（登录、authx 签名、访问码、季集与图片）。
 - `test/p2.test.js` + `test/mock-pansou.js` + `test/mock-quark.js`：P2 全链路。解析器边界（4K 不能当 KB、超大值置空）、搜索去重与收藏保留、空关键词拦截、夸克账号/目录/子目录转存/去重/提取码错误。
+- `test/p3.test.js`：P3 全链路。资源选优（网盘类型/分辨率/合集/季集覆盖）、规则 CRUD 与冲突、只读预览、真实转存与运行记录、无候选时明确跳过、周期检查只入队到期规则。
+- `test/collection.test.js`：电影合集。元数据扫描写入 `belongs_to_collection`、详情页合集入口、从 TMDB 刷新全量成员、合集中缺失的电影、统计与真实数据一致（不伪造「已收全」）。
+- `test/ingest.test.js`：添加入库。自动选优（分辨率下限/年份校验/电影排除整包/剧集只要整季包）、网盘能力校验、整理计划（电影主文件与字幕跟随、剧集 SxxEyy 与分季目录、解析不到集号必须跳过）。
+- `test/missing-specials.test.js`：缺失口径。特别篇默认不计入、开关打开后立即重算、显式查第 0 季仍返回、只剩 season 级来源的孤立条目不计入列表与统计。
+- `test/cloud-providers.test.js`：多网盘骨架。类型清单只声明夸克可转存、未接入网盘的凭据以「未验证」落库且加密、测试/浏览/建目录都返回 `NOT_IMPLEMENTED`、缺凭据与未知类型直接拒绝。
 
-当前结果：**62 passed / 0 failed**。
+当前结果：**97 passed / 0 failed**。
 
 ### 7.2 手工联调（推荐用假服务器先跑通链路）
 
@@ -368,7 +388,7 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | GET | `/api/collections` | 跨服务器扁平媒体库列表 |
 | GET | `/api/collections/:id` | 媒体库详情 |
 | GET | `/api/media` | 影视列表：`type,q,year,serverId,libraryId,sort,page,pageSize` |
-| GET | `/api/media/:id` | 详情：季、服务器来源、文件分组 |
+| GET | `/api/media/:id` | 详情：季、文件分组、所属合集（`collection`）、文件级信息是否可用（`fileInfoAvailable`） |
 | GET | `/api/media/:id/episodes?season=` | 某季的集 + 每集在哪些服务器有文件 |
 | GET | `/api/media/years` | 年份筛选候选 |
 | GET | `/api/metadata/status` | TMDB 配置与匹配统计 |
@@ -379,18 +399,50 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | GET | `/api/missing/overview` | 缺失统计概览 |
 | GET | `/api/missing/media/:id` | 单剧缺失明细（按季） |
 | POST | `/api/missing/scan` | 缺失检测任务 |
+| GET | `/api/discover/options` | 在线影音库筛选项（TMDB 分类/地区/排序、豆瓣标签） |
+| GET | `/api/discover/feed` | 热门影视流（`source=tmdb\|douban,type,category,tag,region,year,sort,page`） |
+| GET | `/api/discover/search` | 在线影音库搜索（`q,type`），结果附本地是否已有 |
+| GET | `/api/discover/tmdb-detail` | TMDB 完整详情（演职、上映日期、推荐、相似） |
+| GET | `/api/discover/douban-image` | 豆瓣封面代理（`url`），仅允许豆瓣图片域名白名单 |
+| GET | `/api/resources/tmdb-search` | 按 TMDB 影视搜索（`q,type,year`），结果附本地是否已有 |
+| GET | `/api/resources/tmdb-title` | 单条 TMDB 详情 + 本地匹配（`tmdbId,type`） |
+| GET | `/api/resources/local-lookup` | 按 `tmdbId` 查本地条目，不用标题猜 |
+| POST | `/api/resources/target-path` | 一键添加的目标目录建议（`title,year,localExists,mode`） |
 | POST | `/api/resources/search` | 搜索资源（`keyword`、`cloudTypes`、`filters`、`target`） |
+| POST | `/api/ingest/preview` | 添加入库预览：搜索 + 自动选优，不写库不转存（`tmdbId,type`） |
+| POST | `/api/ingest/run` | 创建添加任务（`tmdbId,type,provider`），任务类型 `ingest.run` |
+| GET | `/api/ingest/runs` | 添加运行记录（`tmdbId,type,status,page,pageSize`） |
 | GET | `/api/resources` | 已入库资源列表（收藏、历史结果） |
 | GET | `/api/resources/facets` | 网盘类型 / 分辨率候选 |
 | POST | `/api/resources/:id/favorite` · `/check` | 收藏切换 / 分享链接有效性检查（仅夸克） |
 | POST | `/api/resources/test` | 测试 PanSou 连通性（可传 baseUrl） |
-| GET | `/api/cloud/accounts` | 网盘账号列表 |
-| POST | `/api/cloud/accounts/sync` · `/test` | 校验并同步夸克账号 / 测试 Cookie |
+| GET | `/api/cloud/accounts` | 网盘账号列表（含 `isDefault`、`moviePath`、`tvPath`） |
+| POST | `/api/cloud/accounts` | 新增账号（`provider,credential,name,moviePath,tvPath`）；同网盘可多个，`name` 自动去重 |
+| PATCH | `/api/cloud/accounts/:id` | 改备注与电影/剧集转存路径 |
+| DELETE | `/api/cloud/accounts/:id` | 删除账号（只删本地凭据与配置，不动网盘文件） |
+| POST | `/api/cloud/accounts/:id/default` | 设为该网盘默认账号 |
+| POST | `/api/cloud/accounts/:id/refresh` | 用已保存凭据重新检测账号 |
+| GET | `/api/cloud/providers` | 网盘类型清单：能力声明 + 凭据配置状态 |
+| POST | `/api/cloud/accounts/sync` | 保存并同步凭据（`provider,credential,accountId?`）。未接入接口的网盘记为「未验证」，不伪造 online |
+| POST | `/api/cloud/accounts/test` | 校验凭据。未接入接口的网盘返回 `NOT_IMPLEMENTED` |
 | GET | `/api/cloud/browse` | 浏览网盘目录（`pdirFid`） |
 | POST | `/api/cloud/mkdir` | 按路径创建目录（已存在则复用） |
-| POST | `/api/transfers` | 创建转存（`items[{resourceId\|shareUrl, sharePath}]`、`targetPath`） |
+| POST | `/api/transfers` | 创建转存（`items[{resourceId\|shareUrl, sharePath}]`、`targetPath`、`mode`） |
+| GET | `/api/movie-collections` | 电影合集列表：`q,page,pageSize,onlyMissing` |
+| GET | `/api/movie-collections/stats` | 合集/成员/已入库/缺失统计 |
+| GET | `/api/movie-collections/missing` | 合集中缺失的电影：`collectionId,page,pageSize` |
+| GET | `/api/movie-collections/:id` | 合集详情（成员 + 是否已入库） |
+| POST | `/api/movie-collections/:id/refresh` | 从 TMDB 重新拉取该合集全部成员 |
+| POST | `/api/movie-collections/refresh` | 后台任务刷新全部合集（`collection.refresh`） |
 | GET | `/api/transfers` · `/stats` · `/:id` | 转存列表 / 统计 / 详情（含真实文件清单） |
 | POST | `/api/transfers/:id/retry` | 重试失败的转存 |
+| GET/POST | `/api/follow/rules` | 追更规则列表 / 新建（`mediaItemId,keyword,minResolution,preferredCodec,allowCollection,autoTransfer,autoScan,targetPath,maxRetries`） |
+| GET/PUT/DELETE | `/api/follow/rules/:id` | 规则详情 / 修改 / 删除 |
+| POST | `/api/follow/rules/:id/run` | 手动运行某条规则（`force`） |
+| GET | `/api/follow/runs` | 补集/追更运行记录（`mediaItemId,ruleId,page,pageSize`） |
+| GET | `/api/follow/preview?mediaItemId=` | 只读预览候选资源与覆盖率，不写库、不转存 |
+| POST | `/api/follow/check` | 手动触发一次到期规则检查（只入队） |
+| POST | `/api/follow/supplement` | 手动补集（`mediaItemId,targetPath,autoScan`） |
 | GET | `/api/tasks` | 任务列表：`status,type,page,pageSize` |
 | GET | `/api/tasks/:id` | 任务详情 + 日志 |
 | POST | `/api/tasks/:id/retry` · `/cancel` | 重试 / 取消 |
@@ -414,6 +466,23 @@ docker compose start panhub
 
 ---
 
+## 9.5 缺失统计口径（特别篇）
+
+- 缺失集 = `episode.aired = 1` 且没有任何 `media_file` 的集。
+- **特别篇（第 0 季）默认不计入**：设置项 `missing.includeSpecials`，默认 `false`。
+  - 关闭时：`aired_episode_count` / `missing_episode_count` / `completeness` / 缺失清单 / 缺失季标签**全部排除第 0 季**。
+  - 打开时：特别篇与正片一起统计。
+  - 无论开关如何，**显式查看第 0 季**（`/api/missing/episodes?season=0`）仍会返回特别篇明细。
+- 修改该开关会**立即重算全部剧集统计**（`PUT /api/settings` 返回 `recompute.recomputedSeries`），无需手动重扫。
+- 从旧版本升级时，已有统计是按旧口径算的；建议到「缺失剧集」页点一次「扫描并检测」，或改一次该开关触发重算。
+
+### 孤立条目的处理
+
+影视条目是否「在库」只认 `media_item_source` 里 `item_type IN ('movie','series')` 的记录。
+服务器侧被删除或被重新识别成别的条目后，同步会清掉它的来源记录；只剩 `season` / `episode` 级来源残留的条目**不会再出现在影视列表、缺失清单与统计中**（否则会出现「飞牛里没有，系统里还在报缺失」）。
+
+> 如果某个条目仍显示但服务器上确实没有，请对该媒体库执行一次同步，让 `pruneStaleSources` 清理陈旧来源。
+
 ## 10. 已知风险与说明
 
 - **飞牛影视**：官方没有公开 API 文档，协议来自 MoviePilot `trimemedia` 的反向实现，可能随影视应用版本变化。连接测试会真实登录并读取版本/媒体库，失败时明确报错；`compatibility` 字段会记录协议模式、登录协议（v1/v2）与账号是否管理员。若某天登录接口变更，只需改 `FnosAdapter.login()`。
@@ -421,7 +490,7 @@ docker compose start panhub
 - **PanSou**：只调用你自己配置的实例，PanHub 不内置任何资源站。空关键词会被 PanHub 前置拦截——真实 PanSou 对空关键词返回「热门推荐」，不拦住会把无关资源当成搜索结果。
 - **资源字段可能未知**：分辨率/季集/大小都是从资源名解析，解析不到就返回 `null` 并在界面显示「未知」。大小解析刻意排除 KB（`4K` 曾被误判成 4KB）并限制在 10MB–1.5TB，超出视为误判。
 - **Docker 构建**：本机（macOS 无 Docker）未执行 `docker build`，镜像构建逻辑依赖标准多阶段流程；CI 会跑 `npm ci` + `npm test` + `npm run build`，镜像由 GitHub Actions 多架构构建。首次部署建议先 `docker compose build` 本地验证。
-- **无认证**：P0 为内网单用户模式，请勿直接暴露到公网；P4 会补认证与权限。
+- **无认证（设计如此）**：PanHub 定位为内网单用户工具，请勿直接暴露到公网；如需外网访问请自行在前面加反代与认证。
 
 ---
 
@@ -437,9 +506,15 @@ docker compose start panhub
 
 ### 2) 搜索与转存
 
-1. 「资源搜索」输入片名 → 结果按匹配度排序，显示网盘类型/分辨率/集数/大小/提取码。
-2. 可勾选多条批量转存，或单条转存；目标目录用设置里的默认值。
-3. 转存流程是真实执行：解析分享 → 检查目标目录是否已存在同名内容（存在就跳过，避免产生副本）→ 提交转存 → 轮询网盘任务 → 递归扫描并落库真实文件清单。
+从 v0.5.0 起，「资源搜索」改为**先搜 TMDB 定片**，再找资源（避免同名不同片混在一起）：
+
+1. 「资源搜索」输入片名 → 先返回 TMDB 匹配结果，每张卡片标注「本地已有」或「本地缺 N 集」。
+2. 选中一部 → 自动用该条目名称去你的 PanSou 搜资源，可按分辨率/季/集/大小筛选，并默认只看夸克。
+3. 点「一键添加」：
+   - **本地不存在** → 直接转存到 `/PanHub/标题 (年份)`；
+   - **本地已存在**（按 `tmdb_id` 判定）→ 弹窗让你选「替换」或「新增」。替换=转存到原目录并覆盖同名文件；新增=另建 `标题 (年份) - 新增` 目录，**保留原文件**。
+4. 转存流程是真实执行：解析分享 → 检查目标目录是否已存在同名内容（存在就跳过，避免产生副本）→ 提交转存 → 轮询网盘任务 → 递归扫描并落库真实文件清单。
+5. PanHub **从不主动删除网盘文件**；「替换」只依赖网盘侧转存行为，不会先删后传。
 4. 只想要其中一季/一集时，可在 API 里传 `sharePath`（如 `某剧 (2023) S01/1080P`），只转该目录。
 
 ### 3) 已实测的真实链路
@@ -449,15 +524,132 @@ docker compose start panhub
 
 ---
 
-## 12. 下一步
+## 12. P3 使用说明（自动补集 / 自动追更）
 
-按 P1 → P2 → P3 → P4 顺序推进，每一步都以「真实数据可用」为准：
+### 1) 配置
+
+| 位置 | 配置项 | 说明 |
+| --- | --- | --- |
+| 系统设置 → 自动追更（P3） | 启用自动追更 | 全局开关，关闭后调度器不会检查规则 |
+| 系统设置 → 自动追更（P3） | 追更检查间隔 | 每条规则距上次检查超过该间隔才会执行，默认 360 分钟 |
+| 系统设置 → 自动追更（P3） | 每次补集最多转存资源数 | 防止一次搜索把网盘塞满，默认 3 |
+| 系统设置 → 自动追更（P3） | 转存后重新同步媒体库确认入库 | 关闭后只转存、不确认；不会把「转存成功」当成「已入库」 |
+
+前置条件与 P1/P2 相同：TMDB（算已播出集）、PanSou（搜索）、夸克 Cookie（转存）、媒体服务器（同步确认）。
+
+### 2) 使用
+
+1. 「缺失剧集」页做一次扫描，确保 TMDB 预期集已落库（未播出集不会被算作缺失）。
+2. 「自动追更」页新建规则：选择剧集，按需填写关键词、分辨率下限、编码偏好、是否接受合集、转存目录。
+3. 点「预览补集」可只读查看候选资源与覆盖率（不写库、不转存）；确认无误后点「立即运行」或等待定时检查。
+4. 执行链：`搜索 → 选优 → 转存 → 通知媒体库扫描 → 重新同步 → 重算缺失集`。
+   只有当缺失集数量下降，运行记录才会标记为「已确认」；否则明确写「未确认入库」并保留原因。
+5. 「运行记录」抽屉可查看每次补集选择的资源、转存 ID、同步任务与前后缺失集数。
+6. 也可以在「缺失剧集」的单剧明细里直接点「自动补集」；一次性补集不需要先建规则。
+
+### 3) 明确的边界
+
+- 只处理**夸克**资源；其他网盘只展示，不会被自动选中（转存目前只支持夸克）。
+- 解析不出季集的资源不会被自动采用；没有季标识的资源只在第 1 季放行，不为更高季猜集。
+- 同一资源在同一部剧上只会成功使用一次；已有未完成运行时不会重复发起，避免网盘产生副本。
+- 不生成 STRM、不推测资源名对应文件；入库确认只认媒体库重新同步后的缺失集变化。
+
+---
+
+## 13. v0.5.0 界面与功能调整
+
+这一版没有加「阶段」，只把已有的东西理顺。
+
+### 1) 首页
+
+- 移除：各媒体库内容分布、最近入库、媒体服务器状态、最近任务、TMDB 元数据。
+- 保留并新增：电影 / 电视剧 / 正在追更 / 缺失剧集 四张统计卡，主区块改为**正在追更的剧集**（海报 + 集数进度 + 最近运行状态），下接「最近发现的缺失剧集」与「最近完成的转存」。
+- 后端 `/api/dashboard` 同步瘦身：不再查询并返回 `libraries`、`recentMedia`、`recentTasks`、`system`。
+
+### 2) 导航
+
+- 侧边栏不再有「媒体库」入口，改为「影视库」（`/media`）：电影、电视剧不再是独立入口，在页内用标签切换（`?type=movie|series`）。
+- 媒体服务器管理仍在 `/libraries`，入口是影视库页右上角的「媒体服务器」按钮；该页顶部有「返回影视库」。
+- 新增「电影合集」，侧边栏独立入口，内含「合集中缺失的电影」。
+- 新增「在线影音库」（`/online`），侧边栏独立入口；原「资源搜索」入口移除（搜索并入在线影音库顶部搜索框）。
+
+### 3) 电影合集
+
+- 数据来源唯一是 TMDB：元数据扫描时记录 `belongs_to_collection`（迁移 008 新增 `collection` / `collection_item` 表与 `media_item.tmdb_collection_id`）。
+- 合集成员首次只记录当前片；打开合集页时按需从 TMDB 拉全量成员，避免扫描阶段打满 TMDB。
+- 「合集中缺失的电影」= `collection_item.media_item_id IS NULL`，即 TMDB 有、本地媒体库没有的片。可从缺失卡片直接跳到资源搜索。
+
+### 4) 影视详情（沉浸式）
+
+- 改为沉浸式头部：TMDB 背景图（高斯模糊 + 渐变遮罩）+ 竖版海报 + 标题 / 原名 / 时长 / 类型 / 评分 / 宣传语 + 主要操作按钮；下方是简介、演职人员、推荐与相似作品。
+- **移除**「已用 TMDB 的完整剧集与播出日期做对比：已播出 X 集，入库 Y 集，缺失 Z 集」这一行（缺失口径统一看「缺失剧集」页）。
+- **移除**「文件信息」表格（文件路径 / 大小 / 编码）。飞牛影视接口不返回这些字段，全空表格没有意义；只在右侧信息卡保留「媒体文件 N 个 / 所在服务器 N 台」这类可信汇总。
+- 「在库」判定改为**服务器上确有文件**：`fileCount === 0` 的条目同样显示「添加入库」按钮，而不是「订阅追更」。
+- TMDB / IMDb 编号改为外链；属于合集时显示合集入口。
+- 未入库条目走 `/discover/:type/:tmdbId`，同样使用这套沉浸式布局（背景图、海报、评分、简介、添加入库流程说明），不再是旧版卡片。
+
+### 4.1) 在线影音库（TMDB + 豆瓣）
+
+- 侧边栏「在线影音库」（`/online`）：从 TMDB 与豆瓣拉取热门影视，附筛选条件。
+  - TMDB：电影 / 剧集 × 本周热门 / 正在上映 / 高分 / 即将上映等分类，地区、年份、排序（热度 / 评分 / 上映日期）。
+  - 豆瓣：热门 / 最新 / 高分 / 冷门佳片等标签（非官方 JSON 接口，可能限流或变更）。
+- 顶部搜索框直接搜 TMDB（电影 / 剧集），结果标注「已入库 / TMDB」，点进详情即可添加。
+- 豆瓣条目没有 TMDB ID，点击跳豆瓣原页面，**不伪装成可入库**。
+- 豆瓣封面有防盗链，后端提供白名单图片代理 `/api/discover/douban-image`（仅允许 `img*.doubanio.com` / `img*.douban.com`，其它域名直接拒绝，避免被当 SSRF 跳板）。
+
+### 5) 添加入库（全自动）
+
+从「在线影音库」或影视库点开任意条目（本地没有文件时详情页给出「添加入库」），选一个网盘后由后端全自动执行：
+
+1. **搜索**：用条目名去 PanSou 找资源。
+2. **自动筛选**（`pickResource`，规则见下）挑出唯一最佳资源。
+3. **转存到临时目录** `ingest.tempPath`（默认 `/PanHub/_inbox`），保留分享原始文件。
+4. **整理重命名**：
+   - 电影 → `标题 (年份).ext`（取体积最大的视频为正片，花絮保持原名，字幕跟随主文件改名）
+   - 剧集 → `标题 (年份)/Season 01/标题 - S01E01.ext`（按 `parseEpisodeFromFileName` 解析季集）
+   - 解析不到季集的文件**保持原名并计入 skipped**，绝不猜集号
+5. **移动到正式目录** `ingest.targetPath`（默认 `/PanHub`）。
+6. **通知媒体库扫描**（`ingest.notifyScan`），入库结果以媒体库同步为准，不在此处声称「已入库」。
+
+自动筛选规则（硬性，宁可不选也不错选）：
+
+| 规则 | 说明 |
+| --- | --- |
+| 只夸克 | 其它网盘 `capabilities.transfer=false`，直接拒绝 |
+| 分辨率下限 | `ingest.minResolution`，默认 `1080p`，低于下限不选 |
+| 年份校验 | 资源标题里的 4 位年份与目标相差 >1 年则排除（避免「沙丘1984」顶替「沙丘2021」） |
+| 电影不接受整包 | 「1-2 合集」这类整包不用于单部添加，整理时无法判断正片 |
+| 剧集只接受整季包 | 零散单集不选，避免拼错集号；找不到整季包时明确报「请手动选择」 |
+
+> **注意**：临时目录必须**不在媒体库监视范围内**，否则转存后会被媒体服务器提前扫入。
+> 如果媒体库监视的是整个 `/PanHub`，请把 `ingest.tempPath` 改到监视范围外（例如 `/PanHub/_inbox` 并排除该目录）。
+
+### 6) 网盘管理（多账号 + 引导式添加）
+
+- **同一网盘可添加多个账号**（迁移 010/011）：`cloud_account` 新增 `is_default` / `movie_path` / `tv_path`。原表 `name` 有唯一约束且被 `transfer` 外键引用，无法直接重建，因此 `name` 自动追加序号（`UC测试`、`UC测试 #2`），界面展示 `nickname`。
+- **引导式添加**：点「添加网盘账号」→ 第一步选网盘类型（标注「可转存 / 仅保存凭据」）→ 第二步填账号备注、凭据、电影与剧集转存路径。每个网盘第一个账号自动成为默认，可随时「设为默认」。
+- **电影 / 剧集可分别设置转存路径**：`movie_path` / `tv_path`，留空回退到全局 `quark.targetPath`（默认 `/PanHub`）。添加入库时按媒体类型取对应路径（`resolveAccountPath`），预览与实际执行使用同一份解析结果。
+- 支持 UC / 115 / 123 / 光鸭 / 天翼 的凭据管理（加密存储）。
+- **能力如实声明**：只有夸克 `capabilities.transfer = true`；其余网盘的浏览/建目录/转存调用会返回 `NOT_IMPLEMENTED`，界面按钮不给出「点了才知道不行」的假象。
+- 未接入接口的网盘保存凭据后状态记为 `unknown`（未验证），不会伪造成 `online`。删除账号只删本地凭据与配置，**不会删除网盘里的文件**。
+
+### 7) 系统设置
+
+- 移除「运行环境」与「功能阶段」两块；保留「数据与备份」（路径 + 备份说明），因为迁移机器时需要 `secrets.json`。
+
+---
+
+## 14. 路线图
+
+按 P1 → P2 → P3 → 界面重构 顺序推进，每一步都以「真实数据可用」为准：
 
 1. ~~**P1**：TMDB 接入 → Missing Episode Engine → 完整度与缺失可视化~~ ✅ 已完成（v0.2.0）。
 2. ~~**P2**：PanSou Adapter → 搜索/筛选 → Quark Adapter → 转存~~ ✅ 已完成（v0.3.0）。
    - 本地存储模式（下载到 NAS）未实现：夸克非会员下载被拒，属账号权益限制，已在界面说明，不伪造成功。
-3. **P3**：自动补集（缺失集 → 搜索 → 选优 → 转存 → 重新同步确认）、Follow Engine。
-4. **P4**：认证、权限、备份恢复、自动更新、多架构发布与安装文档完善。
+3. ~~**P3**：自动补集（缺失集 → 搜索 → 选优 → 转存 → 重新同步确认）、Follow Engine~~ ✅ 已完成（v0.4.0）。
+   - STRM 功能已整体移除；入库确认采用媒体库扫描 + 重新同步，不恢复 STRM。
+4. ~~**界面重构**：首页简化 + 追更看板、导航合并、电影合集、详情页外链与合集入口、TMDB 影视搜索与一键添加、多网盘凭据~~ ✅ 已完成（v0.5.0）。
+   - 非夸克网盘仅接入凭据管理，文件接口未接入；调用明确报错，不伪造成功。
 
-P3 的起点已经很清楚了：缺失集清单（P1）→ 资源搜索与覆盖率评分（P2）→ 转存（P2）都在库里，
-补集要做的是「选哪个资源 + 转存后如何确认真的入库」，后者必须靠重新同步媒体库而不是看资源名。
+**P4（认证、权限、备份恢复、自动更新）不做。** PanHub 到此为完整版本，定位是内网单用户自用工具；
+后续只做缺陷修复与已实现能力的打磨，不再引入新的阶段。

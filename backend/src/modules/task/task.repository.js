@@ -15,7 +15,12 @@ export const TASK_TYPE_LABELS = {
   'transfer.create': '资源转存',
   'organize.strm': 'STRM 文件整理（已移除）',
   'organize.scan': '整理网盘目录（已移除）',
-  'follow.run': '自动追更（P3）',
+  'follow.check': '追更规则检查',
+  'follow.run': '自动追更补集',
+  'follow.supplement': '手动补集',
+  'follow.confirm': '补集入库确认',
+  'collection.refresh': '电影合集刷新',
+  'ingest.run': '添加入库',
 };
 
 const EDITABLE_COLUMNS = {
@@ -32,13 +37,21 @@ const EDITABLE_COLUMNS = {
 
 const now = () => new Date().toISOString();
 
-export function createTask({ type, payload = null, priority = 5, dedupeKey = null, maxAttempts = 3, id = null }) {
+export function createTask({
+  type,
+  payload = null,
+  priority = 5,
+  dedupeKey = null,
+  maxAttempts = 3,
+  availableAt = null,
+  id = null,
+}) {
   const timestamp = now();
   const taskId = id || crypto.randomUUID();
   getDb()
     .prepare(
-      `INSERT INTO task (id, type, status, priority, payload, max_attempts, dedupe_key, created_at, updated_at)
-       VALUES (@id, @type, 'pending', @priority, @payload, @maxAttempts, @dedupeKey, @createdAt, @updatedAt)`,
+      `INSERT INTO task (id, type, status, priority, payload, max_attempts, dedupe_key, available_at, created_at, updated_at)
+       VALUES (@id, @type, 'pending', @priority, @payload, @maxAttempts, @dedupeKey, @availableAt, @createdAt, @updatedAt)`,
     )
     .run({
       id: taskId,
@@ -47,6 +60,7 @@ export function createTask({ type, payload = null, priority = 5, dedupeKey = nul
       payload: payload ? JSON.stringify(payload) : null,
       maxAttempts,
       dedupeKey,
+      availableAt: availableAt || null,
       createdAt: timestamp,
       updatedAt: timestamp,
     });

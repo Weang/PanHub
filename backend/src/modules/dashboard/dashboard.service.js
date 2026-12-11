@@ -1,21 +1,18 @@
 import * as mediaRepo from '../media/media.repository.js';
-import * as taskRepo from '../task/task.repository.js';
 import * as libraryService from '../library/library.service.js';
-import { getDb, getDatabaseSize } from '../../database/client.js';
-import { config } from '../../config.js';
-import { getClientCount } from '../task/events.js';
+import { getDb } from '../../database/client.js';
 import { getTmdbSettings } from '../settings/settings.service.js';
 
-const startedAt = new Date();
-
-/** 首页统计：全部来自数据库与同步结果，没有数据时就是 0 */
+/**
+ * 首页统计。
+ * 只返回首页真正渲染的数据：统计卡 + 缺失剧集 + 追更 + 最近转存。
+ * 「媒体库分布 / 最近入库 / 服务器状态 / 最近任务 / 系统信息」已从首页移除，
+ * 这里不再查询，避免每次打开首页都跑无用 SQL。
+ */
 export function getDashboard() {
   const db = getDb();
   const counts = mediaRepo.getCounts();
   const servers = libraryService.serverStatusSummary();
-  const libraries = mediaRepo.libraryBreakdown();
-  const taskCounts = taskRepo.taskCounts();
-  const libraryTotal = db.prepare('SELECT COUNT(*) AS count FROM media_library').get().count;
   const tmdb = getTmdbSettings();
 
   return {
@@ -24,10 +21,6 @@ export function getDashboard() {
       total: servers.total,
       items: libraryService.listServers(),
     },
-    libraries: {
-      total: libraryTotal,
-      items: libraries,
-    },
     media: {
       movies: counts.movies,
       series: counts.series,
@@ -35,12 +28,6 @@ export function getDashboard() {
       seasons: counts.seasons,
       files: counts.files,
       totalSize: counts.totalSize,
-    },
-    tasks: {
-      pending: taskCounts.pending,
-      running: taskCounts.running,
-      completed: taskCounts.completed,
-      failed: taskCounts.failed,
     },
     missing: {
       available: Boolean(tmdb.apiKey),
@@ -60,9 +47,34 @@ export function getDashboard() {
     },
     recentMissing: mediaRepo.recentMissing(6),
     follow: {
-      available: false,
-      active: null,
-      note: '自动追更为 P3 阶段功能',
+      available: true,
+      active: db
+        .prepare(
+          `SELECT fr.id, fr.media_item_id, fr.kind, fr.status, fr.before_missing, fr.after_missing,
+                  fr.message, fr.created_at, fr.finished_at,
+                  mi.title, mi.year, mi.type, mi.poster_url, mi.missing_episode_count, mi.completeness
+           FROM follow_run fr
+           JOIN media_item mi ON mi.id = fr.media_item_id
+           WHERE fr.status IN ('pending', 'running', 'confirming')
+           ORDER BY fr.id DESC LIMIT 10`,
+        )
+        .all(),
+      watching: db
+        .prepare(
+          `SELECT r.id AS rule_id, r.enabled, r.keyword, r.min_resolution, r.last_status, r.last_run_at,
+                  r.last_error, r.created_at,
+                  mi.id AS media_item_id, mi.title, mi.year, mi.poster_url, mi.tmdb_id,
+                  mi.aired_episode_count, mi.available_aired_episode_count,
+                  mi.missing_episode_count, mi.completeness, mi.tmdb_status
+           FROM follow_rule r
+           JOIN media_item mi ON mi.id = r.media_item_id
+           ORDER BY r.enabled DESC, mi.missing_episode_count DESC, r.id DESC
+           LIMIT 12`,
+        )
+        .all(),
+      ruleCount: db.prepare('SELECT COUNT(*) AS count FROM follow_rule').get().count,
+      enabledRuleCount: db.prepare('SELECT COUNT(*) AS count FROM follow_rule WHERE enabled = 1').get().count,
+      note: null,
     },
     transfer: (() => {
       const row = db
@@ -106,18 +118,5 @@ export function getDashboard() {
       const row = db.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN favorited = 1 THEN 1 ELSE 0 END) AS favorited FROM resource').get();
       return { saved: row.total || 0, favorited: row.favorited || 0 };
     })(),
-    recentMedia: mediaRepo.recentMedia(12),
-    recentTasks: taskRepo.recentTasks(8),
-    system: {
-      version: config.version,
-      env: config.env,
-      node: process.version,
-      uptimeSeconds: Math.floor(process.uptime()),
-      startedAt: startedAt.toISOString(),
-      dbSize: getDatabaseSize(),
-      dataDir: config.dataDir,
-      logDir: config.logsDir,
-      sseClients: getClientCount(),
-    },
   };
 }
