@@ -78,10 +78,11 @@
           @click="pickProvider(item)"
         >
           <div class="pick-main">
+            <span
+              class="pick-icon"
+              :style="{ color: providerIcon(item.value).color, background: providerIcon(item.value).bg }"
+            >{{ providerIcon(item.value).mark }}</span>
             <span class="pick-name">{{ item.label }}</span>
-            <span class="ph-chip" :class="item.capabilities.transfer ? 'success' : ''">
-              {{ item.capabilities.transfer ? '可转存' : '仅保存凭据' }}
-            </span>
           </div>
           <div class="pick-desc">{{ item.description }}</div>
         </div>
@@ -583,6 +584,20 @@ function providerLabel(provider) {
   return PROVIDER_LABELS[provider] || provider;
 }
 
+/** 各网盘的视觉标识（首字母 + 品牌色），用于选择网盘卡片 */
+const PROVIDER_ICONS = {
+  quark: { mark: '夸', color: '#5b6cff', bg: 'rgba(91, 108, 255, 0.14)' },
+  uc: { mark: 'UC', color: '#e8622c', bg: 'rgba(232, 98, 44, 0.14)' },
+  '115': { mark: '115', color: '#1e9e6a', bg: 'rgba(30, 158, 106, 0.14)' },
+  '123': { mark: '123', color: '#0d8ecf', bg: 'rgba(13, 142, 207, 0.14)' },
+  guangya: { mark: '鸭', color: '#d4a017', bg: 'rgba(212, 160, 23, 0.14)' },
+  tianyi: { mark: '翼', color: '#2f7de1', bg: 'rgba(47, 125, 225, 0.14)' },
+};
+
+function providerIcon(provider) {
+  return PROVIDER_ICONS[provider] || { mark: '云', color: 'var(--ph-accent)', bg: 'var(--ph-accent-soft)' };
+}
+
 /** 整理后的文件名：优先 savedNames（转存扫描到的实际文件名） */
 function finalName(row) {
   const names = row.savedNames || [];
@@ -1043,6 +1058,17 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.pick-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
 }
 .pick-name {
   font-size: 13px;
