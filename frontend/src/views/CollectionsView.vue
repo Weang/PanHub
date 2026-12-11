@@ -17,11 +17,6 @@
       </template>
     </PageHeader>
 
-    <!-- 嵌入影视库 tab 时只做展示，无操作按钮 -->
-    <div v-else class="embedded-actions">
-      <span class="ph-muted" style="font-size: 12.5px">按 TMDB 合集归类，点击查看合集详情。</span>
-    </div>
-
     <!-- 存量合集未出现的原因说明 + 一键补齐（仅独立页显示） -->
     <div v-if="!embedded" class="hint-bar">
       <el-icon><InfoFilled /></el-icon>
@@ -38,7 +33,8 @@
       <StatCard label="缺失影片" :value="stats.missing" :icon="WarningFilled" :tone="stats.missing ? 'danger' : 'muted'" />
     </div>
 
-    <div class="ph-card pad" style="margin-bottom: 16px">
+    <!-- 嵌入影视库 tab 时搜索由上层筛选条统一提供，这里不再重复 -->
+    <div v-if="!embedded" class="ph-card pad" style="margin-bottom: 16px">
       <div class="ph-row wrap" style="gap: 10px">
         <el-input
           v-model="query.q"
@@ -111,7 +107,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
   CircleCheck, Download, Film, Grid, InfoFilled, MagicStick, Refresh, Search, WarningFilled,
@@ -122,9 +118,11 @@ import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
 
-defineProps({
-  /** 作为影视库 tab 内嵌时隐藏页面标题，改用一行紧凑操作按钮 */
+const props = defineProps({
+  /** 作为影视库 tab 内嵌时隐藏页面标题，搜索由上层筛选条提供 */
   embedded: { type: Boolean, default: false },
+  /** 上层影视库筛选条传入的关键词（内嵌时生效） */
+  q: { type: String, default: '' },
 });
 
 const loading = ref(true);
@@ -148,7 +146,11 @@ async function load({ append = false } = {}) {
   else loading.value = true;
   try {
     const [list, stat] = await Promise.all([
-      api.movieCollections.list({ ...query, onlyMissing: query.onlyMissing ? 'true' : undefined }),
+      api.movieCollections.list({
+        ...query,
+        q: props.embedded ? props.q : query.q,
+        onlyMissing: query.onlyMissing ? 'true' : undefined,
+      }),
       append ? Promise.resolve(stats.value) : api.movieCollections.stats(),
     ]);
     if (append) {
@@ -218,17 +220,17 @@ async function syncFromLibrary() {
   }
 }
 
+watch(() => props.q, () => {
+  if (props.embedded) {
+    query.page = 1;
+    load();
+  }
+});
+
 onMounted(load);
 </script>
 
 <style scoped>
-.embedded-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
 .hint-bar {
   display: flex;
   gap: 9px;
@@ -256,10 +258,11 @@ onMounted(load);
   gap: 12px;
   margin-bottom: 16px;
 }
+/* 与影视库电影/电视剧海报墙同一尺寸 */
 .collection-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+  gap: 16px;
 }
 .collection-card {
   border: 1px solid var(--ph-border);

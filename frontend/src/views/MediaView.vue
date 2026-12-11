@@ -26,18 +26,18 @@
           {{ tab.label }}
         </button>
       </div>
+      <div class="ph-spacer" />
+      <el-input
+        v-model="filters.q"
+        :placeholder="currentType === 'collection' ? '搜索合集名称' : '搜索片名或 TMDB ID'"
+        clearable
+        style="width: 220px"
+        @input="onSearchInput"
+        @clear="onSearchInput"
+      >
+        <template #prefix><el-icon><Search /></el-icon></template>
+      </el-input>
       <template v-if="currentType !== 'collection'">
-        <div class="ph-spacer" />
-        <el-input
-          v-model="filters.q"
-          placeholder="搜索片名或 TMDB ID"
-          clearable
-          style="width: 220px"
-          @input="onSearchInput"
-          @clear="onSearchInput"
-        >
-          <template #prefix><el-icon><Search /></el-icon></template>
-        </el-input>
         <el-select v-model="filters.year" placeholder="年份" clearable style="width: 110px" @change="applyFilter">
           <el-option v-for="year in years" :key="year" :label="String(year)" :value="String(year)" />
         </el-select>
@@ -59,7 +59,7 @@
     </div>
 
     <!-- 电影合集 tab：内嵌合集面板（与独立页共用同一份逻辑） -->
-    <CollectionsView v-if="currentType === 'collection'" embedded />
+    <CollectionsView v-if="currentType === 'collection'" embedded :q="filters.q" />
 
     <template v-else>
       <div v-if="libraryChip" class="ph-row" style="margin-top: 10px; gap: 8px">
