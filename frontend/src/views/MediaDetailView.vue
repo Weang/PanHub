@@ -108,8 +108,8 @@
             <div class="cast-row">
               <div v-for="person in cast" :key="person.id" class="cast-card">
                 <div class="cast-avatar">
-                  <img v-if="person.profileUrl" :src="person.profileUrl" :alt="person.name" loading="lazy" @error="$event.target.style.display = 'none'" />
                   <div class="cast-avatar-fallback">{{ (person.name || '?').slice(0, 1) }}</div>
+                  <img v-if="person.profileUrl" :src="person.profileUrl" :alt="person.name" loading="lazy" @error="$event.target.style.display = 'none'" />
                 </div>
                 <div class="cast-name" :title="person.name">{{ person.name }}</div>
                 <div v-if="person.character" class="cast-role" :title="person.character">{{ person.character }}</div>
@@ -173,8 +173,8 @@
             <div class="poster-row">
               <div v-for="item in recommendations" :key="`rec-${item.type}-${item.tmdbId}`" class="mini-poster" @click="openTmdb(item)">
                 <div class="mini-poster-frame">
-                  <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="$event.target.style.display = 'none'" />
                   <div class="mini-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+                  <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="$event.target.style.display = 'none'" />
                   <span v-if="item.rating" class="mini-rating">{{ item.rating.toFixed(1) }}</span>
                 </div>
                 <div class="mini-title" :title="item.title">{{ item.title }}</div>
@@ -190,8 +190,8 @@
             <div class="poster-row">
               <div v-for="item in similar" :key="`sim-${item.type}-${item.tmdbId}`" class="mini-poster" @click="openTmdb(item)">
                 <div class="mini-poster-frame">
-                  <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="$event.target.style.display = 'none'" />
                   <div class="mini-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+                  <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="$event.target.style.display = 'none'" />
                   <span v-if="item.rating" class="mini-rating">{{ item.rating.toFixed(1) }}</span>
                 </div>
                 <div class="mini-title" :title="item.title">{{ item.title }}</div>

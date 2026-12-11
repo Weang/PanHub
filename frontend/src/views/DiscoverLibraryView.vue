@@ -148,6 +148,7 @@
     <div v-else-if="items.length" class="poster-grid" style="margin-top: 14px">
       <div v-for="item in items" :key="`${item.source}-${item.tmdbId || item.doubanId}`" class="feed-card" @click="openItem(item)">
         <div class="feed-cover">
+          <div class="feed-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
           <img
             v-if="item.posterUrl"
             :src="item.posterUrl"
@@ -156,7 +157,6 @@
             referrerpolicy="no-referrer"
             @error="$event.target.style.display = 'none'"
           />
-          <div class="feed-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
           <span v-if="item.rating" class="feed-rating">{{ item.rating.toFixed(1) }}</span>
           <span v-if="item.source === 'douban'" class="feed-source douban">豆瓣</span>
           <span v-else-if="item.local" class="feed-source local">已入库</span>
