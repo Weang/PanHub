@@ -87,15 +87,10 @@
         </template>
       </el-table>
 
-      <div v-if="total > pageSize" class="pager">
-        <el-pagination
-          v-model:current-page="page"
-          :page-size="pageSize"
-          :total="total"
-          layout="prev, pager, next"
-          background
-          @current-change="load"
-        />
+      <div v-if="tasks.length" class="load-more">
+        <span v-if="loadingMore" class="ph-muted">加载中…</span>
+        <span v-else-if="hasMore" class="ph-muted">继续下滑加载更多</span>
+        <span v-else class="ph-muted">已加载全部 {{ total }} 条</span>
       </div>
     </div>
 
@@ -174,7 +169,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Delete, Refresh, Tickets } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -183,6 +178,7 @@ import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { formatDateTime } from '../utils/format.js';
+import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
 
 const statusTabs = [
   { key: 'all', label: '全部' },
@@ -200,6 +196,7 @@ const total = ref(0);
 const page = ref(1);
 const pageSize = ref(20);
 const loading = ref(true);
+const loadingMore = ref(false);
 const types = ref([]);
 const drawerVisible = ref(false);
 const activeTask = ref(null);
@@ -214,8 +211,9 @@ function duration(task) {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-async function load(silent = false) {
-  if (!silent) loading.value = true;
+async function load({ silent = false, append = false } = {}) {
+  if (!silent && !append) loading.value = true;
+  if (append) loadingMore.value = true;
   try {
     const document = await api.tasks.list({
       status: status.value,
@@ -223,14 +221,34 @@ async function load(silent = false) {
       page: page.value,
       pageSize: pageSize.value,
     });
-    tasks.value = document.items;
+    if (append) {
+      const seen = new Set(tasks.value.map((task) => task.id));
+      for (const task of document.items) if (!seen.has(task.id)) tasks.value.push(task);
+    } else {
+      tasks.value = document.items;
+    }
     total.value = document.total;
   } catch (error) {
     if (!silent) ElMessage.error(error.message);
   } finally {
     loading.value = false;
+    loadingMore.value = false;
   }
 }
+
+const hasMore = computed(() => tasks.value.length < total.value);
+
+function loadMore() {
+  if (loading.value || loadingMore.value || !hasMore.value) return;
+  page.value += 1;
+  load({ append: true });
+}
+
+useInfiniteScroll({
+  loading: computed(() => loading.value || loadingMore.value),
+  hasMore,
+  onLoadMore: loadMore,
+});
 
 function switchStatus(key) {
   status.value = key;
@@ -262,7 +280,7 @@ async function retry(task) {
   try {
     await api.tasks.retry(task.id);
     ElMessage.success('任务已重新排队');
-    await load(true);
+    await load({ silent: true });
     if (activeTask.value?.id === task.id) await refreshDetail(task.id);
   } catch (error) {
     ElMessage.error(error.message);
@@ -282,7 +300,7 @@ async function cancel(task) {
   try {
     await api.tasks.cancel(task.id);
     ElMessage.success('已请求取消');
-    await load(true);
+    await load({ silent: true });
     if (activeTask.value?.id === task.id) await refreshDetail(task.id);
   } catch (error) {
     ElMessage.error(error.message);
@@ -314,7 +332,7 @@ function scheduleRefresh() {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
-    load(true);
+    load({ silent: true });
     if (drawerVisible.value && activeTask.value) refreshDetail(activeTask.value.id);
   }, 500);
 }
@@ -365,10 +383,11 @@ onBeforeUnmount(() => {
   font-weight: 600;
   box-shadow: var(--ph-shadow-sm);
 }
-.pager {
+.load-more {
   display: flex;
-  justify-content: flex-end;
+  justify-content: center;
   padding: 14px 16px;
+  font-size: 12.5px;
 }
 .kv {
   display: grid;

@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="合集中缺失的电影" description="TMDB 合集里有、但本地媒体库还没入库的影片。">
+    <PageHeader v-if="!embedded" title="合集中缺失的电影" description="TMDB 合集里有、但本地媒体库还没入库的影片。">
       <template #actions>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon>
@@ -34,15 +34,17 @@
         <div class="missing-cover">
           <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="$event.target.style.display = 'none'" />
           <div class="missing-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+          <div class="missing-caption">
+            <div class="missing-title" :title="item.title">{{ item.title || '未命名' }}</div>
+            <div class="missing-sub">
+              {{ item.year || '年份未知' }}
+              <template v-if="item.collectionName">
+                · <router-link :to="`/collections/${item.collectionId}`" class="coll-link">{{ item.collectionName }}</router-link>
+              </template>
+            </div>
+          </div>
         </div>
         <div class="missing-meta">
-          <div class="missing-title" :title="item.title">{{ item.title || '未命名' }}</div>
-          <div class="missing-sub">
-            {{ item.year || '年份未知' }}
-            <template v-if="item.collectionName">
-              · <router-link :to="`/collections/${item.collectionId}`" class="coll-link">{{ item.collectionName }}</router-link>
-            </template>
-          </div>
           <div class="missing-actions">
             <el-button size="small" type="primary" plain @click="searchItem(item)">找资源</el-button>
             <a
@@ -62,52 +64,76 @@
       description="要么合集已经收全，要么还没有合集数据。可以先到「电影合集」页从 TMDB 拉取合集。"
     />
 
-    <div v-if="totalPages > 1" class="ph-row" style="justify-content: center; margin-top: 20px">
-      <el-pagination
-        v-model:current-page="query.page"
-        :page-size="query.pageSize"
-        :total="total"
-        layout="prev, pager, next"
-        @current-change="load"
-      />
+    <div v-if="items.length" class="ph-row" style="justify-content: center; margin-top: 20px">
+      <span v-if="loadingMore" class="ph-muted">加载中…</span>
+      <span v-else-if="hasMore" class="ph-muted">继续下滑加载更多</span>
+      <span v-else class="ph-muted">已加载全部 {{ total }} 部</span>
     </div>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Refresh } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
+import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
+
+defineProps({
+  /** 作为「缺失」页内嵌 tab 时隐藏页面标题 */
+  embedded: { type: Boolean, default: false },
+});
 
 const router = useRouter();
 const loading = ref(true);
+const loadingMore = ref(false);
 const items = ref([]);
 const total = ref(0);
 const totalPages = ref(1);
 const collectionOptions = ref([]);
 const query = reactive({ collectionId: null, page: 1, pageSize: 48 });
 
-async function load() {
-  loading.value = true;
+async function load({ append = false } = {}) {
+  if (append) loadingMore.value = true;
+  else loading.value = true;
   try {
     const result = await api.movieCollections.missing({
       collectionId: query.collectionId || undefined,
       page: query.page,
       pageSize: query.pageSize,
     });
-    items.value = result.items;
+    if (append) {
+      const seen = new Set(items.value.map((item) => item.id));
+      for (const item of result.items) if (!seen.has(item.id)) items.value.push(item);
+    } else {
+      items.value = result.items;
+    }
     total.value = result.total;
     totalPages.value = result.totalPages;
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
     loading.value = false;
+    loadingMore.value = false;
   }
 }
+
+const hasMore = computed(() => query.page < totalPages.value);
+
+function loadMore() {
+  if (loading.value || loadingMore.value || !hasMore.value) return;
+  query.page += 1;
+  load({ append: true });
+}
+
+useInfiniteScroll({
+  loading: computed(() => loading.value || loadingMore.value),
+  hasMore,
+  onLoadMore: loadMore,
+});
 
 function reload() {
   query.page = 1;
@@ -165,26 +191,33 @@ onMounted(async () => {
   font-weight: 700;
   color: var(--ph-text-3);
 }
+.missing-caption {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 30px 10px 9px;
+  background: linear-gradient(180deg, transparent, rgba(6, 9, 14, 0.86));
+}
 .missing-meta {
   padding: 9px 11px 11px;
 }
 .missing-title {
   font-size: 12.5px;
   font-weight: 600;
+  color: #fff;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .missing-sub {
   font-size: 11px;
-  color: var(--ph-text-3);
+  color: rgba(255, 255, 255, 0.82);
   margin-top: 3px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .coll-link {
-  color: var(--ph-accent);
+  color: #9db9ff;
   text-decoration: none;
 }
 .missing-actions {

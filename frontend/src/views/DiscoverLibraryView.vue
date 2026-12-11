@@ -9,7 +9,8 @@
       </template>
     </PageHeader>
 
-    <div class="ph-card pad filter-bar">
+    <!-- 搜索：独立组件卡片 -->
+    <div class="ph-card pad search-card">
       <div class="search-row">
         <el-input
           v-model="keyword"
@@ -23,7 +24,14 @@
         </el-input>
         <el-button type="primary" size="large" :loading="searching" @click="runSearch">搜索</el-button>
       </div>
+      <div class="search-hint">
+        <template v-if="searchMode">搜索结果 {{ items.length }} 条 · 清除关键词返回浏览</template>
+        <template v-else>按片名 / 关键词搜索 TMDB 的电影与剧集</template>
+      </div>
+    </div>
 
+    <!-- 筛选：独立组件卡片 -->
+    <div class="ph-card pad filter-card">
       <div class="source-row">
         <el-radio-group v-model="filters.source" size="small" @change="onSourceChange">
           <el-radio-button value="tmdb">TMDB</el-radio-button>
@@ -153,11 +161,11 @@
           <span v-if="item.source === 'douban'" class="feed-source douban">豆瓣</span>
           <span v-else-if="item.local" class="feed-source local">已入库</span>
           <span v-else class="feed-source tmdb">TMDB</span>
-        </div>
-        <div class="feed-meta">
-          <div class="feed-title" :title="item.title">{{ item.title }}</div>
-          <div class="feed-sub">
-            {{ item.year || (item.type === 'series' ? '剧集' : '电影') }}
+          <div class="feed-caption">
+            <div class="feed-title" :title="item.title">{{ item.title }}</div>
+            <div class="feed-sub">
+              {{ item.year || (item.type === 'series' ? '剧集' : '电影') }}
+            </div>
           </div>
         </div>
       </div>
@@ -170,14 +178,10 @@
       :description="searchMode ? '换个关键词试试。' : '检查 TMDB 配置或切换数据源。'"
     />
 
-    <div v-if="!searchMode && totalPages > 1" class="pager">
-      <el-pagination
-        v-model:current-page="filters.page"
-        :page-size="20"
-        :total="Math.min(total, 10000)"
-        layout="prev, pager, next"
-        @current-change="load"
-      />
+    <div v-if="!searchMode && items.length" class="load-more">
+      <span v-if="loadingMore" class="ph-muted">加载中…</span>
+      <span v-else-if="hasMore" class="ph-muted">继续下滑加载更多</span>
+      <span v-else class="ph-muted">已加载全部</span>
     </div>
   </div>
 </template>
@@ -190,11 +194,13 @@ import { Film, Refresh, Search, Warning } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
+import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
 
 const router = useRouter();
 const route = useRoute();
 
 const loading = ref(true);
+const loadingMore = ref(false);
 const searching = ref(false);
 const searchMode = ref(false);
 const keyword = ref('');
@@ -270,23 +276,49 @@ function feedParams() {
   return params;
 }
 
-async function load() {
+async function load({ append = false } = {}) {
   if (searchMode.value) return;
-  loading.value = true;
+  if (append) loadingMore.value = true;
+  else loading.value = true;
   errorMessage.value = '';
   try {
     const result = await api.discover.feed(feedParams());
-    items.value = result.items || [];
+    if (append) {
+      const seen = new Set(items.value.map((item) => `${item.source}-${item.tmdbId || item.doubanId}`));
+      for (const item of result.items || []) {
+        const key = `${item.source}-${item.tmdbId || item.doubanId}`;
+        if (!seen.has(key)) items.value.push(item);
+      }
+    } else {
+      items.value = result.items || [];
+    }
     total.value = result.total || items.value.length;
     totalPages.value = result.totalPages || 1;
   } catch (error) {
     errorMessage.value = error.message;
-    items.value = [];
-    total.value = 0;
+    if (!append) {
+      items.value = [];
+      total.value = 0;
+    }
   } finally {
     loading.value = false;
+    loadingMore.value = false;
   }
 }
+
+const hasMore = computed(() => !searchMode.value && filters.page < totalPages.value);
+
+function loadMore() {
+  if (loading.value || loadingMore.value || searchMode.value || !hasMore.value) return;
+  filters.page += 1;
+  load({ append: true });
+}
+
+useInfiniteScroll({
+  loading: computed(() => loading.value || loadingMore.value),
+  hasMore,
+  onLoadMore: loadMore,
+});
 
 async function runSearch() {
   const q = keyword.value.trim();
@@ -399,10 +431,11 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.filter-bar {
+.search-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  margin-bottom: 14px;
 }
 .search-row {
   display: flex;
@@ -411,6 +444,15 @@ onMounted(async () => {
 .search-row .el-input {
   flex: 1;
 }
+.search-hint {
+  font-size: 12.5px;
+  color: var(--ph-text-3);
+}
+.filter-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .source-row {
   display: flex;
   align-items: center;
@@ -418,7 +460,7 @@ onMounted(async () => {
   flex-wrap: wrap;
 }
 .source-hint {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .tag-rows {
   display: flex;
@@ -433,11 +475,11 @@ onMounted(async () => {
   gap: 10px;
 }
 .tag-label {
-  flex: 0 0 42px;
-  font-size: 12px;
+  flex: 0 0 46px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--ph-text-3);
-  line-height: 24px;
+  color: var(--ph-text-2);
+  line-height: 28px;
   text-align: justify;
   text-align-last: justify;
 }
@@ -452,9 +494,9 @@ onMounted(async () => {
   border: none;
   background: transparent;
   color: var(--ph-text-2);
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1;
-  padding: 6px 10px;
+  padding: 8px 14px;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
@@ -485,8 +527,8 @@ onMounted(async () => {
 }
 .poster-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+  gap: 16px;
 }
 .feed-card {
   cursor: pointer;
@@ -533,13 +575,14 @@ onMounted(async () => {
 }
 .feed-source {
   position: absolute;
-  bottom: 7px;
+  top: 7px;
   right: 7px;
-  font-size: 9.5px;
+  font-size: 10px;
   border-radius: 4px;
   padding: 1px 6px;
   color: #fff;
   background: rgba(0, 0, 0, 0.58);
+  z-index: 1;
 }
 .feed-source.douban {
   background: #2e9e44;
@@ -550,25 +593,31 @@ onMounted(async () => {
 .feed-source.tmdb {
   background: rgba(1, 180, 228, 0.9);
 }
-.feed-meta {
-  padding: 7px 2px 0;
+.feed-caption {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 34px 9px 9px;
+  background: linear-gradient(180deg, transparent, rgba(6, 9, 14, 0.86));
 }
 .feed-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
+  color: #fff;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .feed-sub {
   font-size: 11px;
-  color: var(--ph-text-3);
+  color: rgba(255, 255, 255, 0.82);
   margin-top: 2px;
 }
-.pager {
+.load-more {
   display: flex;
   justify-content: center;
-  margin-top: 22px;
+  margin-top: 18px;
+  font-size: 12.5px;
 }
 @media (max-width: 640px) {
   .search-row {

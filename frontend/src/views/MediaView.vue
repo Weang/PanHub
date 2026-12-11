@@ -70,9 +70,7 @@
       </div>
 
       <div class="ph-row" style="margin: 14px 0 12px">
-        <span class="ph-muted" style="font-size: 12.5px">
-          共 {{ total }} 条 · 第 {{ filters.page }} / {{ totalPages }} 页
-        </span>
+        <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
         <div class="ph-spacer" />
         <span v-if="loading" class="ph-muted" style="font-size: 12px">加载中…</span>
       </div>
@@ -94,18 +92,10 @@
         </template>
       </PosterGrid>
 
-      <div v-if="total > 0" class="pager" :style="isMobile ? 'justify-content:center' : ''">
-        <el-pagination
-          v-model:current-page="filters.page"
-          :page-size="filters.pageSize"
-          :total="total"
-          :page-sizes="[24, 48, 96, 120]"
-          :layout="isMobile ? 'prev, pager, next' : 'sizes, prev, pager, next, jumper'"
-          :small="isMobile"
-          background
-          @current-change="applyFilter"
-          @size-change="onSizeChange"
-        />
+      <div v-if="total > 0" class="load-more">
+        <span v-if="loadingMore" class="ph-muted">加载中…</span>
+        <span v-else-if="hasMore" class="ph-muted">继续下滑加载更多</span>
+        <span v-else class="ph-muted">已加载全部 {{ total }} 条</span>
       </div>
     </template>
   </div>
@@ -121,9 +111,8 @@ import PosterGrid from '../components/PosterGrid.vue';
 import EmptyState from '../components/EmptyState.vue';
 import CollectionsView from './CollectionsView.vue';
 import { api } from '../api/index.js';
-import { useIsMobile } from '../composables/useViewport.js';
+import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
 
-const isMobile = useIsMobile();
 const route = useRoute();
 const router = useRouter();
 
@@ -140,8 +129,6 @@ const filters = reactive({
   serverId: '',
   sort: 'added',
   completeness: '',
-  page: 1,
-  pageSize: 48,
   libraryId: '',
   type: '',
 });
@@ -150,6 +137,9 @@ const items = ref([]);
 const total = ref(0);
 const totalPages = ref(1);
 const loading = ref(true);
+const loadingMore = ref(false);
+const page = ref(1);
+const pageSize = ref(48);
 const years = ref([]);
 const servers = ref([]);
 const libraryChip = ref('');
@@ -182,8 +172,6 @@ function readQuery() {
   filters.libraryId = query.libraryId ? String(query.libraryId) : '';
   filters.sort = query.sort ? String(query.sort) : 'added';
   filters.completeness = query.completeness ? String(query.completeness) : '';
-  filters.page = Number(query.page) > 0 ? Number(query.page) : 1;
-  filters.pageSize = [24, 48, 96, 120].includes(Number(query.pageSize)) ? Number(query.pageSize) : 48;
 }
 
 function pushQuery() {
@@ -195,22 +183,21 @@ function pushQuery() {
   if (filters.libraryId) query.libraryId = filters.libraryId;
   if (filters.sort && filters.sort !== 'added') query.sort = filters.sort;
   if (filters.completeness) query.completeness = filters.completeness;
-  if (filters.page > 1) query.page = String(filters.page);
-  if (filters.pageSize !== 48) query.pageSize = String(filters.pageSize);
   router.replace({ path: '/media', query });
 }
 
-async function fetchData() {
+async function fetchData({ append = false } = {}) {
   // 合集 tab 由内嵌面板自己取数，跳过媒体列表请求
   if (filters.type === 'collection') {
     loading.value = false;
     return;
   }
-  loading.value = true;
+  if (append) loadingMore.value = true;
+  else loading.value = true;
   try {
     const params = {
-      page: filters.page,
-      pageSize: filters.pageSize,
+      page: page.value,
+      pageSize: pageSize.value,
       sort: filters.sort,
     };
     if (filters.type) params.type = filters.type;
@@ -222,51 +209,69 @@ async function fetchData() {
 
     const [result, yearList] = await Promise.all([
       api.media.list(params),
-      api.media.years(filters.type || undefined).catch(() => []),
+      append ? Promise.resolve(years.value) : api.media.years(filters.type || undefined).catch(() => []),
     ]);
-    items.value = result.items;
+    if (append) {
+      const seen = new Set(items.value.map((item) => item.id));
+      for (const item of result.items) if (!seen.has(item.id)) items.value.push(item);
+    } else {
+      items.value = result.items;
+    }
     total.value = result.total;
     totalPages.value = result.totalPages;
-    years.value = yearList;
+    if (!append) years.value = yearList;
     if (filters.libraryId) {
       const library = await api.collections.detail(filters.libraryId).catch(() => null);
       libraryChip.value = library ? `${library.serverName} · ${library.name}` : `#${filters.libraryId}`;
-    } else {
+    } else if (!append) {
       libraryChip.value = '';
     }
   } catch (error) {
-    ElMessage.error(error.message);
-    items.value = [];
-    total.value = 0;
+    if (!append) {
+      ElMessage.error(error.message);
+      items.value = [];
+      total.value = 0;
+    } else {
+      ElMessage.error(error.message);
+    }
   } finally {
     loading.value = false;
+    loadingMore.value = false;
   }
 }
+
+const hasMore = computed(() => page.value < totalPages.value);
+
+function loadMore() {
+  if (loading.value || loadingMore.value || !hasMore.value) return;
+  page.value += 1;
+  fetchData({ append: true });
+}
+
+useInfiniteScroll({
+  loading: computed(() => loading.value || loadingMore.value),
+  hasMore,
+  onLoadMore: loadMore,
+});
 
 let searchTimer = null;
 function onSearchInput() {
   if (searchTimer) clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
-    filters.page = 1;
+    page.value = 1;
     applyFilter();
   }, 320);
 }
 
 function applyFilter() {
-  filters.page = Number(filters.page) || 1;
+  page.value = 1;
   pushQuery();
   fetchData();
 }
 
-function onSizeChange(size) {
-  filters.pageSize = size;
-  filters.page = 1;
-  applyFilter();
-}
-
 function switchType(type) {
   filters.type = type;
-  filters.page = 1;
+  page.value = 1;
   filters.year = '';
   if (type === 'movie' || type === 'collection') filters.completeness = '';
   applyFilter();
@@ -279,13 +284,13 @@ function resetFilters() {
   filters.libraryId = '';
   filters.completeness = '';
   filters.sort = 'added';
-  filters.page = 1;
+  page.value = 1;
   applyFilter();
 }
 
 function clearLibrary() {
   filters.libraryId = '';
-  filters.page = 1;
+  page.value = 1;
   applyFilter();
 }
 
@@ -331,10 +336,10 @@ onMounted(async () => {
   border: none;
   background: transparent;
   color: var(--ph-text-2);
-  font-size: 12.5px;
+  font-size: 15px;
   font-weight: 500;
-  padding: 6px 14px;
-  border-radius: 7px;
+  padding: 7px 18px;
+  border-radius: 8px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -347,9 +352,10 @@ onMounted(async () => {
   box-shadow: var(--ph-shadow-sm);
   font-weight: 600;
 }
-.pager {
+.load-more {
   display: flex;
-  justify-content: flex-end;
-  margin-top: 22px;
+  justify-content: center;
+  margin-top: 18px;
+  font-size: 12.5px;
 }
 </style>

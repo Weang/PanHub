@@ -17,17 +17,13 @@
       </template>
     </PageHeader>
 
-    <!-- 嵌入影视库 tab 时自带一行操作按钮 -->
+    <!-- 嵌入影视库 tab 时只做展示，无操作按钮 -->
     <div v-else class="embedded-actions">
-      <span class="ph-muted" style="font-size: 12.5px">按 TMDB 合集归类，看看哪些系列还没收全。</span>
-      <span class="ph-spacer" />
-      <el-button size="small" :loading="loading" :icon="Refresh" @click="load">刷新</el-button>
-      <el-button size="small" :loading="syncing" :icon="MagicStick" @click="syncFromLibrary">从本地电影补齐</el-button>
-      <el-button size="small" type="primary" :loading="refreshing" :icon="Download" @click="refreshAll">拉取合集成员</el-button>
+      <span class="ph-muted" style="font-size: 12.5px">按 TMDB 合集归类，点击查看合集详情。</span>
     </div>
 
-    <!-- 存量合集未出现的原因说明 + 一键补齐 -->
-    <div class="hint-bar">
+    <!-- 存量合集未出现的原因说明 + 一键补齐（仅独立页显示） -->
+    <div v-if="!embedded" class="hint-bar">
       <el-icon><InfoFilled /></el-icon>
       <div class="hint-text">
         <b>合集没显示？</b> 合集归属来自 TMDB 元数据扫描，而扫描默认跳过近期已同步的电影——升级前就同步完的存量电影不会被回填。
@@ -85,12 +81,14 @@
           <div class="collection-cover-fallback">{{ item.name.slice(0, 2) }}</div>
           <span v-if="item.missingCount" class="collection-badge">缺 {{ item.missingCount }} 部</span>
           <span v-else-if="item.ownedCount" class="collection-badge done">已收全</span>
+          <div class="collection-caption">
+            <div class="collection-name" :title="item.name">{{ item.name }}</div>
+            <div class="collection-sub">
+              <span>{{ item.ownedCount ?? 0 }} / {{ item.itemCount || item.ownedCount + item.missingCount }} 部已入库</span>
+            </div>
+          </div>
         </div>
         <div class="collection-meta">
-          <div class="collection-name" :title="item.name">{{ item.name }}</div>
-          <div class="collection-sub">
-            <span>{{ item.ownedCount ?? 0 }} / {{ item.itemCount || item.ownedCount + item.missingCount }} 部已入库</span>
-          </div>
           <div class="collection-bar">
             <div class="collection-bar-fill" :style="{ width: `${progressOf(item)}%` }" />
           </div>
@@ -104,20 +102,16 @@
       description="合集来自 TMDB 的电影系列信息。点「从本地电影补齐」扫描已入库电影的合集归属，或「拉取合集成员」刷新已有合集。"
     />
 
-    <div v-if="totalPages > 1" class="ph-row" style="justify-content: center; margin-top: 20px">
-      <el-pagination
-        v-model:current-page="query.page"
-        :page-size="query.pageSize"
-        :total="total"
-        layout="prev, pager, next"
-        @current-change="load"
-      />
+    <div v-if="items.length" class="ph-row" style="justify-content: center; margin-top: 20px">
+      <span v-if="loadingMore" class="ph-muted">加载中…</span>
+      <span v-else-if="hasMore" class="ph-muted">继续下滑加载更多</span>
+      <span v-else class="ph-muted">已加载全部 {{ total }} 个合集</span>
     </div>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
   CircleCheck, Download, Film, Grid, InfoFilled, MagicStick, Refresh, Search, WarningFilled,
@@ -126,6 +120,7 @@ import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
+import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
 
 defineProps({
   /** 作为影视库 tab 内嵌时隐藏页面标题，改用一行紧凑操作按钮 */
@@ -133,6 +128,7 @@ defineProps({
 });
 
 const loading = ref(true);
+const loadingMore = ref(false);
 const refreshing = ref(false);
 const syncing = ref(false);
 const items = ref([]);
@@ -147,30 +143,54 @@ function progressOf(item) {
   return Math.round(((item.ownedCount || 0) / count) * 100);
 }
 
-async function load() {
-  loading.value = true;
+async function load({ append = false } = {}) {
+  if (append) loadingMore.value = true;
+  else loading.value = true;
   try {
     const [list, stat] = await Promise.all([
       api.movieCollections.list({ ...query, onlyMissing: query.onlyMissing ? 'true' : undefined }),
-      api.movieCollections.stats(),
+      append ? Promise.resolve(stats.value) : api.movieCollections.stats(),
     ]);
-    items.value = list.items;
+    if (append) {
+      const seen = new Set(items.value.map((item) => item.id));
+      for (const item of list.items) if (!seen.has(item.id)) items.value.push(item);
+    } else {
+      items.value = list.items;
+    }
     total.value = list.total;
     totalPages.value = list.totalPages;
-    stats.value = stat;
+    if (!append) stats.value = stat;
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
     loading.value = false;
+    loadingMore.value = false;
   }
 }
+
+const hasMore = computed(() => query.page < totalPages.value);
+
+function loadMore() {
+  if (loading.value || loadingMore.value || !hasMore.value) return;
+  query.page += 1;
+  load({ append: true });
+}
+
+useInfiniteScroll({
+  loading: computed(() => loading.value || loadingMore.value),
+  hasMore,
+  onLoadMore: loadMore,
+});
 
 async function refreshAll() {
   refreshing.value = true;
   try {
     const result = await api.movieCollections.refreshAll();
     ElMessage.success(result.deduplicated ? '已有合集刷新任务在排队' : '已排队拉取合集成员，完成后自动刷新');
-    setTimeout(load, 3000);
+    setTimeout(() => {
+      query.page = 1;
+      load();
+    }, 3000);
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
@@ -187,7 +207,10 @@ async function syncFromLibrary() {
         ? '已有补齐任务在排队，可在任务中心查看进度'
         : '已开始扫描本地电影并补齐合集归属，可在任务中心查看进度',
     );
-    setTimeout(load, 4000);
+    setTimeout(() => {
+      query.page = 1;
+      load();
+    }, 4000);
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
@@ -285,27 +308,32 @@ onMounted(load);
 .collection-badge.done {
   background: var(--ph-success, #2e7d32);
 }
+.collection-caption {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 32px 12px 10px;
+  background: linear-gradient(180deg, transparent, rgba(6, 9, 14, 0.86));
+}
 .collection-meta {
   padding: 10px 12px 12px;
 }
 .collection-name {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--ph-text);
+  color: #fff;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .collection-sub {
   font-size: 11.5px;
-  color: var(--ph-text-3);
-  margin-top: 4px;
+  color: rgba(255, 255, 255, 0.82);
+  margin-top: 3px;
 }
 .collection-bar {
   height: 4px;
   border-radius: 2px;
   background: var(--ph-border);
-  margin-top: 8px;
   overflow: hidden;
 }
 .collection-bar-fill {

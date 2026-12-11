@@ -49,7 +49,7 @@
           @click="sidebarOpen = false"
         >
           <el-icon><Warning /></el-icon>
-          <span>缺失剧集</span>
+          <span>缺失</span>
         </router-link>
 
         <div class="ph-nav-group">其他</div>

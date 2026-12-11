@@ -53,7 +53,7 @@ const routes = [
         path: 'missing',
         name: 'missing',
         component: () => import('../views/MissingView.vue'),
-        meta: { title: '缺失剧集', crumb: ['影视库', '缺失剧集'] },
+        meta: { title: '缺失', crumb: ['影视库', '缺失'] },
       },
       {
         // 电影合集已并入影视库 tab，保留旧链接重定向，避免书签/外部链接 404
@@ -61,10 +61,9 @@ const routes = [
         redirect: { name: 'media', query: { type: 'collection' } },
       },
       {
+        // 合集缺失已并入「缺失」页 tab，保留旧链接重定向，避免书签 404
         path: 'collections/missing',
-        name: 'collection-missing',
-        component: () => import('../views/CollectionMissingView.vue'),
-        meta: { title: '合集中缺失的电影', crumb: ['影视库', '电影合集', '缺失电影'] },
+        redirect: { name: 'missing', query: { tab: 'collection' } },
       },
       {
         path: 'collections/:id',
