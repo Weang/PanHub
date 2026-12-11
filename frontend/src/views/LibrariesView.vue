@@ -1,7 +1,11 @@
 <template>
   <div>
-    <PageHeader title="媒体库" description="接入 Emby / Jellyfin / 飞牛影视，统一同步影视元数据与入库情况。">
+    <PageHeader title="媒体服务器" description="接入 Emby / Jellyfin / 飞牛影视，统一同步影视元数据与入库情况。">
       <template #actions>
+        <el-button @click="$router.push('/media')">
+          <el-icon><Film /></el-icon>
+          <span>返回影视库</span>
+        </el-button>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon>
           <span>刷新</span>
@@ -123,12 +127,34 @@
         <div class="ph-card-head">
           <span class="ph-card-title">
             <el-icon><Collection /></el-icon>
-            全部媒体库
+            媒体库
           </span>
           <span class="ph-muted" style="font-size: 12px">共 {{ collections.length }} 个</span>
         </div>
         <div class="ph-card-body">
-          <el-table v-if="collections.length" :data="collections" size="small">
+          <div class="entry-row">
+            <router-link to="/media" class="entry-chip">
+              <el-icon><Files /></el-icon>
+              <span>全部影视</span>
+            </router-link>
+            <router-link :to="{ path: '/media', query: { type: 'movie' } }" class="entry-chip">
+              <el-icon><Film /></el-icon>
+              <span>电影</span>
+            </router-link>
+            <router-link :to="{ path: '/media', query: { type: 'series' } }" class="entry-chip">
+              <el-icon><VideoCamera /></el-icon>
+              <span>电视剧</span>
+            </router-link>
+            <router-link to="/collections" class="entry-chip">
+              <el-icon><Collection /></el-icon>
+              <span>电影合集</span>
+            </router-link>
+            <router-link to="/missing" class="entry-chip">
+              <el-icon><Warning /></el-icon>
+              <span>缺失剧集</span>
+            </router-link>
+          </div>
+          <el-table v-if="collections.length" :data="collections" size="small" style="margin-top: 12px">
             <el-table-column label="媒体库" min-width="180">
               <template #default="{ row }">
                 <div class="ph-row" style="gap: 8px">
@@ -152,6 +178,13 @@
             </el-table-column>
             <el-table-column label="剧集" width="90" align="right">
               <template #default="{ row }">{{ row.seriesCount }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="90" align="right">
+              <template #default="{ row }">
+                <router-link :to="{ path: '/media', query: { libraryId: String(row.id) } }">
+                  <el-button size="small" link type="primary">查看内容</el-button>
+                </router-link>
+              </template>
             </el-table-column>
             <el-table-column label="最后同步" width="150">
               <template #default="{ row }">
@@ -182,11 +215,14 @@ import {
   Delete,
   Edit,
   Files,
+  Film,
   Link,
   Monitor,
   Plus,
   Refresh,
   Timer,
+  VideoCamera,
+  Warning,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
@@ -318,6 +354,29 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.entry-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.entry-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-panel-2);
+  color: var(--ph-text-2);
+  font-size: 12.5px;
+  text-decoration: none;
+  transition: all 0.15s ease;
+}
+.entry-chip:hover {
+  border-color: var(--ph-accent);
+  color: var(--ph-accent);
+  background: var(--ph-accent-soft);
+}
 .add-server {
   display: flex;
   flex-direction: column;

@@ -15,15 +15,6 @@
 
     <div class="ph-grid cols-4">
       <StatCard
-        label="媒体服务器"
-        :value="data.servers.online"
-        :suffix="`/ ${data.servers.total}`"
-        :foot="serverFoot"
-        :icon="Monitor"
-        tone="accent"
-        :loading="loading"
-      />
-      <StatCard
         label="电影"
         :value="data.media.movies"
         foot="已同步的电影条目"
@@ -41,39 +32,11 @@
         format
       />
       <StatCard
-        label="媒体文件"
-        :value="data.media.files"
-        :foot="`占用 ${formatBytes(data.media.totalSize)}`"
-        :icon="Files"
-        tone="muted"
-        :loading="loading"
-        format
-      />
-    </div>
-
-    <div class="ph-grid cols-4" style="margin-top: 14px">
-      <StatCard
-        label="媒体库"
-        :value="data.libraries.total"
-        foot="Emby / Jellyfin / 飞牛影视 的媒体库"
-        :icon="Collection"
-        :loading="loading"
-        format
-      />
-      <StatCard
-        label="待处理任务"
-        :value="data.tasks.pending"
-        :foot="`执行中 ${data.tasks.running}`"
-        :icon="Clock"
-        tone="warn"
-        :loading="loading"
-      />
-      <StatCard
-        label="失败任务"
-        :value="data.tasks.failed"
-        foot="可在任务中心重试"
-        :icon="Warning"
-        tone="danger"
+        label="正在追更"
+        :value="followCount"
+        :foot="followFoot"
+        :icon="Refresh"
+        tone="accent"
         :loading="loading"
       />
       <StatCard
@@ -86,114 +49,72 @@
       />
     </div>
 
-    <div class="dash-row" style="margin-top: 18px">
-      <section class="ph-card">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><Star /></el-icon>
-            最近入库
+    <section class="ph-card" style="margin-top: 18px">
+      <div class="ph-card-head">
+        <span class="ph-card-title">
+          <el-icon><Refresh /></el-icon>
+          正在追更的剧集
+        </span>
+        <div class="ph-row" style="gap: 8px">
+          <span v-if="data.follow.active.length" class="ph-chip accent">
+            {{ data.follow.active.length }} 个补集任务进行中
           </span>
-          <router-link to="/media" class="ph-chip accent">查看全部</router-link>
+          <router-link to="/follow" class="ph-chip accent">管理追更规则</router-link>
         </div>
-        <div class="ph-card-body">
-          <div v-if="loading" class="ph-muted">加载中…</div>
-          <div v-else-if="data.recentMedia.length" class="recent-grid">
-            <MediaPoster
-              v-for="item in data.recentMedia"
-              :key="item.id"
-              :item="recentItem(item)"
-              @click="$router.push(`/media/${item.id}`)"
-            />
-          </div>
-          <EmptyState
-            v-else
-            :icon="Film"
-            title="还没有入库记录"
-            description="添加媒体服务器并执行同步后，最近入库的影视会显示在这里。"
-          />
-        </div>
-      </section>
-
-      <section class="ph-card">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><PieChart /></el-icon>
-            各媒体库内容分布
-          </span>
-        </div>
-        <div class="ph-card-body" style="display: flex; flex-direction: column; height: calc(100% - 46px)">
-          <BarChart :data="chartData" />
-          <div class="ph-spacer" />
-          <div class="mini-stats">
-            <div><b>{{ data.media.movies }}</b><span>电影</span></div>
-            <div><b>{{ data.media.series }}</b><span>电视剧</span></div>
-            <div><b>{{ data.media.episodes }}</b><span>剧集</span></div>
-            <div><b>{{ formatBytes(data.media.totalSize) }}</b><span>占用空间</span></div>
-          </div>
-          <div class="chart-foot">
-            <span>合计 {{ totalMediaInLibraries }} 部影视</span>
-            <span>{{ data.libraries.total }} 个媒体库</span>
-          </div>
-        </div>
-      </section>
-    </div>
-
-    <div class="dash-row" style="margin-top: 18px">
-      <section class="ph-card">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><Connection /></el-icon>
-            媒体服务器状态
-          </span>
-          <router-link to="/libraries" class="ph-chip accent">管理</router-link>
-        </div>
-        <div class="ph-card-body">
-          <div v-if="!data.servers.items.length" class="ph-muted" style="padding: 8px 0">
-            还没有添加媒体服务器。
-          </div>
-          <div v-for="server in data.servers.items" :key="server.id" class="server-row" @click="$router.push(`/libraries/${server.id}`)">
-            <span class="ph-dot" :class="server.status" />
-            <div style="flex: 1; min-width: 0">
-              <div class="server-row-name">
-                {{ server.name }}
-                <span class="ph-chip">{{ server.typeLabel }}</span>
+      </div>
+      <div class="ph-card-body">
+        <div v-if="loading" class="ph-muted">加载中…</div>
+        <div v-else-if="data.follow.watching.length" class="watch-grid">
+          <div
+            v-for="item in data.follow.watching"
+            :key="item.rule_id"
+            class="watch-card"
+            @click="$router.push(`/media/${item.media_item_id}`)"
+          >
+            <div class="watch-poster">
+              <img
+                v-if="item.poster_url"
+                :src="item.poster_url"
+                :alt="item.title"
+                loading="lazy"
+                @error="$event.target.style.display = 'none'"
+              />
+              <div class="watch-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+              <span v-if="!item.enabled" class="watch-badge paused">已暂停</span>
+              <span v-else-if="item.missing_episode_count" class="watch-badge missing">缺 {{ item.missing_episode_count }} 集</span>
+              <span v-else class="watch-badge done">已完整</span>
+            </div>
+            <div class="watch-meta">
+              <div class="watch-title" :title="item.title">{{ item.title }}</div>
+              <div class="watch-sub">
+                {{ item.year || '年份未知' }} · {{ item.available_aired_episode_count || 0 }}/{{ item.aired_episode_count || 0 }} 集
               </div>
-              <div class="ph-muted server-row-sub">
-                {{ server.serverName || server.baseUrl }}
-                <template v-if="server.serverVersion"> · v{{ server.serverVersion }}</template>
+              <div class="watch-progress">
+                <div class="watch-progress-fill" :style="{ width: `${completenessOf(item)}%` }" />
+              </div>
+              <div class="watch-foot">
+                <span>{{ item.last_run_at ? fromNow(item.last_run_at) : '尚未运行' }}</span>
+                <span v-if="item.last_status" class="ph-chip" :class="statusTone(item.last_status)">
+                  {{ statusLabel(item.last_status) }}
+                </span>
               </div>
             </div>
-            <div class="server-row-meta">
-              <div>{{ server.counts.movies }} 部电影 / {{ server.counts.series }} 部剧</div>
-              <div class="ph-muted">同步：{{ fromNow(server.lastSyncAt) }}</div>
-            </div>
           </div>
         </div>
-      </section>
+        <EmptyState
+          v-else
+          :icon="Refresh"
+          title="还没有追更规则"
+          description="到「自动追更」为正在更新的剧集建立规则，PanHub 会定期检查缺失集并自动补集。"
+        >
+          <template #actions>
+            <el-button type="primary" @click="$router.push('/follow')">新建追更规则</el-button>
+          </template>
+        </EmptyState>
+      </div>
+    </section>
 
-      <section class="ph-card">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><Tickets /></el-icon>
-            最近任务
-          </span>
-          <router-link to="/tasks" class="ph-chip accent">任务中心</router-link>
-        </div>
-        <div class="ph-card-body">
-          <div v-if="!data.recentTasks.length" class="ph-muted" style="padding: 8px 0">暂无任务记录。</div>
-          <div v-for="task in data.recentTasks" :key="task.id" class="task-row">
-            <TaskStatusTag :status="task.status" />
-            <div style="flex: 1; min-width: 0">
-              <div class="task-row-title">{{ task.typeLabel }}</div>
-              <div class="ph-muted task-row-sub">{{ task.currentStep || '—' }}</div>
-            </div>
-            <div class="ph-muted task-row-time">{{ fromNow(task.createdAt) }}</div>
-          </div>
-        </div>
-      </section>
-    </div>
-
-    <div class="dash-row dash-row-3" style="margin-top: 18px">
+    <div class="dash-row" style="margin-top: 18px">
       <section class="ph-card">
         <div class="ph-card-head">
           <span class="ph-card-title">
@@ -220,44 +141,6 @@
           <div v-else class="ph-muted" style="padding: 8px 0; font-size: 12.5px">
             没有发现缺失剧集，或还没有执行过检测。
             <router-link to="/missing" class="link">去检测</router-link>
-          </div>
-        </div>
-      </section>
-
-      <section class="ph-card">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><Collection /></el-icon>
-            TMDB 元数据
-          </span>
-          <span class="ph-chip" :class="data.metadata.configured ? 'success' : 'warn'">
-            {{ data.metadata.configured ? '已配置' : '未配置' }}
-          </span>
-        </div>
-        <div class="ph-card-body">
-          <div class="meta-line">
-            <span>已匹配条目</span>
-            <b>{{ data.metadata.matched }} / {{ data.metadata.total }}</b>
-          </div>
-          <div class="meta-line">
-            <span>未匹配</span>
-            <b>{{ data.missing.unmatched }}</b>
-          </div>
-          <div class="meta-line">
-            <span>刷新间隔</span>
-            <b>{{ data.metadata.refreshDays }} 天</b>
-          </div>
-          <div class="meta-line">
-            <span>最近扫描</span>
-            <b>{{ data.missing.lastScannedAt ? fromNow(data.missing.lastScannedAt) : '从未' }}</b>
-          </div>
-          <div class="ph-row" style="margin-top: 12px; gap: 8px">
-            <router-link to="/missing">
-              <el-button size="small" type="primary" plain>缺失检测</el-button>
-            </router-link>
-            <router-link to="/settings">
-              <el-button size="small">TMDB 设置</el-button>
-            </router-link>
           </div>
         </div>
       </section>
@@ -301,16 +184,6 @@
         </div>
       </section>
     </div>
-
-    <section class="ph-card pad system-strip" style="margin-top: 18px">
-      <div class="ph-row wrap" style="gap: 22px">
-        <span class="ph-muted">版本 <b style="color: var(--ph-text)">v{{ data.system.version }}</b></span>
-        <span class="ph-muted">运行 <b style="color: var(--ph-text)">{{ formatDuration(data.system.uptimeSeconds) }}</b></span>
-        <span class="ph-muted">Node <b style="color: var(--ph-text)">{{ data.system.node }}</b></span>
-        <span class="ph-muted">数据库 <b style="color: var(--ph-text)">{{ formatBytes(data.system.dbSize) }}</b></span>
-        <span class="ph-muted">SSE 客户端 <b style="color: var(--ph-text)">{{ data.system.sseClients }}</b></span>
-      </div>
-    </section>
   </div>
 </template>
 
@@ -318,31 +191,20 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
-  Clock,
-  Collection,
-  Connection,
-  Film,
   Download,
-  Files,
+  Film,
   Monitor,
-  PieChart,
-  QuestionFilled,
   Refresh,
-  Star,
-  Tickets,
   VideoCamera,
   Warning,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
-import MediaPoster from '../components/MediaPoster.vue';
-import BarChart from '../components/BarChart.vue';
 import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
-import { episodeCode, formatBytes, formatDuration, fromNow } from '../utils/format.js';
-
+import { episodeCode, formatBytes, fromNow } from '../utils/format.js';
 
 const router = useRouter();
 const loading = ref(true);
@@ -358,16 +220,16 @@ const emptyState = {
   recentTransfers: [],
   transfer: { total: 0, completed: 0, failed: 0, active: 0, totalBytes: 0 },
   resource: { saved: 0, favorited: 0 },
-  recentMedia: [],
-  recentTasks: [],
-  system: { version: '0.1.0', uptimeSeconds: 0, node: '-', dbSize: 0, sseClients: 0 },
+  follow: { available: true, active: [], watching: [], ruleCount: 0, enabledRuleCount: 0, note: null },
 };
 
 const data = reactive(JSON.parse(JSON.stringify(emptyState)));
 
-const serverFoot = computed(() => {
-  if (!data.servers.total) return '尚未添加媒体服务器';
-  return `在线 ${data.servers.online} · 离线 ${data.servers.offline + data.servers.unknown}`;
+const followCount = computed(() => data.follow.enabledRuleCount ?? data.follow.watching.length);
+const followFoot = computed(() => {
+  if (!data.follow.ruleCount) return '还没有追更规则';
+  const active = data.follow.active?.length || 0;
+  return active ? `${active} 个补集任务进行中` : `共 ${data.follow.ruleCount} 条规则`;
 });
 
 const missingValue = computed(() => (data.missing.available ? data.missing.total : '—'));
@@ -378,33 +240,31 @@ const missingFoot = computed(() => {
   return `${data.missing.seriesWithMissing} 部剧存在缺失`;
 });
 
-const chartData = computed(() =>
-  (data.libraries.items || []).map((item) => ({
-    label: `${item.server_name ? `${item.server_name} · ` : ''}${item.name}`,
-    value: (item.movies || 0) + (item.series || 0),
-  })),
-);
+const STATUS_TEXT = { completed: '已补全', skipped: '无可用资源', failed: '失败', running: '运行中', pending: '排队中', confirming: '确认中' };
+const STATUS_TONE = { completed: 'success', skipped: 'warn', failed: 'danger', running: 'accent', pending: '', confirming: 'accent' };
 
-const totalMediaInLibraries = computed(() =>
-  (data.libraries.items || []).reduce((sum, item) => sum + (item.movies || 0) + (item.series || 0), 0),
-);
+function statusLabel(status) {
+  return STATUS_TEXT[status] || status;
+}
 
-function recentItem(item) {
-  return {
-    id: item.id,
-    type: item.type,
-    title: item.title,
-    year: item.year,
-    posterUrl: item.poster_url,
-    fileCount: item.file_count,
-    seasonCount: item.season_count,
-    episodeCount: item.episode_count,
-    serverCount: item.server_count || 1,
-  };
+function statusTone(status) {
+  return STATUS_TONE[status] || '';
+}
+
+function completenessOf(item) {
+  if (item.completeness !== null && item.completeness !== undefined) {
+    return Math.round(Number(item.completeness) * 100);
+  }
+  const aired = Number(item.aired_episode_count) || 0;
+  if (!aired) return 0;
+  return Math.round(((Number(item.available_aired_episode_count) || 0) / aired) * 100);
 }
 
 function applyResult(result) {
   Object.assign(data, result);
+  if (!data.follow) data.follow = { available: true, active: [], watching: [], ruleCount: 0, enabledRuleCount: 0 };
+  if (!Array.isArray(data.follow.active)) data.follow.active = [];
+  if (!Array.isArray(data.follow.watching)) data.follow.watching = [];
 }
 
 async function load(silent = false) {
@@ -414,7 +274,6 @@ async function load(silent = false) {
     applyResult(result);
   } catch (error) {
     if (!silent) {
-      // 首次加载失败时保留空态并通过消息提示
       const { ElMessage } = await import('element-plus');
       ElMessage.error(error.message);
     }
@@ -453,80 +312,119 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.dash-row-3 {
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr);
-}
 .dash-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 14px;
   align-items: stretch;
 }
-.recent-grid {
+.watch-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 12px;
 }
-.server-row {
+.watch-card {
   display: flex;
-  align-items: center;
   gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--ph-border);
+  padding: 9px;
+  border: 1px solid var(--ph-border);
+  border-radius: 10px;
+  background: var(--ph-panel);
   cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
 }
-.server-row:last-child {
-  border-bottom: none;
+.watch-card:hover {
+  border-color: var(--ph-accent);
+  transform: translateY(-1px);
 }
-.server-row:hover .server-row-name {
-  color: var(--ph-accent);
-}
-.server-row-name {
-  font-size: 13px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  transition: color 0.15s ease;
-}
-.server-row-sub {
-  font-size: 11.5px;
-  margin-top: 2px;
-  white-space: nowrap;
+.watch-poster {
+  position: relative;
+  width: 62px;
+  flex: 0 0 auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 7px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 340px;
-}
-.server-row-meta {
-  text-align: right;
-  font-size: 11.5px;
-  color: var(--ph-text-2);
-  white-space: nowrap;
-}
-.task-row {
+  background: var(--ph-panel-3);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--ph-border);
+  justify-content: center;
 }
-.task-row:last-child {
-  border-bottom: none;
+.watch-poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
-.task-row-title {
+.watch-poster-fallback {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ph-text-3);
+}
+.watch-badge {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  right: 3px;
+  font-size: 9.5px;
+  text-align: center;
+  border-radius: 4px;
+  padding: 1px 0;
+  color: #fff;
+  background: var(--ph-danger);
+}
+.watch-badge.done {
+  background: var(--ph-success, #2e7d32);
+}
+.watch-badge.paused {
+  background: var(--ph-text-3);
+}
+.watch-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.watch-title {
   font-size: 12.5px;
-  font-weight: 550;
-}
-.task-row-sub {
-  font-size: 11.5px;
-  white-space: nowrap;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 300px;
-}
-.task-row-time {
-  font-size: 11.5px;
   white-space: nowrap;
+}
+.watch-sub {
+  font-size: 11px;
+  color: var(--ph-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.watch-progress {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ph-border);
+  overflow: hidden;
+  margin-top: 2px;
+}
+.watch-progress-fill {
+  height: 100%;
+  background: var(--ph-accent);
+  border-radius: 2px;
+}
+.watch-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--ph-text-3);
+  margin-top: auto;
+}
+.watch-foot .ph-chip {
+  height: 16px;
+  font-size: 9.5px;
+  padding: 0 5px;
 }
 .missing-mini {
   display: flex;
@@ -587,55 +485,9 @@ onBeforeUnmount(() => {
 .link {
   color: var(--ph-accent);
 }
-.system-strip {
-  padding: 14px 20px;
-}
-.mini-stats {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1px;
-  background: var(--ph-border);
-  border-radius: 10px;
-  overflow: hidden;
-  margin-top: 16px;
-}
-.mini-stats > div {
-  background: var(--ph-panel-2);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.mini-stats b {
-  font-size: 15px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-.mini-stats span {
-  font-size: 11px;
-  color: var(--ph-text-3);
-}
-.chart-foot {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--ph-border);
-  font-size: 12px;
-  color: var(--ph-text-3);
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-}
 @media (max-width: 1100px) {
-  .dash-row-3 {
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr);
-}
-.dash-row {
+  .dash-row {
     grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 640px) {
-  .recent-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

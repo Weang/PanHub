@@ -22,6 +22,16 @@ export const api = {
     detail: (id) => http.get(`/collections/${id}`),
   },
 
+  /** 电影合集（TMDB collection） */
+  movieCollections: {
+    list: (params) => http.get('/movie-collections', { params }),
+    stats: () => http.get('/movie-collections/stats'),
+    missing: (params) => http.get('/movie-collections/missing', { params }),
+    detail: (id) => http.get(`/movie-collections/${id}`),
+    refreshOne: (id) => http.post(`/movie-collections/${id}/refresh`),
+    refreshAll: () => http.post('/movie-collections/refresh'),
+  },
+
   media: {
     list: (params) => http.get('/media', { params }),
     detail: (id) => http.get(`/media/${id}`),
@@ -39,8 +49,21 @@ export const api = {
     types: () => http.get('/tasks/types'),
   },
 
+  /** 在线影音库：TMDB 热门/分类 + 豆瓣热门 */
+  discover: {
+    options: () => http.get('/discover/options'),
+    feed: (params) => http.get('/discover/feed', { params }),
+    search: (params) => http.get('/discover/search', { params }),
+    tmdbDetail: (params) => http.get('/discover/tmdb-detail', { params }),
+  },
+
   resources: {
     search: (payload) => http.post('/resources/search', payload),
+    /** 按 TMDB 影视条目搜索（先定片，再找资源） */
+    tmdbSearch: (params) => http.get('/resources/tmdb-search', { params }),
+    tmdbTitle: (params) => http.get('/resources/tmdb-title', { params }),
+    localLookup: (params) => http.get('/resources/local-lookup', { params }),
+    targetPath: (payload) => http.post('/resources/target-path', payload),
     list: (params) => http.get('/resources', { params }),
     facets: () => http.get('/resources/facets'),
     detail: (id) => http.get(`/resources/${id}`),
@@ -49,8 +72,21 @@ export const api = {
     test: (payload = {}) => http.post('/resources/test', payload),
   },
 
+  /** 添加入库：搜索 → 自动选优 → 临时目录 → 整理重命名 */
+  ingest: {
+    preview: (payload) => http.post('/ingest/preview', payload),
+    run: (payload) => http.post('/ingest/run', payload),
+    runs: (params) => http.get('/ingest/runs', { params }),
+  },
+
   cloud: {
     accounts: () => http.get('/cloud/accounts'),
+    providers: () => http.get('/cloud/providers'),
+    createAccount: (payload) => http.post('/cloud/accounts', payload),
+    updateAccount: (id, payload) => http.put(`/cloud/accounts/${id}`, payload),
+    deleteAccount: (id) => http.delete(`/cloud/accounts/${id}`),
+    setDefaultAccount: (id) => http.post(`/cloud/accounts/${id}/default`, {}),
+    refreshAccount: (id) => http.post(`/cloud/accounts/${id}/refresh`, {}),
     sync: (payload = {}) => http.post('/cloud/accounts/sync', payload),
     test: (payload = {}) => http.post('/cloud/accounts/test', payload),
     browse: (params) => http.get('/cloud/browse', { params }),
@@ -77,6 +113,19 @@ export const api = {
     episodes: (params) => http.get('/missing/episodes', { params }),
     scan: (payload = {}) => http.post('/missing/scan', payload),
     detail: (mediaItemId) => http.get(`/missing/media/${mediaItemId}`),
+  },
+
+  follow: {
+    rules: (params) => http.get('/follow/rules', { params }),
+    rule: (id) => http.get(`/follow/rules/${id}`),
+    createRule: (payload) => http.post('/follow/rules', payload),
+    updateRule: (id, payload) => http.put(`/follow/rules/${id}`, payload),
+    deleteRule: (id) => http.delete(`/follow/rules/${id}`),
+    runRule: (id, payload = {}) => http.post(`/follow/rules/${id}/run`, payload),
+    runs: (params) => http.get('/follow/runs', { params }),
+    preview: (mediaItemId) => http.get('/follow/preview', { params: { mediaItemId } }),
+    check: () => http.post('/follow/check', {}),
+    supplement: (payload) => http.post('/follow/supplement', payload),
   },
 
   settings: {

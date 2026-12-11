@@ -23,33 +23,33 @@
           <span v-if="item.badge" class="ph-nav-badge">{{ item.badge }}</span>
         </router-link>
 
-        <div class="ph-nav-group">媒体库</div>
+        <div class="ph-nav-group">影视</div>
         <router-link
-          to="/libraries"
+          to="/media"
           class="ph-nav-item"
-          :class="{ 'is-active': route.path.startsWith('/libraries') }"
-          @click="sidebarOpen = false"
-        >
-          <el-icon><Monitor /></el-icon>
-          <span>全部媒体库</span>
-        </router-link>
-        <router-link
-          :to="{ path: '/media', query: { type: 'movie' } }"
-          class="ph-nav-item"
-          :class="{ 'is-active': isMedia('movie') }"
+          :class="{ 'is-active': route.path === '/media' || route.path.startsWith('/media/') }"
           @click="sidebarOpen = false"
         >
           <el-icon><Film /></el-icon>
-          <span>电影</span>
+          <span>影视库</span>
         </router-link>
         <router-link
-          :to="{ path: '/media', query: { type: 'series' } }"
+          to="/online"
           class="ph-nav-item"
-          :class="{ 'is-active': isMedia('series') }"
+          :class="{ 'is-active': route.path === '/online' }"
           @click="sidebarOpen = false"
         >
-          <el-icon><VideoCamera /></el-icon>
-          <span>电视剧</span>
+          <el-icon><Compass /></el-icon>
+          <span>在线影音库</span>
+        </router-link>
+        <router-link
+          to="/collections"
+          class="ph-nav-item"
+          :class="{ 'is-active': route.path.startsWith('/collections') }"
+          @click="sidebarOpen = false"
+        >
+          <el-icon><Files /></el-icon>
+          <span>电影合集</span>
         </router-link>
         <router-link
           to="/missing"
@@ -103,7 +103,7 @@
           <span class="ph-dot" :class="app.sseConnected ? 'online' : 'unknown'" />
           <span>{{ app.sseConnected ? '实时通道已连接' : '实时通道未连接' }}</span>
         </div>
-        <span>PanHub v{{ version }} · {{ stage }}</span>
+        <span>PanHub v{{ version }}</span>
       </div>
     </aside>
 
@@ -155,20 +155,19 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import {
+  Cloudy,
+  Compass,
   Expand,
   Film,
+  Files,
   HomeFilled,
   Loading,
-  Monitor,
   Moon,
   Refresh,
-  Search,
   Setting,
   Sunny,
   Tickets,
-  VideoCamera,
   Warning,
-  Cloudy,
 } from '@element-plus/icons-vue';
 import { useAppStore, onServerEvent } from '../stores/app.js';
 import { api } from '../api/index.js';
@@ -180,21 +179,15 @@ const sidebarOpen = ref(false);
 const serversTotal = ref(0);
 const serverOnline = ref(0);
 const version = computed(() => app.meta?.app?.version || '0.1.0');
-const stage = computed(() => app.meta?.app?.stage || 'P0');
 
 const primaryNav = [{ to: '/', label: '首页', icon: HomeFilled }];
 const secondaryNav = [
-  { to: '/search', label: '资源搜索', icon: Search },
   { to: '/cloud', label: '网盘管理', icon: Cloudy },
-  { to: '/follow', label: '自动追更', icon: Refresh, stage: 'P3' },
+  { to: '/follow', label: '自动追更', icon: Refresh },
 ];
 
 function isActive(item) {
   return item.to === '/' ? route.path === '/' : route.path.startsWith(item.to);
-}
-
-function isMedia(type) {
-  return route.path === '/media' && (route.query.type || '') === type;
 }
 
 let unsubscribe = null;

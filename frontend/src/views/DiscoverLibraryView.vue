@@ -1,0 +1,429 @@
+<template>
+  <div>
+    <PageHeader title="在线影音库" description="从 TMDB 与豆瓣发现热门影视，点进详情可直接添加入库。">
+      <template #actions>
+        <el-button :loading="loading" @click="load">
+          <el-icon><Refresh /></el-icon>
+          <span>刷新</span>
+        </el-button>
+      </template>
+    </PageHeader>
+
+    <div class="ph-card pad filter-bar">
+      <div class="search-row">
+        <el-input
+          v-model="keyword"
+          placeholder="搜索电影、剧集，例如：沙丘 / 三体"
+          size="large"
+          clearable
+          @keyup.enter="runSearch"
+          @clear="exitSearch"
+        >
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-button type="primary" size="large" :loading="searching" @click="runSearch">搜索</el-button>
+      </div>
+
+      <div class="filter-row">
+        <el-radio-group v-model="filters.source" size="small" @change="onSourceChange">
+          <el-radio-button value="tmdb">TMDB</el-radio-button>
+          <el-radio-button value="douban">豆瓣</el-radio-button>
+        </el-radio-group>
+
+        <el-radio-group v-model="filters.type" size="small" @change="reload">
+          <el-radio-button value="movie">电影</el-radio-button>
+          <el-radio-button value="tv">剧集</el-radio-button>
+        </el-radio-group>
+
+        <el-select
+          v-if="filters.source === 'tmdb'"
+          v-model="filters.category"
+          size="small"
+          style="width: 130px"
+          @change="reload"
+        >
+          <el-option v-for="item in categories" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
+
+        <el-select
+          v-else
+          v-model="filters.tag"
+          size="small"
+          style="width: 130px"
+          filterable
+          allow-create
+          @change="reload"
+        >
+          <el-option v-for="tag in doubanTags" :key="tag" :label="tag" :value="tag" />
+        </el-select>
+
+        <template v-if="filters.source === 'tmdb'">
+          <el-select v-model="filters.region" size="small" placeholder="地区" clearable style="width: 120px" @change="reload">
+            <el-option v-for="item in options.regions || []" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <el-select v-model="filters.year" size="small" placeholder="年份" clearable style="width: 110px" @change="reload">
+            <el-option v-for="year in yearOptions" :key="year" :label="String(year)" :value="year" />
+          </el-select>
+          <el-select v-model="filters.sort" size="small" style="width: 130px" @change="reload">
+            <el-option v-for="item in options.sorts || []" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <el-button size="small" text @click="resetFilters">重置</el-button>
+        </template>
+
+        <span class="ph-spacer" />
+        <span class="ph-muted" style="font-size: 12px">
+          <template v-if="searchMode">搜索结果 {{ items.length }} 条</template>
+          <template v-else-if="filters.source === 'douban'">豆瓣热门 · 仅作发现，点击跳豆瓣</template>
+          <template v-else>共 {{ total }} 条</template>
+        </span>
+      </div>
+    </div>
+
+    <div v-if="errorMessage" class="ph-card pad error-block">
+      <el-icon><Warning /></el-icon>
+      <div>
+        <b>{{ errorMessage }}</b>
+        <p v-if="filters.source === 'douban'">豆瓣接口为非官方 JSON 接口，可能限流或变更；可切换回 TMDB 继续浏览。</p>
+      </div>
+    </div>
+
+    <div v-if="loading || searching" class="poster-grid" style="margin-top: 14px">
+      <div v-for="n in 12" :key="n" class="ph-card" style="overflow: hidden">
+        <el-skeleton animated>
+          <template #template>
+            <el-skeleton-item variant="image" style="width: 100%; aspect-ratio: 2 / 3" />
+            <div style="padding: 10px">
+              <el-skeleton-item variant="text" style="width: 80%" />
+              <el-skeleton-item variant="text" style="width: 45%; margin-top: 6px" />
+            </div>
+          </template>
+        </el-skeleton>
+      </div>
+    </div>
+
+    <div v-else-if="items.length" class="poster-grid" style="margin-top: 14px">
+      <div v-for="item in items" :key="`${item.source}-${item.tmdbId || item.doubanId}`" class="feed-card" @click="openItem(item)">
+        <div class="feed-cover">
+          <img
+            v-if="item.posterUrl"
+            :src="item.posterUrl"
+            :alt="item.title"
+            loading="lazy"
+            referrerpolicy="no-referrer"
+            @error="$event.target.style.display = 'none'"
+          />
+          <div class="feed-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+          <span v-if="item.rating" class="feed-rating">{{ item.rating.toFixed(1) }}</span>
+          <span v-if="item.source === 'douban'" class="feed-source douban">豆瓣</span>
+          <span v-else-if="item.local" class="feed-source local">已入库</span>
+          <span v-else class="feed-source tmdb">TMDB</span>
+        </div>
+        <div class="feed-meta">
+          <div class="feed-title" :title="item.title">{{ item.title }}</div>
+          <div class="feed-sub">
+            {{ item.year || (item.type === 'series' ? '剧集' : '电影') }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <EmptyState
+      v-else
+      :icon="Film"
+      :title="searchMode ? '没有匹配的影视' : '暂无数据'"
+      :description="searchMode ? '换个关键词试试。' : '检查 TMDB 配置或切换数据源。'"
+    />
+
+    <div v-if="!searchMode && totalPages > 1" class="pager">
+      <el-pagination
+        v-model:current-page="filters.page"
+        :page-size="20"
+        :total="Math.min(total, 10000)"
+        layout="prev, pager, next"
+        @current-change="load"
+      />
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { ElMessage } from 'element-plus';
+import { Film, Refresh, Search, Warning } from '@element-plus/icons-vue';
+import PageHeader from '../components/PageHeader.vue';
+import EmptyState from '../components/EmptyState.vue';
+import { api } from '../api/index.js';
+
+const router = useRouter();
+const route = useRoute();
+
+const loading = ref(true);
+const searching = ref(false);
+const searchMode = ref(false);
+const keyword = ref('');
+const items = ref([]);
+const total = ref(0);
+const totalPages = ref(1);
+const errorMessage = ref('');
+const options = ref({});
+
+const filters = reactive({
+  source: 'tmdb',
+  type: 'movie',
+  category: 'trending',
+  tag: '热门',
+  region: '',
+  year: '',
+  sort: 'popularity.desc',
+  page: 1,
+});
+
+const categories = computed(() => options.value.tmdb?.[filters.type] || []);
+const doubanTags = computed(() => options.value.douban?.[filters.type] || ['热门']);
+
+const yearOptions = computed(() => {
+  const current = new Date().getFullYear();
+  return Array.from({ length: 26 }, (_, index) => current + 1 - index);
+});
+
+async function loadOptions() {
+  try {
+    options.value = await api.discover.options();
+  } catch {
+    options.value = {};
+  }
+}
+
+async function load() {
+  if (searchMode.value) return;
+  loading.value = true;
+  errorMessage.value = '';
+  try {
+    const result = await api.discover.feed({
+      source: filters.source,
+      type: filters.type,
+      category: filters.category,
+      tag: filters.tag,
+      region: filters.region || undefined,
+      year: filters.year || undefined,
+      sort: filters.sort || undefined,
+      page: filters.page,
+      pageSize: 20,
+    });
+    items.value = result.items || [];
+    total.value = result.total || items.value.length;
+    totalPages.value = result.totalPages || 1;
+  } catch (error) {
+    errorMessage.value = error.message;
+    items.value = [];
+    total.value = 0;
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function runSearch() {
+  const q = keyword.value.trim();
+  if (!q) {
+    ElMessage.warning('请输入搜索关键词');
+    return;
+  }
+  searching.value = true;
+  searchMode.value = true;
+  errorMessage.value = '';
+  try {
+    const result = await api.discover.search({
+      q,
+      type: filters.type === 'tv' ? 'tv' : 'movie',
+    });
+    items.value = result.items || [];
+    if (!items.value.length) ElMessage.info('没有找到匹配的影视');
+  } catch (error) {
+    errorMessage.value = error.message;
+    items.value = [];
+  } finally {
+    searching.value = false;
+    // 带关键词直达时不会走 load()，这里兜底关掉骨架屏
+    loading.value = false;
+  }
+}
+
+function exitSearch() {
+  if (!searchMode.value) return;
+  searchMode.value = false;
+  keyword.value = '';
+  filters.page = 1;
+  load();
+}
+
+function reload() {
+  filters.page = 1;
+  searchMode.value = false;
+  load();
+}
+
+function onSourceChange() {
+  filters.page = 1;
+  filters.category = 'trending';
+  filters.tag = '热门';
+  load();
+}
+
+function resetFilters() {
+  filters.region = '';
+  filters.year = '';
+  filters.sort = 'popularity.desc';
+  filters.category = 'trending';
+  reload();
+}
+
+function openItem(item) {
+  // 豆瓣条目没有 TMDB ID，不能假装能入库，直接打开豆瓣页面
+  if (item.source === 'douban') {
+    if (item.url) window.open(item.url, '_blank', 'noopener');
+    else ElMessage.info('豆瓣条目缺少链接');
+    return;
+  }
+  router.push(`/discover/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
+}
+
+onMounted(async () => {
+  await loadOptions();
+  // 支持从其它页面带关键词直达（例如影视详情 → 搜索资源）
+  const initial = String(route.query.q || '').trim();
+  if (initial) {
+    keyword.value = initial;
+    await runSearch();
+    return;
+  }
+  await load();
+});
+</script>
+
+<style scoped>
+.filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.search-row {
+  display: flex;
+  gap: 10px;
+}
+.search-row .el-input {
+  flex: 1;
+}
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.error-block {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 14px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ph-warn);
+}
+.error-block p {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--ph-text-3);
+}
+.poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 14px;
+}
+.feed-card {
+  cursor: pointer;
+}
+.feed-cover {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ph-panel-3);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.feed-card:hover .feed-cover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 24px rgba(16, 22, 36, 0.16);
+}
+.feed-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.feed-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ph-text-3);
+}
+.feed-rating {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+.feed-source {
+  position: absolute;
+  bottom: 7px;
+  right: 7px;
+  font-size: 9.5px;
+  border-radius: 4px;
+  padding: 1px 6px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.58);
+}
+.feed-source.douban {
+  background: #2e9e44;
+}
+.feed-source.local {
+  background: var(--ph-success);
+}
+.feed-source.tmdb {
+  background: rgba(1, 180, 228, 0.9);
+}
+.feed-meta {
+  padding: 7px 2px 0;
+}
+.feed-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.feed-sub {
+  font-size: 11px;
+  color: var(--ph-text-3);
+  margin-top: 2px;
+}
+.pager {
+  display: flex;
+  justify-content: center;
+  margin-top: 22px;
+}
+@media (max-width: 640px) {
+  .search-row {
+    flex-direction: column;
+  }
+}
+</style>

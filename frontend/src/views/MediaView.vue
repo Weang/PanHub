@@ -6,6 +6,10 @@
           <el-icon><Refresh /></el-icon>
           <span>刷新</span>
         </el-button>
+        <el-button @click="$router.push('/libraries')">
+          <el-icon><Monitor /></el-icon>
+          <span>媒体服务器</span>
+        </el-button>
       </template>
     </PageHeader>
 
@@ -104,7 +108,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Close, Film, Refresh, Search } from '@element-plus/icons-vue';
+import { Close, Film, Monitor, Refresh, Search } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import PosterGrid from '../components/PosterGrid.vue';
 import EmptyState from '../components/EmptyState.vue';

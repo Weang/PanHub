@@ -1,214 +1,274 @@
 <template>
-  <div>
-    <div class="ph-row" style="margin-bottom: 14px">
-      <el-button text @click="$router.back()">
-        <el-icon><Back /></el-icon>
-        <span>返回</span>
-      </el-button>
-      <span class="ph-muted" style="font-size: 12px">影视详情</span>
-    </div>
-
+  <div class="detail-page">
     <div v-if="loading" class="ph-card pad">
-      <el-skeleton :rows="8" animated />
+      <el-skeleton :rows="10" animated />
     </div>
 
     <template v-else-if="detail">
-      <section class="ph-card detail-head">
-        <div class="detail-poster">
-          <img v-if="detail.item.posterUrl && !posterFailed" :src="detail.item.posterUrl" :alt="detail.item.title" @error="posterFailed = true" />
-          <div v-else class="poster-fallback" style="position: absolute; inset: 0">{{ initials }}</div>
-        </div>
-        <div class="detail-info">
-          <h1 class="detail-title">{{ detail.item.title }}</h1>
-          <div class="detail-sub">
-            <template v-if="detail.item.originalTitle && detail.item.originalTitle !== detail.item.title">
-              {{ detail.item.originalTitle }} ·
-            </template>
-            {{ detail.item.year || '年份未知' }} · {{ detail.item.type === 'movie' ? '电影' : '电视剧' }}
-            <template v-if="detail.item.runtimeMinutes"> · {{ detail.item.runtimeMinutes }} 分钟</template>
+      <!-- 沉浸式头部：背景图 + 海报 + 基本信息 -->
+      <section class="hero" :class="{ 'no-backdrop': !backdropUrl }">
+        <div v-if="backdropUrl" class="hero-bg" :style="{ backgroundImage: `url(${backdropUrl})` }" />
+        <div class="hero-mask" />
+        <div class="hero-inner">
+          <div class="hero-poster">
+            <img v-if="posterUrl && !posterFailed" :src="posterUrl" :alt="title" @error="posterFailed = true" />
+            <div v-else class="poster-fallback">{{ initials }}</div>
           </div>
 
-          <div class="detail-tags">
-            <span class="ph-chip accent">{{ detail.item.type === 'movie' ? '电影' : '剧集' }}</span>
-            <span v-if="detail.item.rating" class="ph-chip warn">★ {{ detail.item.rating.toFixed(1) }}</span>
-            <span v-if="detail.item.tmdbId" class="ph-chip">TMDB {{ detail.item.tmdbId }}</span>
-            <span v-if="detail.item.imdbId" class="ph-chip">IMDb {{ detail.item.imdbId }}</span>
-            <span v-for="genre in detail.item.genres" :key="genre" class="ph-chip">{{ genre }}</span>
-            <span v-if="detail.item.tmdbStatus" class="ph-chip accent">{{ detail.item.tmdbStatus }}</span>
-            <span v-if="detail.item.metadataState !== 'matched'" class="ph-chip warn">未匹配 TMDB</span>
-            <span
-              v-else-if="detail.item.type === 'series' && detail.item.missingEpisodeCount !== null"
-              class="ph-chip"
-              :class="detail.item.missingEpisodeCount ? 'danger' : 'success'"
-            >
-              {{ detail.item.missingEpisodeCount ? `缺 ${detail.item.missingEpisodeCount} 集` : '已完整' }}
-              <template v-if="detail.item.completeness !== null">
-                · {{ Math.round(detail.item.completeness * 100) }}%
+          <div class="hero-main">
+            <div class="hero-tags">
+              <span class="hero-chip solid">{{ isSeries ? '剧集' : '电影' }}</span>
+              <span v-if="local" class="hero-chip ok">已入库</span>
+              <span v-else class="hero-chip warn">未入库</span>
+              <span v-if="isSeries && local?.missingEpisodeCount" class="hero-chip danger">
+                缺 {{ local.missingEpisodeCount }} 集
+              </span>
+              <span v-if="tmdb?.status" class="hero-chip">{{ statusLabel }}</span>
+            </div>
+
+            <h1 class="hero-title">
+              {{ title }}
+              <span v-if="year" class="hero-year">({{ year }})</span>
+            </h1>
+            <div v-if="originalTitle && originalTitle !== title" class="hero-original">{{ originalTitle }}</div>
+
+            <div class="hero-meta">
+              <span v-if="runtimeText">{{ runtimeText }}</span>
+              <span v-for="genre in genres" :key="genre" class="dot-item">{{ genre }}</span>
+              <span v-if="rating" class="rating">★ {{ rating.toFixed(1) }}</span>
+              <span v-if="voteCount" class="ph-muted" style="font-size: 12px">({{ voteCount }} 人评分)</span>
+            </div>
+
+            <p v-if="tagline" class="hero-tagline">{{ tagline }}</p>
+
+            <div class="hero-actions">
+              <!-- 「在库」以服务器上是否有文件为准：有条目但 0 个文件时同样给出添加入库 -->
+              <template v-if="!inLibrary">
+                <el-button type="primary" size="large" @click="goAdd">
+                  <el-icon><Plus /></el-icon>
+                  <span>添加入库</span>
+                </el-button>
+                <el-button size="large" @click="searchResources">
+                  <el-icon><Search /></el-icon>
+                  <span>搜索资源</span>
+                </el-button>
               </template>
-            </span>
-            <span v-for="source in uniqueSources" :key="source.id" class="ph-chip">
-              {{ source.serverName }} · {{ source.libraryName || '未知库' }}
-            </span>
-          </div>
-
-          <p v-if="detail.overview" class="detail-overview">{{ detail.overview }}</p>
-          <p v-else class="detail-overview ph-muted">媒体服务器没有提供简介。</p>
-
-          <div class="detail-stats">
-            <div v-if="detail.item.type === 'series'" class="detail-stat">
-              <b>{{ detail.seasons.length }}</b><span>季</span>
+              <template v-else>
+                <el-button type="primary" size="large" @click="subscribe">
+                  <el-icon><Star /></el-icon>
+                  <span>订阅追更</span>
+                </el-button>
+                <el-button size="large" @click="searchResources">
+                  <el-icon><Search /></el-icon>
+                  <span>搜索资源</span>
+                </el-button>
+                <el-button v-if="isSeries && local.missingEpisodeCount" size="large" @click="goMissing">
+                  <el-icon><Warning /></el-icon>
+                  <span>补缺失集</span>
+                </el-button>
+              </template>
             </div>
-            <div v-if="detail.item.type === 'series'" class="detail-stat">
-              <b>{{ detail.item.episodeCount }}</b><span>已入库集数</span>
-            </div>
-            <div v-if="detail.item.type === 'series' && detail.item.airedEpisodeCount" class="detail-stat">
-              <b>{{ detail.item.airedEpisodeCount }}</b><span>已播出集数</span>
-            </div>
-            <div v-if="detail.item.type === 'series' && detail.item.missingEpisodeCount" class="detail-stat">
-              <b class="danger-text">{{ detail.item.missingEpisodeCount }}</b><span>缺失集数</span>
-            </div>
-            <div class="detail-stat"><b>{{ detail.fileCount }}</b><span>媒体文件</span></div>
-            <div class="detail-stat"><b>{{ detail.fileGroups.length }}</b><span>台服务器有文件</span></div>
           </div>
         </div>
       </section>
 
-      <div v-if="detail.item.type === 'series'" class="notice" style="margin-top: 14px">
-        <el-icon><InfoFilled /></el-icon>
-        <span v-if="detail.item.metadataState === 'matched'">
-          已用 TMDB 的完整剧集与播出日期做对比：已播出 <b>{{ detail.item.airedEpisodeCount }}</b> 集，
-          入库 <b>{{ detail.item.availableAiredEpisodeCount }}</b> 集，缺失
-          <b :class="detail.item.missingEpisodeCount ? 'danger-text' : ''">{{ detail.item.missingEpisodeCount }}</b> 集。
-          未播出的集不计入缺失。
-          <router-link v-if="detail.item.missingEpisodeCount" to="/missing" class="link">查看缺失清单</router-link>
-        </span>
-        <span v-else>
-          该条目还没有匹配到 TMDB，无法判断哪些集缺失。季与集只显示媒体服务器实际入库的内容。
-          <el-button size="small" type="primary" link :loading="scanning" @click="scanMetadata">立即匹配 TMDB</el-button>
-        </span>
-      </div>
+      <div class="body-grid">
+        <div class="body-main">
+          <!-- 简介 -->
+          <section class="block">
+            <h2 class="block-title">简介</h2>
+            <p v-if="overview" class="overview">{{ overview }}</p>
+            <p v-else class="ph-muted">TMDB 与媒体服务器都没有提供简介。</p>
+          </section>
 
-      <section v-if="detail.item.type === 'series'" class="ph-card" style="margin-top: 18px">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><VideoCamera /></el-icon>
-            季与集
-          </span>
-          <span class="ph-muted" style="font-size: 12px">
-            {{ seasons.length }} 季 · {{ totalEpisodes }} 集已入库
-            <template v-if="detail.item.missingEpisodeCount"> · <b class="danger-text">缺 {{ detail.item.missingEpisodeCount }} 集</b></template>
-          </span>
-        </div>
-        <div class="ph-card-body">
-          <div v-if="!seasons.length" class="ph-muted">该剧集还没有季/集数据，请先同步媒体服务器。</div>
-          <template v-else>
-            <div class="season-tabs">
-              <button
-                v-for="season in seasons"
-                :key="season.seasonNumber"
-                type="button"
-                class="season-tab"
-                :class="{ 'is-active': season.seasonNumber === selectedSeason }"
-                @click="selectSeason(season.seasonNumber)"
-              >
-                <span class="season-name">{{ seasonLabel(season.seasonNumber) }}</span>
-                <span class="season-count">
-                  {{ season.availableEpisodeCount }}/{{ season.airedEpisodeCount || season.knownEpisodeCount }}
-                </span>
-                <span v-if="season.missingEpisodeCount" class="season-missing">缺 {{ season.missingEpisodeCount }}</span>
-              </button>
-            </div>
-
-            <div v-if="episodesLoading" class="ph-muted" style="padding: 20px 0">加载集列表中…</div>
-            <div v-else-if="episodes.length" class="episode-grid" style="margin-top: 14px">
-              <div
-                v-for="episode in episodes"
-                :key="episode.id"
-                class="episode-cell"
-                :class="`state-${episode.status}`"
-                @click="openEpisode(episode)"
-              >
-                <div class="episode-code">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</div>
-                <div class="episode-name" :title="episode.title">{{ episode.title || '未命名' }}</div>
-                <div class="episode-state">
-                  <span class="ph-dot" :class="statusDot(episode.status)" style="width: 6px; height: 6px" />
-                  {{ statusLabel(episode) }}
-                </div>
+          <!-- 制片信息 -->
+          <section v-if="crewGroups.length" class="block">
+            <div class="crew-grid">
+              <div v-for="group in crewGroups" :key="group.job" class="crew-item">
+                <div class="crew-job">{{ group.label }}</div>
+                <div class="crew-name">{{ group.names.join('、') }}</div>
               </div>
             </div>
-            <div v-else class="ph-muted" style="padding: 16px 0">
-              该季还没有任何集记录。可能是服务器上确实没有，或尚未同步 / 未匹配 TMDB。
-            </div>
-          </template>
-        </div>
-      </section>
+          </section>
 
-      <section v-else class="ph-card" style="margin-top: 18px">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><Files /></el-icon>
-            文件信息
-          </span>
-          <span class="ph-muted" style="font-size: 12px">按服务器分组</span>
-        </div>
-        <div class="ph-card-body">
-          <div v-if="!detail.fileGroups.length" class="ph-muted">没有文件记录。</div>
-          <div v-for="group in detail.fileGroups" :key="group.serverId" class="file-group">
-            <div class="ph-row" style="gap: 8px; margin-bottom: 8px">
-              <span class="ph-chip accent">{{ group.serverName }}</span>
-              <span class="ph-muted" style="font-size: 12px">{{ group.libraryName || '未知库' }} · {{ group.serverType }}</span>
+          <!-- 外部链接 -->
+          <section v-if="externalLinks.length" class="block links">
+            <a v-for="link in externalLinks" :key="link.href" class="ext-link" :href="link.href" target="_blank" rel="noopener noreferrer">
+              <el-icon><Link /></el-icon>
+              <span>{{ link.label }}</span>
+            </a>
+          </section>
+
+          <!-- 演员 -->
+          <section v-if="cast.length" class="block">
+            <div class="block-head">
+              <h2 class="block-title">演员阵容</h2>
+              <span class="ph-muted" style="font-size: 12px">共 {{ cast.length }} 位</span>
             </div>
-            <el-table :data="group.files" size="small">
-              <el-table-column label="路径" min-width="260">
-                <template #default="{ row }">
-                  <span class="ph-mono" style="word-break: break-all">{{ row.path || '—' }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column label="分辨率" width="90">
-                <template #default="{ row }"><span class="ph-chip">{{ row.resolution || '未知' }}</span></template>
-              </el-table-column>
-              <el-table-column label="编码" width="110">
-                <template #default="{ row }">{{ row.videoCodec || '未知' }} / {{ row.audioCodec || '未知' }}</template>
-              </el-table-column>
-              <el-table-column label="大小" width="100" align="right">
-                <template #default="{ row }">{{ formatBytes(row.sizeBytes) }}</template>
-              </el-table-column>
-              <el-table-column label="入库时间" width="150">
-                <template #default="{ row }"><span class="ph-muted">{{ formatDateTime(row.addedAt) }}</span></template>
-              </el-table-column>
-            </el-table>
+            <div class="cast-row">
+              <div v-for="person in cast" :key="person.id" class="cast-card">
+                <div class="cast-avatar">
+                  <img v-if="person.profileUrl" :src="person.profileUrl" :alt="person.name" loading="lazy" @error="$event.target.style.display = 'none'" />
+                  <div class="cast-avatar-fallback">{{ (person.name || '?').slice(0, 1) }}</div>
+                </div>
+                <div class="cast-name" :title="person.name">{{ person.name }}</div>
+                <div v-if="person.character" class="cast-role" :title="person.character">{{ person.character }}</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 季与集（PanHub 核心能力，保留） -->
+          <section v-if="isSeries" class="block">
+            <div class="block-head">
+              <h2 class="block-title">季与集</h2>
+              <span class="ph-muted" style="font-size: 12px">
+                {{ seasons.length }} 季 · {{ totalEpisodes }} 集已入库
+                <template v-if="local?.missingEpisodeCount"> · <b class="danger-text">缺 {{ local.missingEpisodeCount }} 集</b></template>
+              </span>
+            </div>
+            <div v-if="!seasons.length" class="ph-muted">该剧集还没有季/集数据，请先同步媒体服务器。</div>
+            <template v-else>
+              <div class="season-tabs">
+                <button
+                  v-for="season in seasons"
+                  :key="season.seasonNumber"
+                  type="button"
+                  class="season-tab"
+                  :class="{ 'is-active': season.seasonNumber === selectedSeason }"
+                  @click="selectSeason(season.seasonNumber)"
+                >
+                  <span>{{ seasonLabel(season.seasonNumber) }}</span>
+                  <span class="season-count">{{ season.availableEpisodeCount }}/{{ season.airedEpisodeCount || season.knownEpisodeCount }}</span>
+                  <span v-if="season.missingEpisodeCount" class="season-missing">缺 {{ season.missingEpisodeCount }}</span>
+                </button>
+              </div>
+              <div v-if="episodesLoading" class="ph-muted" style="padding: 16px 0">加载集列表中…</div>
+              <div v-else-if="episodes.length" class="episode-grid">
+                <div
+                  v-for="episode in episodes"
+                  :key="episode.id"
+                  class="episode-cell"
+                  :class="`state-${episode.status}`"
+                  @click="openEpisode(episode)"
+                >
+                  <div class="episode-code">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</div>
+                  <div class="episode-name" :title="episode.title">{{ episode.title || '未命名' }}</div>
+                  <div class="episode-state">
+                    <span class="ph-dot" :class="statusDot(episode.status)" style="width: 6px; height: 6px" />
+                    {{ statusLabelOf(episode) }}
+                  </div>
+                </div>
+              </div>
+              <div v-else class="ph-muted" style="padding: 12px 0">
+                该季还没有任何集记录。可能是服务器上确实没有，或尚未同步。
+              </div>
+            </template>
+          </section>
+
+          <!-- 推荐 / 类似 -->
+          <section v-if="recommendations.length" class="block">
+            <div class="block-head">
+              <h2 class="block-title">推荐</h2>
+            </div>
+            <div class="poster-row">
+              <div v-for="item in recommendations" :key="`rec-${item.type}-${item.tmdbId}`" class="mini-poster" @click="openTmdb(item)">
+                <div class="mini-poster-frame">
+                  <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="$event.target.style.display = 'none'" />
+                  <div class="mini-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+                  <span v-if="item.rating" class="mini-rating">{{ item.rating.toFixed(1) }}</span>
+                </div>
+                <div class="mini-title" :title="item.title">{{ item.title }}</div>
+                <div class="mini-year">{{ item.year || '年份未知' }}</div>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="similar.length" class="block">
+            <div class="block-head">
+              <h2 class="block-title">类似</h2>
+            </div>
+            <div class="poster-row">
+              <div v-for="item in similar" :key="`sim-${item.type}-${item.tmdbId}`" class="mini-poster" @click="openTmdb(item)">
+                <div class="mini-poster-frame">
+                  <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="$event.target.style.display = 'none'" />
+                  <div class="mini-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+                  <span v-if="item.rating" class="mini-rating">{{ item.rating.toFixed(1) }}</span>
+                </div>
+                <div class="mini-title" :title="item.title">{{ item.title }}</div>
+                <div class="mini-year">{{ item.year || '年份未知' }}</div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 右侧信息卡 -->
+        <aside class="body-side">
+          <div class="info-card">
+            <div class="info-row">
+              <span class="info-label">ID</span>
+              <span class="info-value">{{ tmdb?.tmdbId || detail.item.tmdbId || '—' }}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">原始标题</span>
+              <span class="info-value">{{ originalTitle || '—' }}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">状态</span>
+              <span class="info-value">{{ statusLabel || '—' }}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">上映日期</span>
+              <span class="info-value">{{ tmdb?.releaseDate || '—' }}</span>
+            </div>
+            <div v-if="tmdb?.digitalReleaseDate" class="info-row">
+              <span class="info-label">数字发行</span>
+              <span class="info-value">{{ tmdb.digitalReleaseDate }}</span>
+            </div>
+            <div v-if="tmdb?.physicalReleaseDate" class="info-row">
+              <span class="info-label">实体发行</span>
+              <span class="info-value">{{ tmdb.physicalReleaseDate }}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">原始语言</span>
+              <span class="info-value">{{ languageLabel }}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">出品国家</span>
+              <span class="info-value">{{ countriesText }}</span>
+            </div>
+            <div v-if="companiesText" class="info-row">
+              <span class="info-label">制作公司</span>
+              <span class="info-value">{{ companiesText }}</span>
+            </div>
+            <div v-if="isSeries" class="info-row">
+              <span class="info-label">季 / 集</span>
+              <span class="info-value">{{ tmdb?.seasons ?? seasons.length }} 季 / {{ tmdb?.episodes ?? totalEpisodes }} 集</span>
+            </div>
           </div>
-        </div>
-      </section>
 
-      <section class="ph-card" style="margin-top: 18px">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><Connection /></el-icon>
-            服务器来源
-          </span>
-        </div>
-        <div class="ph-card-body">
-          <el-table :data="detail.sources" size="small">
-            <el-table-column label="服务器" min-width="150">
-              <template #default="{ row }">
-                <span class="ph-dot" :class="row.serverStatus" style="margin-right: 6px" />
-                {{ row.serverName }}
-              </template>
-            </el-table-column>
-            <el-table-column prop="libraryName" label="媒体库" min-width="140" />
-            <el-table-column label="条目类型" width="110">
-              <template #default="{ row }">
-                <span class="ph-chip">{{ sourceTypeLabel(row.itemType) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="外部 ID" min-width="180">
-              <template #default="{ row }"><span class="ph-mono">{{ row.externalId }}</span></template>
-            </el-table-column>
-          </el-table>
-        </div>
-      </section>
+          <div v-if="local" class="info-card">
+            <div class="info-row">
+              <span class="info-label">媒体文件</span>
+              <span class="info-value">{{ detail.fileCount }} 个</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">所在服务器</span>
+              <span class="info-value">{{ detail.fileGroups.length }} 台</span>
+            </div>
+            <div v-if="isSeries" class="info-row">
+              <span class="info-label">完整度</span>
+              <span class="info-value">{{ completenessText }}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">入库时间</span>
+              <span class="info-value">{{ detail.item.lastAddedAt ? formatDateTime(detail.item.lastAddedAt) : '—' }}</span>
+            </div>
+          </div>
+        </aside>
+      </div>
     </template>
+
+    <EmptyState v-else title="影视不存在" description="该条目可能已被删除，或媒体库尚未同步。" />
 
     <el-drawer v-model="episodeDrawer" :title="drawerTitle" size="min(520px, 92vw)">
       <template v-if="activeEpisode">
@@ -246,15 +306,19 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Back, Connection, Files, InfoFilled, VideoCamera } from '@element-plus/icons-vue';
+import { Back, Link, Plus, Search, Star, Warning } from '@element-plus/icons-vue';
+import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel } from '../utils/format.js';
 
 const route = useRoute();
+const router = useRouter();
+
 const loading = ref(true);
 const detail = ref(null);
+const tmdb = ref(null);
 const posterFailed = ref(false);
 const selectedSeason = ref(null);
 const episodes = ref([]);
@@ -262,17 +326,98 @@ const episodesLoading = ref(false);
 const episodeDrawer = ref(false);
 const activeEpisode = ref(null);
 
+const isSeries = computed(() => detail.value?.item?.type === 'series');
+const local = computed(() => (detail.value?.item ? detail.value.item : null));
+/** 是否真的在库：条目存在且服务器上有文件（0 文件视为未入库） */
+const inLibrary = computed(() => Boolean(local.value) && Number(detail.value?.fileCount || 0) > 0);
+
+const title = computed(() => tmdb.value?.title || detail.value?.item?.title || '');
+const originalTitle = computed(() => tmdb.value?.originalTitle || detail.value?.item?.originalTitle || '');
+const year = computed(() => detail.value?.item?.year || (tmdb.value?.releaseDate ? Number(String(tmdb.value.releaseDate).slice(0, 4)) : null));
+const overview = computed(() => tmdb.value?.overview || detail.value?.overview || '');
+const tagline = computed(() => tmdb.value?.tagline || '');
+const genres = computed(() => tmdb.value?.genres?.length ? tmdb.value.genres : detail.value?.item?.genres || []);
+const rating = computed(() => tmdb.value?.rating ?? detail.value?.item?.rating ?? null);
+const voteCount = computed(() => tmdb.value?.voteCount || 0);
+const backdropUrl = computed(() => tmdb.value?.backdropUrl || detail.value?.item?.backdropUrl || null);
+const posterUrl = computed(() => tmdb.value?.posterUrl || detail.value?.item?.posterUrl || null);
+const cast = computed(() => tmdb.value?.cast || []);
+const recommendations = computed(() => tmdb.value?.recommendations || []);
+const similar = computed(() => tmdb.value?.similar || []);
+
+const runtimeText = computed(() => {
+  const minutes = tmdb.value?.runtimeMinutes || detail.value?.item?.runtimeMinutes;
+  if (!minutes) return '';
+  if (isSeries.value) return `单集 ${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours ? `${hours} 小时 ${rest} 分钟` : `${minutes} 分钟`;
+});
+
+const STATUS_MAP = {
+  Released: '已上映',
+  'Returning Series': '连载中',
+  Ended: '已完结',
+  Canceled: '已取消',
+  'In Production': '制作中',
+  Planned: '已计划',
+  Rumored: '传闻中',
+  PostProduction: '后期制作',
+};
+const statusLabel = computed(() => STATUS_MAP[tmdb.value?.status] || tmdb.value?.status || detail.value?.item?.tmdbStatus || '');
+
+const LANGUAGE_MAP = { en: '英语', zh: '中文', ja: '日语', ko: '韩语', fr: '法语', de: '德语', es: '西班牙语', ru: '俄语', it: '意大利语' };
+const languageLabel = computed(() => {
+  const code = tmdb.value?.originalLanguage;
+  if (!code) return '—';
+  return LANGUAGE_MAP[code] || tmdb.value?.spokenLanguages?.[0] || code;
+});
+const countriesText = computed(() => (tmdb.value?.countries?.length ? tmdb.value.countries.join('、') : '—'));
+const companiesText = computed(() => (tmdb.value?.companies?.length ? tmdb.value.companies.join('、') : ''));
+
+const CREW_LABELS = {
+  Director: '导演',
+  Screenplay: '编剧',
+  Story: '故事',
+  Producer: '制片人',
+  'Executive Producer': '执行制片',
+  Editor: '剪辑',
+  'Director of Photography': '摄影',
+  'Original Music Composer': '音乐',
+};
+const crewGroups = computed(() => {
+  const groups = new Map();
+  for (const person of tmdb.value?.crew || []) {
+    const label = CREW_LABELS[person.job] || person.job;
+    if (!groups.has(label)) groups.set(label, []);
+    const names = groups.get(label);
+    if (!names.includes(person.name)) names.push(person.name);
+  }
+  return [...groups.entries()].map(([label, names]) => ({ label, names }));
+});
+
+const externalLinks = computed(() => {
+  const links = [];
+  if (tmdb.value?.tmdbId) {
+    links.push({
+      label: 'TheMovieDB',
+      href: `https://www.themoviedb.org/${isSeries.value ? 'tv' : 'movie'}/${tmdb.value.tmdbId}`,
+    });
+  }
+  if (tmdb.value?.imdbId) {
+    links.push({ label: 'IMDb', href: `https://www.imdb.com/title/${tmdb.value.imdbId}/` });
+  }
+  return links;
+});
+
 const seasons = computed(() => detail.value?.seasons || []);
 const totalEpisodes = computed(() => seasons.value.reduce((sum, season) => sum + (season.availableEpisodeCount || 0), 0));
-const uniqueSources = computed(() => {
-  const seen = new Map();
-  for (const source of detail.value?.sources || []) {
-    if (!seen.has(source.serverId)) seen.set(source.serverId, source);
-  }
-  return [...seen.values()];
+const completenessText = computed(() => {
+  const value = detail.value?.item?.completeness;
+  if (value === null || value === undefined) return '—';
+  return `${Math.round(Number(value) * 100)}%`;
 });
-const initials = computed(() => String(detail.value?.item?.title || '?').replace(/\s+/g, '').slice(0, 4));
-const scanning = ref(false);
+const initials = computed(() => String(title.value || '?').replace(/\s+/g, '').slice(0, 4));
 
 const STATUS_TEXT = {
   available: '已入库',
@@ -283,27 +428,12 @@ const STATUS_TEXT = {
 };
 const STATUS_DOT = { available: 'online', missing: 'offline', unaired: 'unknown', special: 'unknown', unknown: 'unknown' };
 
-function statusLabel(episode) {
+function statusLabelOf(episode) {
   if (episode.status === 'available') return `${episode.availability.length} 台服务器已有`;
   return STATUS_TEXT[episode.status] || '状态未知';
 }
-
 function statusDot(status) {
   return STATUS_DOT[status] || 'unknown';
-}
-
-async function scanMetadata() {
-  scanning.value = true;
-  try {
-    await api.metadata.scan({ force: true, ids: [detail.value.item.id] });
-    const { ElMessage } = await import('element-plus');
-    ElMessage.success('已排队匹配 TMDB，完成后自动刷新');
-  } catch (error) {
-    const { ElMessage } = await import('element-plus');
-    ElMessage.error(error.message);
-  } finally {
-    scanning.value = false;
-  }
 }
 
 const drawerTitle = computed(() => {
@@ -311,12 +441,24 @@ const drawerTitle = computed(() => {
   return `${activeEpisode.value.title || '未命名'} · ${episodeCode(activeEpisode.value.seasonNumber, activeEpisode.value.episodeNumber)}`;
 });
 
-function sourceTypeLabel(type) {
-  return { movie: '电影', series: '剧集', season: '季', episode: '单集' }[type] || type;
+function goAdd() {
+  router.push(`/discover/${isSeries.value ? 'series' : 'movie'}/${detail.value.item.tmdbId}`);
+}
+function subscribe() {
+  router.push({ path: '/follow', query: { mediaItemId: String(detail.value.item.id) } });
+}
+function searchResources() {
+  router.push({ path: '/online', query: { q: title.value } });
+}
+function goMissing() {
+  router.push('/missing');
+}
+function openTmdb(item) {
+  router.push(`/discover/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
 }
 
 async function loadEpisodes(seasonNumber) {
-  if (!seasonNumber && seasonNumber !== 0) return;
+  if (seasonNumber === null || seasonNumber === undefined) return;
   episodesLoading.value = true;
   try {
     const result = await api.media.episodes(detail.value.item.id, seasonNumber);
@@ -342,12 +484,24 @@ function openEpisode(episode) {
 async function load() {
   loading.value = true;
   posterFailed.value = false;
+  tmdb.value = null;
   try {
     const result = await api.media.detail(route.params.id);
     detail.value = result;
     if (result.item.type === 'series' && result.seasons.length) {
       selectedSeason.value = result.seasons[0].seasonNumber;
-      await loadEpisodes(result.seasons[0].seasonNumber);
+      loadEpisodes(result.seasons[0].seasonNumber);
+    }
+    // TMDB 详情是增强信息，失败不影响本地数据展示
+    if (result.item.tmdbId) {
+      try {
+        tmdb.value = await api.discover.tmdbDetail({
+          tmdbId: result.item.tmdbId,
+          type: result.item.type === 'series' ? 'tv' : 'movie',
+        });
+      } catch {
+        tmdb.value = null;
+      }
     }
   } catch (error) {
     ElMessage.error(error.message);
@@ -362,54 +516,393 @@ watch(() => route.params.id, load);
 </script>
 
 <style scoped>
-.danger-text {
-  color: var(--ph-danger);
+.detail-page {
+  margin: -18px -22px 0;
 }
-.link {
-  color: var(--ph-accent);
-  margin-left: 6px;
+.hero {
+  position: relative;
+  min-height: 400px;
+  padding: 26px 22px 22px;
+  overflow: hidden;
+  border-radius: 0 0 18px 18px;
 }
-.season-missing {
-  font-size: 10.5px;
-  color: var(--ph-danger);
-  background: var(--ph-danger-soft);
-  border-radius: 4px;
-  padding: 1px 5px;
+.hero.no-backdrop {
+  background: var(--ph-panel-2);
 }
-.notice {
+.hero-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 22%;
+  transform: scale(1.04);
+  filter: blur(1px) saturate(1.05);
+}
+.hero-mask {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.86) 46%, var(--ph-bg) 100%);
+}
+:global(html.dark) .hero-mask {
+  background: linear-gradient(180deg, rgba(8, 11, 18, 0.5) 0%, rgba(10, 13, 20, 0.86) 46%, var(--ph-bg) 100%);
+}
+.hero-inner {
+  position: relative;
   display: flex;
-  gap: 9px;
-  align-items: flex-start;
+  gap: 24px;
+  align-items: flex-end;
+  max-width: 1500px;
+}
+.hero-poster {
+  position: relative;
+  width: 196px;
+  flex: 0 0 auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--ph-panel-3);
+  box-shadow: 0 10px 30px rgba(16, 22, 36, 0.22);
+}
+.hero-poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.poster-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--ph-text-3);
+}
+.hero-main {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 4px;
+}
+.hero-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.hero-chip {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--ph-text-2);
+  border: 1px solid var(--ph-border);
+  backdrop-filter: blur(6px);
+}
+:global(html.dark) .hero-chip {
+  background: rgba(28, 33, 45, 0.8);
+}
+.hero-chip.solid {
+  background: var(--ph-accent);
+  color: #fff;
+  border-color: transparent;
+}
+.hero-chip.ok {
+  background: var(--ph-success-soft);
+  color: var(--ph-success);
+  border-color: transparent;
+}
+.hero-chip.warn {
+  background: var(--ph-warn-soft);
+  color: var(--ph-warn);
+  border-color: transparent;
+}
+.hero-chip.danger {
+  background: var(--ph-danger-soft);
+  color: var(--ph-danger);
+  border-color: transparent;
+}
+.hero-title {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.2;
+  margin: 0 0 4px;
+  letter-spacing: -0.5px;
+}
+.hero-year {
+  font-weight: 400;
+  color: var(--ph-text-3);
+  font-size: 24px;
+}
+.hero-original {
+  font-size: 13.5px;
+  color: var(--ph-text-3);
+  margin-bottom: 8px;
+}
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
   font-size: 12.5px;
   color: var(--ph-text-2);
-  background: var(--ph-panel-2);
-  border: 1px dashed var(--ph-border-strong);
-  border-radius: 10px;
-  padding: 11px 14px;
-  line-height: 1.65;
+  margin-bottom: 10px;
 }
-.notice b {
+.hero-meta .dot-item + .dot-item::before,
+.hero-meta > span + .dot-item::before {
+  content: '·';
+  margin-right: 10px;
+  color: var(--ph-text-3);
+}
+.hero-meta .rating {
+  color: var(--ph-warn);
+  font-weight: 600;
+}
+.hero-tagline {
+  font-size: 15px;
+  font-weight: 500;
   color: var(--ph-text);
+  margin: 0 0 16px;
+  opacity: 0.86;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.body-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 22px;
+  padding: 22px;
+}
+.body-main {
+  min-width: 0;
+}
+.block {
+  margin-bottom: 26px;
+}
+.block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.block-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0 0 10px;
+  padding-left: 10px;
+  border-left: 3px solid var(--ph-accent);
+  line-height: 1.2;
+}
+.block-head .block-title {
+  margin-bottom: 0;
+}
+.overview {
+  font-size: 13.5px;
+  line-height: 1.9;
+  color: var(--ph-text-2);
+  margin: 0;
+  max-width: 900px;
+}
+.crew-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 14px 20px;
+}
+.crew-job {
+  font-size: 11.5px;
+  color: var(--ph-text-3);
+  margin-bottom: 2px;
+}
+.crew-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ph-text);
+}
+.links {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ext-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-panel);
+  color: var(--ph-text-2);
+  font-size: 12.5px;
+  text-decoration: none;
+  transition: all 0.15s ease;
+}
+.ext-link:hover {
+  border-color: var(--ph-accent);
+  color: var(--ph-accent);
+}
+.cast-row,
+.poster-row {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+}
+.cast-card {
+  flex: 0 0 auto;
+  width: 92px;
+  text-align: center;
+}
+.cast-avatar {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  margin: 0 auto 8px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--ph-panel-3);
+}
+.cast-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cast-avatar-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ph-text-3);
+}
+.cast-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cast-role {
+  font-size: 10.5px;
+  color: var(--ph-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-poster {
+  flex: 0 0 auto;
+  width: 116px;
+  cursor: pointer;
+}
+.mini-poster-frame {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--ph-panel-3);
+  transition: transform 0.15s ease;
+}
+.mini-poster:hover .mini-poster-frame {
+  transform: translateY(-2px);
+}
+.mini-poster-frame img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.mini-poster-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ph-text-3);
+}
+.mini-rating {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+.mini-title {
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-year {
+  font-size: 10.5px;
+  color: var(--ph-text-3);
+}
+.body-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.info-card {
+  border: 1px solid var(--ph-border);
+  border-radius: 12px;
+  background: var(--ph-panel);
+  overflow: hidden;
+}
+.info-row {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--ph-border);
+  font-size: 12.5px;
+}
+.info-row:last-child {
+  border-bottom: none;
+}
+.info-label {
+  color: var(--ph-text-3);
+  flex: 0 0 auto;
+}
+.info-value {
+  color: var(--ph-text);
+  font-weight: 550;
+  text-align: right;
+  word-break: break-word;
 }
 .season-tabs {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--ph-border);
+  margin-bottom: 12px;
 }
 .season-tab {
   border: 1px solid var(--ph-border);
   background: var(--ph-panel);
   border-radius: 9px;
-  padding: 7px 14px;
+  padding: 6px 12px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  transition: all 0.15s ease;
+  font-size: 12.5px;
   color: var(--ph-text-2);
-  font-size: 13px;
+  transition: all 0.15s ease;
 }
 .season-tab:hover {
   border-color: var(--ph-accent);
@@ -422,14 +915,71 @@ watch(() => route.params.id, load);
   font-weight: 600;
 }
 .season-count {
-  font-size: 11px;
+  font-size: 10.5px;
   font-family: var(--ph-mono);
   opacity: 0.8;
 }
-.file-group + .file-group {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px dashed var(--ph-border);
+.season-missing {
+  font-size: 10px;
+  color: var(--ph-danger);
+  background: var(--ph-danger-soft);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.episode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.episode-cell {
+  border: 1px solid var(--ph-border);
+  border-radius: 9px;
+  padding: 9px 11px;
+  background: var(--ph-panel);
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.episode-cell:hover {
+  border-color: var(--ph-accent);
+}
+.episode-code {
+  font-family: var(--ph-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ph-accent);
+}
+.episode-name {
+  font-size: 12px;
+  margin: 3px 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.episode-state {
+  font-size: 10.5px;
+  color: var(--ph-text-3);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.episode-cell.state-missing {
+  border-style: dashed;
+  border-color: var(--ph-danger);
+  background: var(--ph-danger-soft);
+}
+.episode-cell.state-missing .episode-code,
+.episode-cell.state-missing .episode-state {
+  color: var(--ph-danger);
+}
+.episode-cell.state-unaired {
+  opacity: 0.62;
+  border-style: dashed;
+}
+.episode-cell.state-special {
+  border-color: var(--ph-warn);
+}
+.danger-text {
+  color: var(--ph-danger);
 }
 .file-item {
   border: 1px solid var(--ph-border);
@@ -438,26 +988,35 @@ watch(() => route.params.id, load);
   margin-top: 8px;
   background: var(--ph-panel-2);
 }
-.episode-cell.state-missing {
-  border-style: dashed;
-  border-color: var(--ph-danger);
-  background: var(--ph-danger-soft);
+@media (max-width: 1100px) {
+  .body-grid {
+    grid-template-columns: 1fr;
+  }
+  .body-side {
+    order: -1;
+  }
 }
-.episode-cell.state-missing .episode-code {
-  color: var(--ph-danger);
-}
-.episode-cell.state-missing .episode-state {
-  color: var(--ph-danger);
-}
-.episode-cell.state-unaired {
-  opacity: 0.62;
-  border-style: dashed;
-  background: transparent;
-}
-.episode-cell.state-special {
-  border-color: var(--ph-warn);
-}
-.episode-cell.state-unknown .episode-state {
-  color: var(--ph-text-3);
+@media (max-width: 720px) {
+  .detail-page {
+    margin: -12px -12px 0;
+  }
+  .hero {
+    padding: 18px 14px 16px;
+    min-height: 320px;
+  }
+  .hero-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .hero-poster {
+    width: 128px;
+  }
+  .hero-title {
+    font-size: 24px;
+  }
+  .body-grid {
+    padding: 14px;
+  }
 }
 </style>

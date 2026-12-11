@@ -158,8 +158,9 @@
           <EmptyState v-if="!detail.missingEpisodes" title="没有缺失" description="该剧已播出的集都已入库。" />
         </div>
 
-        <div class="ph-row" style="margin-top: 16px">
+        <div class="ph-row wrap" style="margin-top: 16px; gap: 8px">
           <el-button @click="rescan(true)">重新检测该剧</el-button>
+          <el-button :loading="supplementing" @click="supplement(activeItem.id)">自动补集</el-button>
           <el-button type="primary" @click="$router.push(`/media/${activeItem.id}`)">打开剧集详情</el-button>
         </div>
       </template>
@@ -205,6 +206,7 @@ const drawerVisible = ref(false);
 const activeItem = ref(null);
 const detail = ref(null);
 const detailLoading = ref(false);
+const supplementing = ref(false);
 const brokenPosters = reactive({});
 
 const overallCompleteness = computed(() => {
@@ -270,6 +272,18 @@ async function rescan(force) {
     ElMessage.success('已排队刷新该剧元数据');
   } catch (error) {
     ElMessage.error(error.message);
+  }
+}
+
+async function supplement(mediaItemId) {
+  supplementing.value = true;
+  try {
+    const result = await api.follow.supplement({ mediaItemId });
+    ElMessage.success(result.deduplicated ? '已有补集任务在执行' : '补集任务已入队，可在任务中心查看进度');
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    supplementing.value = false;
   }
 }
 

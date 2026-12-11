@@ -94,41 +94,20 @@
         <section class="ph-card">
           <div class="ph-card-head">
             <span class="ph-card-title">
-              <el-icon><Monitor /></el-icon>
-              运行环境
+              <el-icon><Files /></el-icon>
+              数据与备份
             </span>
           </div>
           <div class="ph-card-body">
             <div class="kv-list">
-              <div><span>版本</span><b>v{{ meta?.app?.version || '—' }}</b></div>
-              <div><span>当前阶段</span><b>{{ meta?.app?.stage || '—' }}</b></div>
-              <div><span>运行模式</span><b>{{ meta?.app?.env || '—' }}</b></div>
               <div><span>数据目录</span><b class="ph-mono">{{ meta?.paths?.dataDir || '—' }}</b></div>
               <div><span>日志目录</span><b class="ph-mono">{{ meta?.paths?.logsDir || '—' }}</b></div>
               <div><span>备份目录</span><b class="ph-mono">{{ meta?.paths?.backupsDir || '—' }}</b></div>
               <div><span>数据库大小</span><b>{{ formatBytes(meta?.paths?.dbSize) }}</b></div>
-              <div><span>接口超时 / 重试</span><b>{{ meta?.limits?.httpTimeoutMs }}ms / {{ meta?.limits?.httpRetries }} 次</b></div>
-              <div><span>任务并发</span><b>{{ meta?.limits?.taskConcurrency }}</b></div>
             </div>
             <div class="hint-box">
               所有数据都在数据目录内：<code>panhub.db</code>（SQLite）、<code>secrets.json</code>（本地加密密钥）、
               <code>logs/</code>。备份时整目录复制即可；迁移到新机器时请一并带上 <code>secrets.json</code>，否则已保存的 API Key 无法解密。
-            </div>
-          </div>
-        </section>
-
-        <section class="ph-card">
-          <div class="ph-card-head">
-            <span class="ph-card-title">
-              <el-icon><List /></el-icon>
-              功能阶段
-            </span>
-          </div>
-          <div class="ph-card-body">
-            <div v-for="(feature, key) in meta?.features || {}" :key="key" class="feature-row">
-              <span class="feature-name">{{ featureLabel(key) }}</span>
-              <span class="ph-chip" :class="feature.available ? 'success' : ''">{{ feature.stage }}</span>
-              <span class="ph-muted feature-note">{{ feature.available ? '已实现' : feature.reason || '未实现' }}</span>
             </div>
           </div>
         </section>
@@ -143,12 +122,13 @@ import { ElMessage } from 'element-plus';
 import {
   Cloudy,
   Collection,
+  Download,
   Files,
   List,
-  Monitor,
   Refresh,
   Setting,
   Tickets,
+  Timer,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import { api } from '../api/index.js';
@@ -176,16 +156,16 @@ const GROUP_META = {
   resource: { label: '资源搜索（PanSou）', icon: List, description: 'PanSou 提供影视资源搜索能力。填好地址后可在「资源搜索」页直接搜索。' },
   cloud: { label: '网盘（夸克）', icon: Cloudy, description: '夸克网盘 Cookie 用于分享解析与转存，加密存储，不写入日志。' },
   storage: { label: '存储', icon: Files, description: '挂载服务的地址提示，仅作文档参考，不参与文件读写。' },
-};
-
-const FEATURE_LABELS = {
-  librarySync: '媒体库同步',
-  metadataTmdb: 'TMDB 元数据',
-  missingEpisodes: '缺失剧集检测',
-  resourceSearch: 'PanSou 资源搜索',
-  cloudStorage: '夸克网盘',
-  autoFollow: '自动追更',
-  auth: '用户认证',
+  follow: {
+    label: '自动追更（P3）',
+    icon: Timer,
+    description: '开启后按规则定时检查已播出的缺失集，搜索并转存资源，再重新同步媒体库确认入库。',
+  },
+  ingest: {
+    label: '添加入库',
+    icon: Download,
+    description: '从 TMDB 条目一键添加：搜索 → 自动筛选 → 转存临时目录 → 整理重命名 → 移动到正式目录。',
+  },
 };
 
 const groups = computed(() => {
@@ -222,10 +202,6 @@ const dirtyKeys = computed(() =>
     return true;
   }),
 );
-
-function featureLabel(key) {
-  return FEATURE_LABELS[key] || key;
-}
 
 function setValue(key, value) {
   draft[key] = value;
@@ -345,27 +321,6 @@ onMounted(load);
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 11px;
-}
-.feature-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  border-bottom: 1px dashed var(--ph-border);
-  font-size: 12.5px;
-}
-.feature-row:last-child {
-  border-bottom: none;
-}
-.feature-name {
-  min-width: 128px;
-  font-weight: 550;
-}
-.feature-note {
-  font-size: 11.5px;
-  flex: 1;
-  min-width: 0;
-  text-align: right;
 }
 @media (max-width: 1280px) {
   .settings-grid {

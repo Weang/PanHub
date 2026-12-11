@@ -1,70 +1,175 @@
 <template>
   <div>
-    <PageHeader title="网盘管理" description="夸克网盘账号状态、目录浏览与转存记录。">
+    <PageHeader title="网盘管理" description="各网盘账号状态、目录浏览与转存记录。当前只有夸克支持真实转存。">
       <template #actions>
-        <el-button size="small" :loading="syncing" :icon="Refresh" @click="syncAccount">重新检测账号</el-button>
-        <router-link to="/settings">
-          <el-button size="small" :icon="Setting">设置</el-button>
-        </router-link>
+        <el-button size="small" :loading="refreshingAll" :icon="Refresh" @click="refreshAllAccounts">全部重新检测</el-button>
+        <el-button size="small" type="primary" :icon="Plus" @click="openAddAccount">添加网盘账号</el-button>
       </template>
     </PageHeader>
 
-    <div v-if="!accountConfigured" class="ph-card pad notice-block">
-      <el-icon :size="18"><InfoFilled /></el-icon>
-      <div>
-        <strong>还没有配置夸克网盘 Cookie</strong>
-        <p class="ph-muted">
-          在浏览器登录 <code>pan.quark.cn</code> 后，从开发者工具复制完整 Cookie 填入系统设置。
-          凭据会用本地密钥 AES-256-GCM 加密存储，日志里不会出现原文。
-        </p>
-        <router-link to="/settings"><el-button size="small" type="primary">去配置</el-button></router-link>
+    <section class="ph-card" style="margin-bottom: 14px">
+      <div class="ph-card-head">
+        <span class="ph-card-title"><el-icon><Cloudy /></el-icon> 网盘账号</span>
+        <span class="ph-muted" style="font-size: 11.5px">
+          共 {{ accounts.length }} 个账号 · 同一网盘可添加多个
+        </span>
       </div>
-    </div>
+      <div class="ph-card-body">
+        <div v-if="!accounts.length" class="empty-accounts">
+          <el-icon :size="26"><Cloudy /></el-icon>
+          <div>
+            <b>还没有添加网盘账号</b>
+            <p>点击右上角「添加网盘账号」，先选择网盘类型，再填凭据与转存路径。当前只有夸克支持真实转存。</p>
+          </div>
+          <el-button type="primary" @click="openAddAccount">添加第一个账号</el-button>
+        </div>
 
-    <template v-else>
-      <div class="ph-grid cols-2" style="margin-bottom: 14px">
-        <section class="ph-card pad">
-          <div class="account-head">
-            <div class="avatar">{{ (account?.nickname || '夸')[0] }}</div>
-            <div style="min-width: 0">
-              <div class="account-name">{{ account?.nickname || '夸克网盘' }}</div>
-              <div class="ph-muted" style="font-size: 11.5px">
-                {{ account?.status === 'online' ? '在线' : account?.status === 'offline' ? '登录态失效' : '状态未知' }}
-                <template v-if="account?.memberType"> · {{ account.memberType }}</template>
+        <div v-else class="account-list">
+          <div v-for="item in accounts" :key="item.id" class="account-card">
+            <div class="account-top">
+              <div class="account-avatar">{{ (item.nickname || item.name || '?').slice(0, 1) }}</div>
+              <div class="account-info">
+                <div class="account-name">
+                  {{ item.nickname || item.name }}
+                  <span class="ph-chip">{{ providerLabel(item.provider) }}</span>
+                  <span v-if="item.isDefault" class="ph-chip accent">默认</span>
+                </div>
+                <div class="account-sub">
+                  <span class="ph-dot" :class="item.status" />
+                  {{ statusText(item.status) }}
+                  <template v-if="item.quotaTotal">
+                    · {{ formatBytes(item.quotaUsed || 0) }} / {{ formatBytes(item.quotaTotal) }}
+                  </template>
+                </div>
+              </div>
+              <div class="account-actions">
+                <el-button v-if="!item.isDefault" size="small" text @click="makeDefault(item)">设为默认</el-button>
+                <el-button size="small" text :loading="refreshingId === item.id" @click="refreshOne(item)">检测</el-button>
+                <el-button size="small" text @click="openEditAccount(item)">编辑</el-button>
+                <el-button size="small" text type="danger" @click="removeAccount(item)">删除</el-button>
               </div>
             </div>
-            <span class="ph-spacer" />
-            <span class="ph-dot" :class="account?.status === 'online' ? 'online' : 'offline'" />
-          </div>
-          <div class="quota">
-            <div class="quota-bar"><span :style="{ width: quotaPercent + '%' }" /></div>
-            <div class="quota-text">
-              已用 {{ account?.quotaUsed ? formatBytes(account.quotaUsed) : '未知' }}
-              / {{ account?.quotaTotal ? formatBytes(account.quotaTotal) : '未知' }}
-            </div>
-          </div>
-          <div v-if="account?.statusMessage" class="ph-muted" style="font-size: 11.5px; margin-top: 6px">
-            {{ account.statusMessage }}
-          </div>
-        </section>
 
-        <section class="ph-card pad">
-          <div class="ph-card-title" style="margin-bottom: 10px">转存任务</div>
-          <div class="mini-grid">
-            <div><b>{{ transferStats.total }}</b><span>累计</span></div>
-            <div><b>{{ transferStats.completed }}</b><span>成功</span></div>
-            <div><b class="danger-text">{{ transferStats.failed }}</b><span>失败</span></div>
-            <div><b>{{ transferStats.active }}</b><span>进行中</span></div>
+            <div class="account-paths">
+              <div class="path-item">
+                <span class="path-label">电影路径</span>
+                <code>{{ item.moviePath || defaultPath }}</code>
+              </div>
+              <div class="path-item">
+                <span class="path-label">剧集路径</span>
+                <code>{{ item.tvPath || defaultPath }}</code>
+              </div>
+            </div>
+
+            <div v-if="item.statusMessage" class="account-warn">{{ item.statusMessage }}</div>
           </div>
-          <div class="ph-muted" style="font-size: 11.5px; margin-top: 10px">
-            已转存 {{ formatBytes(transferStats.totalBytes) }}
+        </div>
+      </div>
+    </section>
+
+    <el-dialog v-model="addDialog" :title="addStep === 1 ? '添加网盘账号 · 选择网盘' : `添加网盘账号 · ${selectedProvider.label}`" width="min(560px, 94vw)">
+      <!-- 第一步：选网盘类型 -->
+      <div v-if="addStep === 1" class="provider-pick">
+        <div
+          v-for="item in providers"
+          :key="item.value"
+          class="pick-card"
+          :class="{ disabled: !item.capabilities.transfer }"
+          @click="pickProvider(item)"
+        >
+          <div class="pick-main">
+            <span class="pick-name">{{ item.label }}</span>
+            <span class="ph-chip" :class="item.capabilities.transfer ? 'success' : ''">
+              {{ item.capabilities.transfer ? '可转存' : '仅保存凭据' }}
+            </span>
           </div>
-        </section>
+          <div class="pick-desc">{{ item.description }}</div>
+        </div>
       </div>
 
-      <div class="ph-card" style="margin-bottom: 14px">
-        <div class="ph-card-head">
-          <span class="ph-card-title"><el-icon><Folder /></el-icon> 网盘目录</span>
+      <!-- 第二步：填凭据与路径 -->
+      <div v-else class="account-form">
+        <div class="form-item">
+          <div class="form-label">账号备注</div>
+          <el-input v-model="form.name" :placeholder="`例如：主账号 / 小号（留空自动使用账号昵称）`" />
+        </div>
+        <div class="form-item">
+          <div class="form-label">{{ selectedProvider.credentialLabel || 'Cookie' }}</div>
+          <el-input
+            v-model="form.credential"
+            type="textarea"
+            :rows="4"
+            :placeholder="selectedProvider.credentialHint || '粘贴完整 Cookie'"
+          />
+          <div class="form-hint">凭据使用本地密钥加密存储，日志中不会出现原文。</div>
+        </div>
+        <div class="form-row">
+          <div class="form-item">
+            <div class="form-label">电影转存路径</div>
+            <el-input v-model="form.moviePath" placeholder="/PanHub/电影" />
+          </div>
+          <div class="form-item">
+            <div class="form-label">剧集转存路径</div>
+            <el-input v-model="form.tvPath" placeholder="/PanHub/剧集" />
+          </div>
+        </div>
+        <div class="form-hint">留空则使用全局默认目录 {{ defaultPath }}；路径不存在会自动创建。</div>
+        <div v-if="!selectedProvider.capabilities.transfer" class="credential-warn">
+          <el-icon><Warning /></el-icon>
+          <span>{{ selectedProvider.label }} 的文件接口尚未接入：保存后只能管理凭据，浏览与转存会明确报错。</span>
+        </div>
+      </div>
+
+      <template #footer>
+        <el-button v-if="addStep === 2" @click="addStep = 1">上一步</el-button>
+        <el-button @click="addDialog = false">取消</el-button>
+        <el-button v-if="addStep === 2" type="primary" :loading="savingAccount" @click="saveAccount">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="editDialog" title="编辑网盘账号" width="min(520px, 92vw)">
+      <div class="account-form">
+        <div class="form-item">
+          <div class="form-label">账号备注</div>
+          <el-input v-model="editForm.name" placeholder="用于区分多个账号" />
+        </div>
+        <div class="form-row">
+          <div class="form-item">
+            <div class="form-label">电影转存路径</div>
+            <el-input v-model="editForm.moviePath" placeholder="/PanHub/电影" />
+          </div>
+          <div class="form-item">
+            <div class="form-label">剧集转存路径</div>
+            <el-input v-model="editForm.tvPath" placeholder="/PanHub/剧集" />
+          </div>
+        </div>
+        <div class="form-item">
+          <div class="form-label">更新 Cookie（留空表示不修改）</div>
+          <el-input v-model="editForm.credential" type="textarea" :rows="3" placeholder="只在需要轮换凭据时填写" />
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="editDialog = false">取消</el-button>
+        <el-button type="primary" :loading="savingAccount" @click="saveEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <section class="ph-card pad" style="margin-bottom: 14px">
+      <div class="ph-card-title" style="margin-bottom: 10px">转存任务</div>
+      <div class="mini-grid">
+        <div><b>{{ transferStats.total }}</b><span>累计</span></div>
+        <div><b>{{ transferStats.completed }}</b><span>成功</span></div>
+        <div><b class="danger-text">{{ transferStats.failed }}</b><span>失败</span></div>
+        <div><b>{{ transferStats.active }}</b><span>进行中</span></div>
+      </div>
+      <div class="ph-muted" style="font-size: 11.5px; margin-top: 10px">
+        已转存 {{ formatBytes(transferStats.totalBytes) }}
+      </div>
+    </section>
+
+    <div class="ph-card" style="margin-bottom: 14px">
+      <div class="ph-card-head">
+        <span class="ph-card-title"><el-icon><Folder /></el-icon> 网盘目录</span>
           <span class="ph-muted" style="font-size: 11.5px">只列出目录，用于确认转存目标位置</span>
         </div>
         <div class="ph-card-body">
@@ -149,8 +254,7 @@
             </el-table-column>
           </el-table>
         </div>
-      </div>
-    </template>
+    </div>
 
     <el-drawer v-model="detailVisible" title="转存详情" size="520px">
       <div v-if="detail">
@@ -185,25 +289,39 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   ArrowRight,
+  Cloudy,
   Folder,
-  InfoFilled,
+  Plus,
   Refresh,
-  Setting,
   Tickets,
   VideoPlay,
+  Warning,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import { api } from '../api/index.js';
 import { formatBytes, fromNow } from '../utils/format.js';
 
+const providers = ref([]);
 const accounts = ref([]);
-const accountConfigured = ref(false);
-const syncing = ref(false);
+const defaultPath = ref('/PanHub');
+
+// 引导式添加：第 1 步选网盘，第 2 步填凭据与路径
+const addDialog = ref(false);
+const addStep = ref(1);
+const selectedProvider = ref({ label: '', credentialLabel: 'Cookie', credentialHint: '', capabilities: {} });
+const form = reactive({ name: '', credential: '', moviePath: '', tvPath: '' });
+
+const editDialog = ref(false);
+const editForm = reactive({ id: null, name: '', moviePath: '', tvPath: '', credential: '' });
+
+const savingAccount = ref(false);
+const refreshingId = ref(null);
+const refreshingAll = ref(false);
 
 const transferStats = ref({ total: 0, completed: 0, failed: 0, active: 0, totalBytes: 0 });
 const transfers = ref([]);
@@ -217,54 +335,174 @@ const crumbs = ref([]);
 const detailVisible = ref(false);
 const detail = ref(null);
 
-const account = computed(() => accounts.value[0] || null);
-const quotaPercent = computed(() => {
-  const total = account.value?.quotaTotal;
-  const used = account.value?.quotaUsed;
-  if (!total || !used) return 0;
-  return Math.min(100, Math.round((used / total) * 100));
-});
 const currentPath = computed(() =>
   crumbs.value.length ? `/${crumbs.value.map((item) => item.name).join('/')}` : '/',
 );
+
+const PROVIDER_LABELS = { quark: '夸克', uc: 'UC', 115: '115', 123: '123', guangya: '光鸭', tianyi: '天翼' };
+
+function providerLabel(provider) {
+  return PROVIDER_LABELS[provider] || provider;
+}
+
+function statusText(status) {
+  return { online: '在线', offline: '登录态失效', unknown: '状态未知' }[status] || status;
+}
+
+async function loadProviders() {
+  try {
+    providers.value = (await api.cloud.providers()) || [];
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+}
+
+/* ---------------- 多账号：引导式添加 / 编辑 / 删除 ---------------- */
+
+function openAddAccount() {
+  addStep.value = 1;
+  selectedProvider.value = { label: '', credentialLabel: 'Cookie', credentialHint: '', capabilities: {} };
+  form.name = '';
+  form.credential = '';
+  form.moviePath = '';
+  form.tvPath = '';
+  addDialog.value = true;
+}
+
+function pickProvider(item) {
+  if (!item.capabilities.transfer) {
+    ElMessage.info(`${item.label} 的文件接口尚未接入，只能保存凭据`);
+  }
+  selectedProvider.value = item;
+  addStep.value = 2;
+}
+
+async function saveAccount() {
+  const credential = form.credential.trim();
+  if (!credential) {
+    ElMessage.warning(`请填写${selectedProvider.value.credentialLabel || '凭据'}`);
+    return;
+  }
+  savingAccount.value = true;
+  try {
+    const result = await api.cloud.createAccount({
+      provider: selectedProvider.value.value,
+      credential,
+      name: form.name.trim() || null,
+      moviePath: form.moviePath.trim() || null,
+      tvPath: form.tvPath.trim() || null,
+    });
+    if (result.verified) ElMessage.success(`账号已添加：${result.account.nickname || result.account.name}`);
+    else ElMessage.success('凭据已保存（该网盘接口尚未接入，无法验证）');
+    addDialog.value = false;
+    await Promise.all([loadAccounts(), loadProviders()]);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    savingAccount.value = false;
+  }
+}
+
+function openEditAccount(item) {
+  editForm.id = item.id;
+  editForm.name = item.name || '';
+  editForm.moviePath = item.moviePath || '';
+  editForm.tvPath = item.tvPath || '';
+  editForm.credential = '';
+  editDialog.value = true;
+}
+
+async function saveEdit() {
+  savingAccount.value = true;
+  try {
+    await api.cloud.updateAccount(editForm.id, {
+      name: editForm.name.trim() || undefined,
+      moviePath: editForm.moviePath.trim(),
+      tvPath: editForm.tvPath.trim(),
+    });
+    // 填了 Cookie 才更新凭据，避免误清空
+    if (editForm.credential.trim()) {
+      await api.cloud.sync({ accountId: editForm.id, credential: editForm.credential.trim() });
+    }
+    ElMessage.success('已保存');
+    editDialog.value = false;
+    await loadAccounts();
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    savingAccount.value = false;
+  }
+}
+
+async function makeDefault(item) {
+  try {
+    await api.cloud.setDefaultAccount(item.id);
+    ElMessage.success(`${item.nickname || item.name} 已设为默认账号`);
+    await loadAccounts();
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+}
+
+async function removeAccount(item) {
+  try {
+    await ElMessageBox.confirm(
+      `删除「${item.nickname || item.name}」只会移除保存的凭据与配置，不会删除网盘里的任何文件。`,
+      '删除网盘账号',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await api.cloud.deleteAccount(item.id);
+    ElMessage.success('已删除');
+    await Promise.all([loadAccounts(), loadProviders()]);
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+}
+
+async function refreshOne(item) {
+  refreshingId.value = item.id;
+  try {
+    const result = await api.cloud.refreshAccount(item.id);
+    ElMessage.success(`账号在线：${result.account?.nickname || item.name}`);
+    await loadAccounts();
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    refreshingId.value = null;
+  }
+}
+
+async function refreshAllAccounts() {
+  const target = accounts.value.filter((item) => item.provider === 'quark');
+  if (!target.length) {
+    ElMessage.info('还没有可检测的账号');
+    return;
+  }
+  refreshingAll.value = true;
+  let ok = 0;
+  for (const item of target) {
+    try {
+      await api.cloud.refreshAccount(item.id);
+      ok += 1;
+    } catch {
+      /* 单个失败不打断整体 */
+    }
+  }
+  refreshingAll.value = false;
+  ElMessage.success(`检测完成：${ok}/${target.length} 个账号在线`);
+  await loadAccounts();
+}
 
 async function loadAccounts() {
   try {
     const list = await api.cloud.accounts();
     accounts.value = list || [];
-    accountConfigured.value = Boolean(account.value?.configured);
-    if (accountConfigured.value && account.value?.status !== 'online') {
-      await syncAccount({ silent: true });
-    }
   } catch (error) {
     ElMessage.error(error.message);
-  }
-}
-
-async function syncAccount({ silent = false } = {}) {
-  syncing.value = true;
-  try {
-    const result = await api.cloud.sync({});
-    accounts.value = [result.account];
-    accountConfigured.value = true;
-    if (!silent) {
-      ElMessage.success(`账号在线：${result.profile?.nickname || '夸克网盘'}`);
-    }
-  } catch (error) {
-    ElMessage.error(error.message);
-    await loadAccountsQuiet();
-  } finally {
-    syncing.value = false;
-  }
-}
-
-async function loadAccountsQuiet() {
-  try {
-    const list = await api.cloud.accounts();
-    accounts.value = list || [];
-    accountConfigured.value = Boolean(account.value?.configured);
-  } catch {
-    // 静默失败，界面已有错误提示
   }
 }
 
@@ -340,12 +578,245 @@ async function retry(row) {
 }
 
 onMounted(async () => {
+  await loadProviders();
   await loadAccounts();
+  try {
+    const settings = await api.settings.list();
+    const target = (settings || []).find((item) => item.key === 'quark.targetPath');
+    if (target?.value) defaultPath.value = target.value;
+  } catch {
+    /* 读取失败时用默认 /PanHub */
+  }
   await Promise.all([loadStats(), loadTransfers(), loadDir('0', [])]);
 });
 </script>
 
 <style scoped>
+.empty-accounts {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 4px;
+  color: var(--ph-text-2);
+}
+.empty-accounts b {
+  color: var(--ph-text);
+  font-size: 13px;
+}
+.empty-accounts p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ph-text-3);
+  line-height: 1.6;
+}
+.empty-accounts > div {
+  flex: 1;
+  min-width: 0;
+}
+.account-list {
+  display: grid;
+  gap: 12px;
+}
+.account-card {
+  border: 1px solid var(--ph-border);
+  border-radius: 11px;
+  padding: 12px 14px;
+  background: var(--ph-panel-2);
+}
+.account-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.account-avatar {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--ph-accent-soft);
+  color: var(--ph-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 15px;
+}
+.account-info {
+  flex: 1;
+  min-width: 0;
+}
+.account-name {
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.account-sub {
+  font-size: 11.5px;
+  color: var(--ph-text-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+.account-actions {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.account-paths {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--ph-border);
+  font-size: 11.5px;
+}
+.path-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.path-label {
+  color: var(--ph-text-3);
+}
+.path-item code {
+  font-family: var(--ph-mono);
+  background: var(--ph-panel-3);
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--ph-text-2);
+}
+.account-warn {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--ph-warn);
+}
+.provider-pick {
+  display: grid;
+  gap: 9px;
+}
+.pick-card {
+  border: 1px solid var(--ph-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.pick-card:hover {
+  border-color: var(--ph-accent);
+  background: var(--ph-accent-soft);
+}
+.pick-card.disabled {
+  border-style: dashed;
+}
+.pick-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pick-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.pick-desc {
+  font-size: 11.5px;
+  color: var(--ph-text-3);
+  margin-top: 3px;
+  line-height: 1.6;
+}
+.account-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.form-item {
+  flex: 1;
+  min-width: 0;
+}
+.form-row {
+  display: flex;
+  gap: 12px;
+}
+.form-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ph-text-2);
+  margin-bottom: 5px;
+}
+.form-hint {
+  font-size: 11px;
+  color: var(--ph-text-3);
+  margin-top: 5px;
+  line-height: 1.6;
+}
+.provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.provider-card {
+  border: 1px solid var(--ph-border);
+  border-radius: 10px;
+  padding: 12px 13px;
+  background: var(--ph-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.provider-card.ready {
+  border-color: var(--ph-accent);
+}
+.provider-card.partial {
+  border-style: dashed;
+}
+.provider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.provider-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.provider-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.provider-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--ph-text-3);
+}
+.provider-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+.credential-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.credential-warn {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ph-warn);
+  background: var(--ph-panel-2);
+  border: 1px dashed var(--ph-warn);
+  border-radius: 8px;
+  padding: 9px 11px;
+}
 .notice-block {
   display: flex;
   gap: 12px;
