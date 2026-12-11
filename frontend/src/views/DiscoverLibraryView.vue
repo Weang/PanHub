@@ -633,16 +633,16 @@ onMounted(async () => {
   font-size: 11.5px;
   color: var(--ph-text-3);
 }
-/* 榜单海报墙：桌面一行 7 个 */
+/* 榜单海报墙：桌面一行 6 个 */
 .poster-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 14px;
 }
-@media (max-width: 1100px) { .poster-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-@media (max-width: 900px) { .poster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@media (max-width: 800px) { .poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (max-width: 560px) { .poster-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .poster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 800px) { .poster-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .feed-card {
   cursor: pointer;
 }

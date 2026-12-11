@@ -258,16 +258,16 @@ onMounted(load);
   gap: 12px;
   margin-bottom: 16px;
 }
-/* 与影视库海报墙同一尺寸：桌面一行 7 个 */
+/* 与影视库海报墙同一尺寸：桌面一行 6 个 */
 .collection-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 14px;
 }
-@media (max-width: 1100px) { .collection-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-@media (max-width: 900px) { .collection-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@media (max-width: 800px) { .collection-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (max-width: 560px) { .collection-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .collection-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .collection-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 800px) { .collection-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .collection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .collection-card {
   border: 1px solid var(--ph-border);
   border-radius: 12px;

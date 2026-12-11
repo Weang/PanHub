@@ -550,7 +550,11 @@ onMounted(async () => {
   border-top: 1px dashed var(--ph-border);
 }
 .quick-label { font-size: 12.5px; font-weight: 600; color: var(--ph-text-2); }
-.title-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.title-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1100px) { .title-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .title-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 800px) { .title-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .title-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .title-card {
   border: 1px solid var(--ph-border); border-radius: 10px; overflow: hidden;
   cursor: pointer; background: var(--ph-panel);
