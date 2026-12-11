@@ -2,13 +2,14 @@ import * as repo from './ingest.repository.js';
 import * as transferRepo from '../transfer/transfer.repository.js';
 import { runTransferTask } from '../transfer/transfer.service.js';
 import { searchResources } from '../resource/resource.service.js';
-import { getTmdbTitle, findLocalByTmdbId } from '../resource/tmdbSearch.service.js';
+import { getTmdbTitle, findLocalByTmdbId, fetchTmdbEpisodes } from '../resource/tmdbSearch.service.js';
 import { ensureDirPath, requireTransferableAdapter, resolveAccountPath } from '../cloud/cloud.service.js';
 import { getCloudProviderMeta } from '../../adapters/cloud/index.js';
 import { shareIdFromUrl } from '../resource/resource.parser.js';
 import { getSetting } from '../settings/settings.service.js';
 import { taskQueue } from '../task/task.queue.js';
 import { isVideoFile, isSubtitleFile, parseEpisodeFromFileName, safeName, pad2 } from '../../utils/fileNaming.js';
+import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
 import { Errors } from '../../utils/errors.js';
 
 /**
@@ -228,10 +229,11 @@ export function listRuns(query = {}) {
 
 /* ---------------- 整理：重命名 + 移动到正式目录 ---------------- */
 
-export function buildOrganizePlan(files, { title, year, type }) {
+export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
   const folder = folderNameOf(title, year);
   const plan = [];
   const skipped = [];
+  const dateIndex = episodes.length ? buildAirDateIndex(episodes) : null;
 
   const videos = files.filter((file) => isVideoFile(file.name));
   if (!videos.length) return { plan, skipped: files, folder, reason: '临时目录里没有视频文件' };
@@ -247,7 +249,22 @@ export function buildOrganizePlan(files, { title, year, type }) {
     }
   } else {
     for (const file of videos) {
-      const parsed = parseEpisodeFromFileName(file.name);
+      let parsed = parseEpisodeFromFileName(file.name);
+      // 综艺常以播出日期命名；只有没有明确集号时才用 TMDB air_date 兜底
+      if (!parsed.episodeNumber && parsed.airDate && dateIndex) {
+        const match = matchEpisodeByAirDate(parsed.airDate, dateIndex, { yearHint: year });
+        if (match.status === 'matched') {
+          parsed = {
+            seasonNumber: match.episode.seasonNumber,
+            episodeNumber: match.episode.episodeNumber,
+            inferredSeason: false,
+          };
+        } else {
+          // ambiguous / none 一律跳过，绝不猜
+          skipped.push(file);
+          continue;
+        }
+      }
       if (!parsed.episodeNumber) {
         skipped.push(file);
         continue;
@@ -282,8 +299,8 @@ export function buildOrganizePlan(files, { title, year, type }) {
   return { plan, skipped, folder, reason: null };
 }
 
-async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot }) {
-  const { plan, skipped, folder, reason } = buildOrganizePlan(files, { title, year, type });
+async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot, episodes = [] }) {
+  const { plan, skipped, folder, reason } = buildOrganizePlan(files, { title, year, type, episodes });
   if (reason) {
     return { moved: 0, skipped: files.length, folder, reason };
   }
@@ -353,6 +370,12 @@ export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider =
     const detail = await getTmdbTitle({ tmdbId, type: normalizedType });
     repo.updateRun(runId, { title: detail.title, year: detail.year });
     ctx.log('info', `目标影视：${detail.title}（${detail.year || '年份未知'}）`, { tmdbId, type: normalizedType });
+
+    // 综艺常以播出日期命名文件，先取 TMDB 每集 air_date 供整理阶段兜底匹配
+    const episodes =
+      normalizedType === 'series'
+        ? await fetchTmdbEpisodes({ tmdbId, type: normalizedType, seasons: detail.seasons })
+        : [];
 
     // 1. 搜索 + 选优
     ctx.update({ progress: 8, step: '搜索网盘资源' });
@@ -464,6 +487,7 @@ export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider =
       year: detail.year,
       type: normalizedType,
       targetRoot,
+      episodes,
     });
 
     // 4. 通知媒体库扫描（不等待，交给队列）

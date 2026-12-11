@@ -118,6 +118,7 @@ export async function searchResources({
       cloudType: item.cloudType,
       sizeBytes: parsed.sizeBytes,
       resolution: parsed.resolution,
+      airDate: parsed.airDate,
       seasonRange: parsed.seasonNumber !== null ? `S${String(parsed.seasonNumber).padStart(2, '0')}` : null,
       episodeRange:
         parsed.episodeStart !== null
@@ -174,6 +175,7 @@ export async function searchResources({
       isComplete: parsed.isComplete,
       tags: parsed.tags,
       year: parsed.year,
+      airDate: parsed.airDate,
       publishedAt: payload.publishedAt,
       coverUrl: item.coverUrl,
       matchScore: score,

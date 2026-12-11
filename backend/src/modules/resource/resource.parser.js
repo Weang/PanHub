@@ -6,6 +6,8 @@
  * - 纯函数，方便单测与在任务队列中复用。
  */
 
+import { parseAirDateFromName } from '../../utils/airDate.js';
+
 const CN_NUM = { 零: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
 
 /** 中文数字转阿拉伯数字（只处理 1-99，覆盖季号场景） */
@@ -121,6 +123,9 @@ export function parseEpisodeRange(text) {
     isSeasonPack: false,
   };
 
+  // 日期写法（2026-01-01 / 01-01）不能再走「纯数字区间」，否则会被误判成 1-1 集 + 整季包
+  const hasAirDate = Boolean(parseAirDateFromName(source));
+
   // 季号：S01 / 第1季 / 第一季 / Season 1
   const seasonMatch =
     source.match(/(?:^|[^a-z0-9])s(\d{1,2})(?![0-9])/i) ||
@@ -170,7 +175,7 @@ export function parseEpisodeRange(text) {
   }
 
   // 纯数字区间：01-12 / 01~12（必须在季集上下文中，否则容易误判年份）
-  if (result.episodeStart === null) {
+  if (result.episodeStart === null && !hasAirDate) {
     const range = source.match(/(?:^|[^\d])(\d{1,3})\s*[-~—]\s*(\d{1,3})(?:\s*集)?(?:[^\d]|$)/);
     if (range) {
       const start = Number(range[1]);
@@ -217,6 +222,7 @@ export function parseResourceTitle(title, extra = {}) {
   const subtitles = firstMatch(SUBTITLE_PATTERNS, text);
   const sizeBytes = extra.sizeBytes ?? parseSize(text);
   const year = extra.year ?? parseYear(text);
+  const airDate = parseAirDateFromName(text, { yearHint: year });
 
   const tags = [];
   if (resolution) tags.push(resolution);
@@ -230,6 +236,7 @@ export function parseResourceTitle(title, extra = {}) {
   return {
     title: text,
     year,
+    airDate,
     seasonNumber: episodes.seasonNumber,
     episodeStart: episodes.episodeStart,
     episodeEnd: episodes.episodeEnd,

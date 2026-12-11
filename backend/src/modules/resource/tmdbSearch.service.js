@@ -1,5 +1,6 @@
 import { getDb } from '../../database/client.js';
 import { requireTmdb } from '../metadata/metadata.service.js';
+import { logger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
 
 /**
@@ -147,6 +148,44 @@ export async function getTmdbTitle({ tmdbId, type = 'movie' } = {}) {
     episodes: isSeries ? Number(detail.number_of_episodes || 0) || null : null,
     local: findLocalByTmdbId(id, isSeries ? 'series' : 'movie'),
   };
+}
+
+/**
+ * 拉取剧集各季的 TMDB 播出日期，用于按日期匹配综艺文件名。
+ * 单季失败只跳过该季，不影响整理主流程；最多 50 季避免异常数据打满请求。
+ */
+export async function fetchTmdbEpisodes({ tmdbId, type = 'series', seasons = null } = {}) {
+  if (type !== 'series') return [];
+  const id = String(tmdbId || '').trim();
+  if (!/^\d+$/.test(id)) return [];
+
+  const { adapter } = requireTmdb();
+  let count = Number(seasons);
+  if (!Number.isFinite(count) || count <= 0) {
+    const detail = await adapter.getTv(id);
+    count = Number(detail?.number_of_seasons || 0);
+  }
+
+  const episodes = [];
+  const maxSeasons = Math.min(Math.max(count, 0), 50);
+  for (let seasonNumber = 1; seasonNumber <= maxSeasons; seasonNumber += 1) {
+    try {
+      const season = await adapter.getTvSeason(id, seasonNumber);
+      for (const episode of season?.episodes || []) {
+        const episodeNumber = Number(episode.episode_number);
+        if (!Number.isFinite(episodeNumber)) continue;
+        episodes.push({
+          seasonNumber,
+          episodeNumber,
+          airDate: episode.air_date || null,
+          title: episode.name || null,
+        });
+      }
+    } catch (error) {
+      logger.warn('读取 TMDB 季集失败，跳过日期匹配', { tmdbId: id, seasonNumber, error: error.message });
+    }
+  }
+  return episodes;
 }
 
 /**

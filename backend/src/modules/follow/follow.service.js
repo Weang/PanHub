@@ -8,6 +8,7 @@ import { createTransfers } from '../transfer/transfer.service.js';
 import { taskQueue } from '../task/task.queue.js';
 import * as taskRepo from '../task/task.repository.js';
 import { getSetting } from '../settings/settings.service.js';
+import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
 import { Errors } from '../../utils/errors.js';
 
 const now = () => new Date().toISOString();
@@ -145,6 +146,12 @@ export function getMissingGroups(mediaItemId) {
     .sort((a, b) => b.seasonNumber - a.seasonNumber);
 }
 
+/** 用缺失集的 TMDB air_date 建索引，供日期命名资源兜底匹配 */
+export function getMissingDateIndex(mediaItemId) {
+  const { items } = mediaRepo.missingEpisodes({ mediaItemId: Number(mediaItemId), pageSize: 500 });
+  return buildAirDateIndex(items);
+}
+
 function effectiveKeyword(rule, mediaItem) {
   return String(rule?.keyword || mediaItem.original_title || mediaItem.title || '').trim();
 }
@@ -152,8 +159,11 @@ function effectiveKeyword(rule, mediaItem) {
 /**
  * 资源选优：只接受可确认覆盖缺失集、且能真实转存的夸克资源。
  * 分辨率作为硬性下限，编码作为偏好加分，合集按规则决定，不猜 ambiguous。
+ *
+ * 日期命名（2026-01-01 / 01-01）的资源在没有数字集号时用 TMDB air_date 兜底匹配；
+ * 显式 SxxEyy 永远优先，同一天多集判定歧义并跳过。
  */
-export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem = {} } = {}) {
+export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem = {}, episodeIndex = null } = {}) {
   const selections = [];
   for (const group of groups) {
     const candidates = [];
@@ -164,10 +174,12 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
       if (rule.minResolution && resRank(item.resolution) < resRank(rule.minResolution)) continue;
       if (repo.resourceAlreadyUsed(mediaItem.id, item.id)) continue;
 
+      const airDate = item.parsed?.airDate || item.airDate || null;
+      const hasAirDate = Boolean(airDate);
       const parsedSeason = item.seasonNumber === null || item.seasonNumber === undefined ? null : Number(item.seasonNumber);
       if (parsedSeason !== null && parsedSeason !== group.seasonNumber) continue;
-      // 没有季标识时，只在第 1 季放行；更高季无法确认是哪一季，不猜。
-      if (parsedSeason === null && group.seasonNumber > 1) continue;
+      // 没有季标识且没有日期时，只在第 1 季放行；更高季无法确认是哪一季，不猜。
+      if (parsedSeason === null && group.seasonNumber > 1 && !hasAirDate) continue;
 
       const parsed = {
         seasonNumber: parsedSeason,
@@ -178,9 +190,20 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
         isSeasonPack: item.isSeasonPack,
         sizeBytes: item.sizeBytes,
       };
-      const covered = group.numbers.filter(
+      let covered = group.numbers.filter(
         (num) => coversEpisode(parsed, { seasonNumber: group.seasonNumber, episodeNumber: num }) === 'covered',
       );
+      let matchedByDate = false;
+      if (!covered.length && hasAirDate && episodeIndex) {
+        const match = matchEpisodeByAirDate(airDate, episodeIndex, {
+          yearHint: mediaItem.year,
+          seasonNumber: group.seasonNumber,
+        });
+        if (match.status === 'matched' && group.numbers.includes(match.episode.episodeNumber)) {
+          covered = [match.episode.episodeNumber];
+          matchedByDate = true;
+        }
+      }
       if (!covered.length) continue;
 
       const ratio = covered.length / group.numbers.length;
@@ -193,6 +216,7 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
         covered,
         ratio: Number(ratio.toFixed(3)),
         score: Number(score.toFixed(3)),
+        matchedByDate,
       });
     }
     candidates.sort((a, b) => b.score - a.score || b.ratio - a.ratio);
@@ -215,6 +239,7 @@ function summarizeSelection(selection) {
     covered: selection.best.covered,
     coverage: selection.best.ratio,
     score: selection.best.score,
+    matchedByDate: Boolean(selection.best.matchedByDate),
     resolution: selection.best.item.resolution,
     codec: selection.best.item.codec,
     shareUrl: selection.best.item.shareUrl,
@@ -234,6 +259,7 @@ export async function previewSupplement(mediaItemId) {
   if (mediaItem.type !== 'series') throw Errors.badRequest('电影不支持自动补集');
 
   const groups = getMissingGroups(mediaItem.id);
+  const episodeIndex = getMissingDateIndex(mediaItem.id);
   const rule = repo.getRuleByMediaItem(mediaItem.id) || {};
   const keyword = effectiveKeyword(rule, mediaItem);
   if (!groups.length) {
@@ -262,7 +288,7 @@ export async function previewSupplement(mediaItemId) {
 
   // 预览不写库，资源没有 id，选优时跳过 resourceAlreadyUsed / id 校验。
   const previewItems = result.items.map((item) => ({ ...item, id: item.id || `preview:${item.shareUrl}` }));
-  const selections = selectCandidates({ items: previewItems, groups, rule: {}, mediaItem });
+  const selections = selectCandidates({ items: previewItems, groups, rule: {}, mediaItem, episodeIndex });
   return {
     mediaItem: { id: mediaItem.id, title: mediaItem.title, year: mediaItem.year, posterUrl: mediaItem.posterUrl },
     keyword,
@@ -323,6 +349,7 @@ export async function executeSupplement(ctx, { mediaItemId, rule = null, kind = 
   }
 
   const groups = getMissingGroups(id);
+  const episodeIndex = getMissingDateIndex(id);
   const beforeMissing = groups.reduce((sum, group) => sum + group.numbers.length, 0);
   ctx.update({ status: 'searching', progress: 5, step: `读取缺失集（${beforeMissing} 集）` });
 
@@ -347,7 +374,7 @@ export async function executeSupplement(ctx, { mediaItemId, rule = null, kind = 
   });
   ctx.throwIfCancelled();
 
-  const selections = selectCandidates({ items: search.items, groups, rule: rule || {}, mediaItem });
+  const selections = selectCandidates({ items: search.items, groups, rule: rule || {}, mediaItem, episodeIndex });
   if (!selections.length) {
     const run = repo.createRun({
       ruleId: rule?.id,

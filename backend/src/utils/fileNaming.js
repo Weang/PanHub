@@ -4,6 +4,8 @@
  * 只做规则明确的解析，解析不到就返回 null —— 宁可不整理，也不猜错集号。
  */
 
+import { parseAirDateFromName } from './airDate.js';
+
 const VIDEO_EXTENSIONS = new Set([
   '.mkv', '.mp4', '.avi', '.ts', '.m2ts', '.mov', '.wmv', '.flv', '.webm', '.rmvb', '.rm', '.mpg', '.mpeg', '.iso', '.m4v',
 ]);
@@ -31,6 +33,7 @@ export function isSubtitleFile(name) {
  * - 第01集 / 第1话 / 第01-02集
  * - EP01 / E01
  * - 独立数字 01.mp4 / 01 4K.mp4（无季标记时按第 1 季处理，并标记 inferredSeason）
+ * - 年月日 / 月日（2026-01-01、01-01）：不当集号，返回 airDate 交给 TMDB 日期映射
  */
 export function parseEpisodeFromFileName(name) {
   const text = String(name || '');
@@ -52,6 +55,12 @@ export function parseEpisodeFromFileName(name) {
   const ep = sanitized.match(/(?:^|[^a-z0-9])(?:ep|e)\s*(\d{1,4})(?![0-9])/i);
   if (ep) {
     return { seasonNumber: null, episodeNumber: Number(ep[1]), inferredSeason: true };
+  }
+
+  // 年月日 / 月日优先于独立数字，避免 2026-01-01.mp4 被当成 E01
+  const airDate = parseAirDateFromName(stem);
+  if (airDate) {
+    return { seasonNumber: null, episodeNumber: null, inferredSeason: false, airDate };
   }
 
   // 纯数字开头：01.mp4、01 4K.mp4、[Group] 01.mp4
