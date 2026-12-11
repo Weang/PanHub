@@ -27,7 +27,7 @@
         <router-link
           to="/media"
           class="ph-nav-item"
-          :class="{ 'is-active': route.path === '/media' || route.path.startsWith('/media/') }"
+          :class="{ 'is-active': route.path === '/media' || route.path.startsWith('/media/') || route.path.startsWith('/collections') }"
           @click="sidebarOpen = false"
         >
           <el-icon><Film /></el-icon>
@@ -41,15 +41,6 @@
         >
           <el-icon><Compass /></el-icon>
           <span>在线影音库</span>
-        </router-link>
-        <router-link
-          to="/collections"
-          class="ph-nav-item"
-          :class="{ 'is-active': route.path.startsWith('/collections') }"
-          @click="sidebarOpen = false"
-        >
-          <el-icon><Files /></el-icon>
-          <span>电影合集</span>
         </router-link>
         <router-link
           to="/missing"
@@ -159,7 +150,6 @@ import {
   Compass,
   Expand,
   Film,
-  Files,
   HomeFilled,
   Loading,
   Moon,

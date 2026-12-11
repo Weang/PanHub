@@ -56,10 +56,9 @@ const routes = [
         meta: { title: '缺失剧集', crumb: ['影视库', '缺失剧集'] },
       },
       {
+        // 电影合集已并入影视库 tab，保留旧链接重定向，避免书签/外部链接 404
         path: 'collections',
-        name: 'collections',
-        component: () => import('../views/CollectionsView.vue'),
-        meta: { title: '电影合集', crumb: ['影视库', '电影合集'] },
+        redirect: { name: 'media', query: { type: 'collection' } },
       },
       {
         path: 'collections/missing',

@@ -26,81 +26,88 @@
           {{ tab.label }}
         </button>
       </div>
-      <div class="ph-spacer" />
-      <el-input
-        v-model="filters.q"
-        placeholder="搜索片名或 TMDB ID"
-        clearable
-        style="width: 220px"
-        @input="onSearchInput"
-        @clear="onSearchInput"
-      >
-        <template #prefix><el-icon><Search /></el-icon></template>
-      </el-input>
-      <el-select v-model="filters.year" placeholder="年份" clearable style="width: 110px" @change="applyFilter">
-        <el-option v-for="year in years" :key="year" :label="String(year)" :value="String(year)" />
-      </el-select>
-      <el-select v-model="filters.serverId" placeholder="服务器" clearable style="width: 150px" @change="applyFilter">
-        <el-option v-for="server in servers" :key="server.id" :label="server.name" :value="String(server.id)" />
-      </el-select>
-      <el-select v-if="filters.type !== 'movie'" v-model="filters.completeness" placeholder="完整度" clearable style="width: 130px" @change="applyFilter">
-        <el-option label="有缺失" value="missing" />
-        <el-option label="已完整" value="complete" />
-        <el-option label="未匹配 TMDB" value="unmatched" />
-      </el-select>
-      <el-select v-model="filters.sort" style="width: 130px" @change="applyFilter">
-        <el-option label="最近入库" value="added" />
-        <el-option label="标题排序" value="title" />
-        <el-option label="年份排序" value="year" />
-        <el-option label="评分排序" value="rating" />
-      </el-select>
-    </div>
-
-    <div v-if="libraryChip" class="ph-row" style="margin-top: 10px; gap: 8px">
-      <span class="ph-chip accent">
-        仅显示媒体库：{{ libraryChip }}
-        <el-icon style="cursor: pointer" @click="clearLibrary"><Close /></el-icon>
-      </span>
-    </div>
-
-    <div class="ph-row" style="margin: 14px 0 12px">
-      <span class="ph-muted" style="font-size: 12.5px">
-        共 {{ total }} 条 · 第 {{ filters.page }} / {{ totalPages }} 页
-      </span>
-      <div class="ph-spacer" />
-      <span v-if="loading" class="ph-muted" style="font-size: 12px">加载中…</span>
-    </div>
-
-    <PosterGrid :items="items" :loading="loading" @select="openDetail">
-      <template #empty>
-        <div class="ph-card">
-          <EmptyState
-            :title="hasFilters ? '没有匹配的影视' : '还没有影视数据'"
-            :description="hasFilters ? '换一个关键词或清除筛选条件试试。' : '先添加媒体服务器并同步，媒体库内容会出现在这里。'"
-            :icon="Film"
-          >
-            <template #actions>
-              <el-button v-if="hasFilters" @click="resetFilters">清除筛选</el-button>
-              <el-button v-else type="primary" @click="$router.push('/libraries')">去添加媒体服务器</el-button>
-            </template>
-          </EmptyState>
-        </div>
+      <template v-if="currentType !== 'collection'">
+        <div class="ph-spacer" />
+        <el-input
+          v-model="filters.q"
+          placeholder="搜索片名或 TMDB ID"
+          clearable
+          style="width: 220px"
+          @input="onSearchInput"
+          @clear="onSearchInput"
+        >
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-select v-model="filters.year" placeholder="年份" clearable style="width: 110px" @change="applyFilter">
+          <el-option v-for="year in years" :key="year" :label="String(year)" :value="String(year)" />
+        </el-select>
+        <el-select v-model="filters.serverId" placeholder="服务器" clearable style="width: 150px" @change="applyFilter">
+          <el-option v-for="server in servers" :key="server.id" :label="server.name" :value="String(server.id)" />
+        </el-select>
+        <el-select v-if="filters.type !== 'movie'" v-model="filters.completeness" placeholder="完整度" clearable style="width: 130px" @change="applyFilter">
+          <el-option label="有缺失" value="missing" />
+          <el-option label="已完整" value="complete" />
+          <el-option label="未匹配 TMDB" value="unmatched" />
+        </el-select>
+        <el-select v-model="filters.sort" style="width: 130px" @change="applyFilter">
+          <el-option label="最近入库" value="added" />
+          <el-option label="标题排序" value="title" />
+          <el-option label="年份排序" value="year" />
+          <el-option label="评分排序" value="rating" />
+        </el-select>
       </template>
-    </PosterGrid>
-
-    <div v-if="total > 0" class="pager" :style="isMobile ? 'justify-content:center' : ''">
-      <el-pagination
-        v-model:current-page="filters.page"
-        :page-size="filters.pageSize"
-        :total="total"
-        :page-sizes="[24, 48, 96, 120]"
-        :layout="isMobile ? 'prev, pager, next' : 'sizes, prev, pager, next, jumper'"
-        :small="isMobile"
-        background
-        @current-change="applyFilter"
-        @size-change="onSizeChange"
-      />
     </div>
+
+    <!-- 电影合集 tab：内嵌合集面板（与独立页共用同一份逻辑） -->
+    <CollectionsView v-if="currentType === 'collection'" embedded />
+
+    <template v-else>
+      <div v-if="libraryChip" class="ph-row" style="margin-top: 10px; gap: 8px">
+        <span class="ph-chip accent">
+          仅显示媒体库：{{ libraryChip }}
+          <el-icon style="cursor: pointer" @click="clearLibrary"><Close /></el-icon>
+        </span>
+      </div>
+
+      <div class="ph-row" style="margin: 14px 0 12px">
+        <span class="ph-muted" style="font-size: 12.5px">
+          共 {{ total }} 条 · 第 {{ filters.page }} / {{ totalPages }} 页
+        </span>
+        <div class="ph-spacer" />
+        <span v-if="loading" class="ph-muted" style="font-size: 12px">加载中…</span>
+      </div>
+
+      <PosterGrid :items="items" :loading="loading" @select="openDetail">
+        <template #empty>
+          <div class="ph-card">
+            <EmptyState
+              :title="hasFilters ? '没有匹配的影视' : '还没有影视数据'"
+              :description="hasFilters ? '换一个关键词或清除筛选条件试试。' : '先添加媒体服务器并同步，媒体库内容会出现在这里。'"
+              :icon="Film"
+            >
+              <template #actions>
+                <el-button v-if="hasFilters" @click="resetFilters">清除筛选</el-button>
+                <el-button v-else type="primary" @click="$router.push('/libraries')">去添加媒体服务器</el-button>
+              </template>
+            </EmptyState>
+          </div>
+        </template>
+      </PosterGrid>
+
+      <div v-if="total > 0" class="pager" :style="isMobile ? 'justify-content:center' : ''">
+        <el-pagination
+          v-model:current-page="filters.page"
+          :page-size="filters.pageSize"
+          :total="total"
+          :page-sizes="[24, 48, 96, 120]"
+          :layout="isMobile ? 'prev, pager, next' : 'sizes, prev, pager, next, jumper'"
+          :small="isMobile"
+          background
+          @current-change="applyFilter"
+          @size-change="onSizeChange"
+        />
+      </div>
+    </template>
   </div>
 </template>
 
@@ -112,6 +119,7 @@ import { Close, Film, Monitor, Refresh, Search } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import PosterGrid from '../components/PosterGrid.vue';
 import EmptyState from '../components/EmptyState.vue';
+import CollectionsView from './CollectionsView.vue';
 import { api } from '../api/index.js';
 import { useIsMobile } from '../composables/useViewport.js';
 
@@ -123,6 +131,7 @@ const tabs = [
   { key: '', label: '全部' },
   { key: 'movie', label: '电影' },
   { key: 'series', label: '电视剧' },
+  { key: 'collection', label: '电影合集' },
 ];
 
 const filters = reactive({
@@ -150,10 +159,12 @@ const currentType = computed(() => filters.type);
 const pageTitle = computed(() => {
   if (filters.type === 'movie') return '电影';
   if (filters.type === 'series') return '电视剧';
+  if (filters.type === 'collection') return '电影合集';
   return '影视库';
 });
 
 const pageDesc = computed(() => {
+  if (filters.type === 'collection') return '按 TMDB 合集归类，看看哪些系列还没收全。';
   if (filters.libraryId) return '按媒体库筛选的影视内容，数据来自媒体服务器同步结果。';
   return '电影与电视剧统一管理，元数据在多个服务器间共享，入库情况按服务器独立统计。';
 });
@@ -164,7 +175,7 @@ const hasFilters = computed(() =>
 
 function readQuery() {
   const query = route.query;
-  filters.type = ['movie', 'series'].includes(query.type) ? query.type : '';
+  filters.type = ['movie', 'series', 'collection'].includes(query.type) ? query.type : '';
   filters.q = query.q ? String(query.q) : '';
   filters.year = query.year ? String(query.year) : '';
   filters.serverId = query.serverId ? String(query.serverId) : '';
@@ -190,6 +201,11 @@ function pushQuery() {
 }
 
 async function fetchData() {
+  // 合集 tab 由内嵌面板自己取数，跳过媒体列表请求
+  if (filters.type === 'collection') {
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   try {
     const params = {
@@ -252,7 +268,7 @@ function switchType(type) {
   filters.type = type;
   filters.page = 1;
   filters.year = '';
-  if (type === 'movie') filters.completeness = '';
+  if (type === 'movie' || type === 'collection') filters.completeness = '';
   applyFilter();
 }
 

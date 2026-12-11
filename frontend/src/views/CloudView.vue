@@ -87,7 +87,7 @@
         </div>
       </div>
 
-      <!-- 第二步：填凭据与路径 -->
+      <!-- 第二步：先填 Cookie 并链接，再从网盘选择/新建转存目录 -->
       <div v-else class="account-form">
         <div class="form-item">
           <div class="form-label">账号备注</div>
@@ -98,22 +98,94 @@
           <el-input
             v-model="form.credential"
             type="textarea"
-            :rows="4"
+            :rows="3"
             :placeholder="selectedProvider.credentialHint || '粘贴完整 Cookie'"
+            @input="onCredentialChange"
           />
           <div class="form-hint">凭据使用本地密钥加密存储，日志中不会出现原文。</div>
         </div>
+
+        <div class="link-row">
+          <el-button
+            type="primary"
+            plain
+            :loading="connecting"
+            :disabled="!form.credential.trim() || !selectedProvider.capabilities?.listDir"
+            @click="connectAccount"
+          >
+            <el-icon><Link /></el-icon>
+            <span>链接</span>
+          </el-button>
+          <span v-if="connect.linked" class="link-ok">
+            <el-icon><CircleCheck /></el-icon>
+            已连接：{{ connect.account.nickname || selectedProvider.label }}
+            <template v-if="connect.account.quotaTotal">
+              · {{ formatBytes(connect.account.quotaUsed || 0) }} / {{ formatBytes(connect.account.quotaTotal) }}
+            </template>
+          </span>
+          <span v-else class="form-hint">
+            填入 Cookie 后点「链接」验证登录态并读取网盘目录；也可直接在下方手填路径。
+          </span>
+        </div>
+
+        <!-- 目录浏览器：可选已有文件夹，或新建文件夹 -->
+        <div v-if="connect.linked" class="dir-picker">
+          <div class="picker-head">
+            <span class="picker-title">选择转存目录</span>
+            <span class="ph-spacer" />
+            <el-input
+              v-model="connect.newFolderName"
+              size="small"
+              placeholder="新建文件夹名称"
+              style="width: 150px"
+              @keyup.enter="createFolder"
+            />
+            <el-button size="small" :loading="connect.creating" @click="createFolder">新建</el-button>
+          </div>
+          <div class="picker-crumb">
+            <button type="button" class="crumb" @click="goToCrumb(-1)">根目录</button>
+            <template v-for="(node, index) in connect.crumbs" :key="node.fid">
+              <span class="sep">/</span>
+              <button type="button" class="crumb" @click="goToCrumb(index)">{{ node.name }}</button>
+            </template>
+          </div>
+          <div v-if="connect.loadingDir" class="ph-muted picker-empty">加载中…</div>
+          <div v-else-if="!connect.items.length" class="ph-muted picker-empty">该目录下没有子文件夹，可直接「设为路径」或新建一个。</div>
+          <div v-else class="picker-list">
+            <div v-for="item in connect.items" :key="item.fid" class="picker-item">
+              <button type="button" class="dir-name" @click="enterDir(item)">
+                <el-icon><Folder /></el-icon>
+                <span>{{ item.name }}</span>
+              </button>
+              <el-button size="small" link type="primary" @click="setPath('moviePath', item.name)">选为电影</el-button>
+              <el-button size="small" link type="primary" @click="setPath('tvPath', item.name)">选为剧集</el-button>
+            </div>
+          </div>
+          <div class="picker-current">
+            <span>当前目录：<code>{{ currentPickerPath }}</code></span>
+            <span class="ph-spacer" />
+            <el-button size="small" link @click="setPath('moviePath')">设为电影路径</el-button>
+            <el-button size="small" link @click="setPath('tvPath')">设为剧集路径</el-button>
+          </div>
+        </div>
+
         <div class="form-row">
           <div class="form-item">
-            <div class="form-label">电影转存路径</div>
+            <div class="form-label">
+              电影转存路径
+              <el-button v-if="form.moviePath" link size="small" @click="form.moviePath = ''">清空</el-button>
+            </div>
             <el-input v-model="form.moviePath" placeholder="/PanHub/电影" />
           </div>
           <div class="form-item">
-            <div class="form-label">剧集转存路径</div>
+            <div class="form-label">
+              剧集转存路径
+              <el-button v-if="form.tvPath" link size="small" @click="form.tvPath = ''">清空</el-button>
+            </div>
             <el-input v-model="form.tvPath" placeholder="/PanHub/剧集" />
           </div>
         </div>
-        <div class="form-hint">留空则使用全局默认目录 {{ defaultPath }}；路径不存在会自动创建。</div>
+        <div class="form-hint">留空则使用全局默认目录 {{ defaultPath }}；路径不存在会在转存时自动创建。</div>
         <div v-if="!selectedProvider.capabilities.transfer" class="credential-warn">
           <el-icon><Warning /></el-icon>
           <span>{{ selectedProvider.label }} 的文件接口尚未接入：保存后只能管理凭据，浏览与转存会明确报错。</span>
@@ -293,8 +365,10 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   ArrowRight,
+  CircleCheck,
   Cloudy,
   Folder,
+  Link,
   Plus,
   Refresh,
   Tickets,
@@ -315,6 +389,41 @@ const addDialog = ref(false);
 const addStep = ref(1);
 const selectedProvider = ref({ label: '', credentialLabel: 'Cookie', credentialHint: '', capabilities: {} });
 const form = reactive({ name: '', credential: '', moviePath: '', tvPath: '' });
+
+// 添加流程：填 Cookie → 链接 → 用临时凭据浏览/新建目录 → 选出电影/剧集路径
+const connecting = ref(false);
+const connect = reactive({
+  linked: false,
+  account: {},
+  crumbs: [],       // [{ fid, name }]，夸克不返回父路径，前端自己维护栈
+  items: [],
+  loadingDir: false,
+  newFolderName: '',
+  creating: false,
+});
+
+const currentPickerPath = computed(() =>
+  connect.crumbs.length ? `/${connect.crumbs.map((item) => item.name).join('/')}` : '/',
+);
+
+function currentFid() {
+  return connect.crumbs.length ? connect.crumbs[connect.crumbs.length - 1].fid : '0';
+}
+
+function resetConnect() {
+  connect.linked = false;
+  connect.account = {};
+  connect.crumbs = [];
+  connect.items = [];
+  connect.newFolderName = '';
+  connect.loadingDir = false;
+  connect.creating = false;
+}
+
+// Cookie 变了就必须重新链接，避免用旧凭据的路径误导用户
+function onCredentialChange() {
+  if (connect.linked) resetConnect();
+}
 
 const editDialog = ref(false);
 const editForm = reactive({ id: null, name: '', moviePath: '', tvPath: '', credential: '' });
@@ -366,7 +475,95 @@ function openAddAccount() {
   form.credential = '';
   form.moviePath = '';
   form.tvPath = '';
+  resetConnect();
   addDialog.value = true;
+}
+
+/* ---------------- 添加流程：临时 Cookie 连接 + 目录选择/新建 ---------------- */
+
+async function connectAccount() {
+  const credential = form.credential.trim();
+  if (!credential) {
+    ElMessage.warning('请先填写 Cookie');
+    return;
+  }
+  if (!selectedProvider.value.capabilities?.listDir) {
+    ElMessage.info(`${selectedProvider.value.label} 的目录接口尚未接入，请直接手填转存路径`);
+    return;
+  }
+  connecting.value = true;
+  resetConnect();
+  try {
+    const result = await api.cloud.connectCredential({ credential, pdirFid: '0' });
+    connect.linked = true;
+    connect.account = result.account || {};
+    connect.items = result.items || [];
+    ElMessage.success('链接成功，已读取网盘根目录');
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    connecting.value = false;
+  }
+}
+
+async function loadPickerDir(pdirFid, crumbs) {
+  connect.loadingDir = true;
+  try {
+    const result = await api.cloud.browseCredential({
+      credential: form.credential.trim(),
+      pdirFid: String(pdirFid || '0'),
+      pageSize: 200,
+    });
+    connect.items = result.items || [];
+    connect.crumbs = crumbs;
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    connect.loadingDir = false;
+  }
+}
+
+function enterDir(item) {
+  loadPickerDir(item.fid, [...connect.crumbs, { fid: item.fid, name: item.name }]);
+}
+
+function goToCrumb(index) {
+  const crumbs = index < 0 ? [] : connect.crumbs.slice(0, index + 1);
+  loadPickerDir(crumbs.length ? crumbs[crumbs.length - 1].fid : '0', crumbs);
+}
+
+function buildPickerPath(extraName) {
+  const base = currentPickerPath.value;
+  if (!extraName) return base;
+  return base === '/' ? `/${extraName}` : `${base}/${extraName}`;
+}
+
+function setPath(field, extraName) {
+  form[field] = buildPickerPath(extraName);
+  ElMessage.success(`已设为${field === 'moviePath' ? '电影' : '剧集'}转存路径：${form[field]}`);
+}
+
+async function createFolder() {
+  const name = connect.newFolderName.trim();
+  if (!name) {
+    ElMessage.warning('请填写文件夹名称');
+    return;
+  }
+  connect.creating = true;
+  try {
+    await api.cloud.mkdirCredential({
+      credential: form.credential.trim(),
+      parentFid: currentFid(),
+      name,
+    });
+    ElMessage.success(`已创建文件夹「${name}」`);
+    connect.newFolderName = '';
+    await loadPickerDir(currentFid(), connect.crumbs);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    connect.creating = false;
+  }
 }
 
 function pickProvider(item) {
@@ -753,6 +950,124 @@ onMounted(async () => {
   color: var(--ph-text-3);
   margin-top: 5px;
   line-height: 1.6;
+}
+.link-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.link-row .form-hint {
+  margin-top: 0;
+  flex: 1;
+  min-width: 0;
+}
+.link-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ph-success);
+  font-weight: 600;
+}
+.dir-picker {
+  border: 1px solid var(--ph-border);
+  border-radius: 9px;
+  background: var(--ph-panel-2);
+  padding: 10px 12px;
+}
+.picker-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+.picker-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ph-text-2);
+}
+.picker-crumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+.picker-crumb .crumb {
+  border: none;
+  background: transparent;
+  color: var(--ph-accent);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.picker-crumb .crumb:hover {
+  background: var(--ph-accent-soft);
+}
+.picker-crumb .sep {
+  color: var(--ph-text-3);
+  font-size: 12px;
+}
+.picker-empty {
+  font-size: 11.5px;
+  padding: 6px 0;
+}
+.picker-list {
+  display: grid;
+  gap: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+.picker-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--ph-panel);
+}
+.dir-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: none;
+  background: transparent;
+  color: var(--ph-text);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+  padding: 4px 2px;
+}
+.dir-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dir-name:hover {
+  color: var(--ph-accent);
+}
+.picker-current {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ph-border);
+  font-size: 11.5px;
+  color: var(--ph-text-3);
+}
+.picker-current code {
+  font-family: var(--ph-mono);
+  background: var(--ph-panel-3);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--ph-text-2);
 }
 .provider-grid {
   display: grid;

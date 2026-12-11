@@ -1,80 +1,97 @@
 <template>
-  <div>
-    <div class="ph-row" style="margin-bottom: 14px">
-      <el-button text @click="$router.push('/collections')">
-        <el-icon><Back /></el-icon>
-        <span>返回合集</span>
-      </el-button>
-      <span class="ph-muted" style="font-size: 12px">合集详情</span>
-    </div>
-
-    <div v-if="loading" class="ph-card pad">
-      <el-skeleton :rows="8" animated />
+  <div class="detail-page">
+    <div v-if="loading" class="ph-card pad" style="margin: 18px 22px">
+      <el-skeleton :rows="10" animated />
     </div>
 
     <template v-else-if="detail">
-      <section class="ph-card detail-head">
-        <div class="detail-poster">
-          <img v-if="collection.posterUrl && !posterFailed" :src="collection.posterUrl" :alt="collection.name" @error="posterFailed = true" />
-          <div v-else class="poster-fallback" style="position: absolute; inset: 0">{{ collection.name.slice(0, 4) }}</div>
+      <!-- 沉浸式头部：与影视详情保持一致 -->
+      <section class="hero" :class="{ 'no-backdrop': !collection.backdropUrl }">
+        <div v-if="collection.backdropUrl" class="hero-bg" :style="{ backgroundImage: `url(${collection.backdropUrl})` }" />
+        <div class="hero-mask" />
+
+        <div class="hero-top">
+          <el-button text size="small" @click="goBack">
+            <el-icon><Back /></el-icon>
+            <span>返回合集</span>
+          </el-button>
         </div>
-        <div class="detail-info">
-          <h1 class="detail-title">{{ collection.name }}</h1>
-          <div class="detail-sub">
-            <template v-if="collection.originalName && collection.originalName !== collection.name">
-              {{ collection.originalName }} ·
-            </template>
-            电影合集 · TMDB {{ collection.tmdbCollectionId }}
+
+        <div class="hero-inner">
+          <div class="hero-poster">
+            <img v-if="collection.posterUrl && !posterFailed" :src="collection.posterUrl" :alt="collection.name" @error="posterFailed = true" />
+            <div v-else class="poster-fallback">{{ initials }}</div>
           </div>
 
-          <div class="detail-tags">
-            <span class="ph-chip accent">{{ items.length }} 部</span>
-            <span class="ph-chip success">已入库 {{ ownedCount }}</span>
-            <span v-if="missingCount" class="ph-chip danger">缺 {{ missingCount }} 部</span>
-            <a
-              class="ph-chip link-chip"
-              :href="`https://www.themoviedb.org/collection/${collection.tmdbCollectionId}`"
-              target="_blank"
-              rel="noopener"
-            >
-              TMDB 页面
-            </a>
-          </div>
-
-          <p v-if="collection.overview" class="detail-overview">{{ collection.overview }}</p>
-
-          <div class="progress-wrap">
-            <div class="progress-bar">
-              <div class="progress-fill" :style="{ width: `${completeness}%` }" />
+          <div class="hero-main">
+            <div class="hero-tags">
+              <span class="hero-chip solid">电影合集</span>
+              <span class="hero-chip">{{ items.length }} 部</span>
+              <span class="hero-chip ok">已入库 {{ ownedCount }}</span>
+              <span v-if="missingCount" class="hero-chip danger">缺 {{ missingCount }} 部</span>
+              <a
+                class="hero-chip link-chip"
+                :href="`https://www.themoviedb.org/collection/${collection.tmdbCollectionId}`"
+                target="_blank"
+                rel="noopener"
+              >TMDB {{ collection.tmdbCollectionId }}</a>
             </div>
-            <span class="ph-muted" style="font-size: 12px">收集进度 {{ completeness }}%</span>
+
+            <h1 class="hero-title">{{ collection.name }}</h1>
+            <div v-if="collection.originalName && collection.originalName !== collection.name" class="hero-original">
+              {{ collection.originalName }}
+            </div>
+
+            <div class="hero-meta">
+              <span>收集进度 {{ completeness }}%</span>
+              <span class="dot-item">{{ ownedCount }} / {{ items.length }} 部已入库</span>
+              <span v-if="collection.itemCount" class="dot-item">TMDB 收录 {{ collection.itemCount }} 部</span>
+            </div>
+
+            <p v-if="collection.overview" class="hero-tagline overview-text">{{ collection.overview }}</p>
+
+            <div class="hero-actions">
+              <el-button type="primary" size="large" :loading="refreshing" @click="refreshOne">
+                <el-icon><Refresh /></el-icon>
+                <span>从 TMDB 刷新成员</span>
+              </el-button>
+              <a
+                class="tmdb-link"
+                :href="`https://www.themoviedb.org/collection/${collection.tmdbCollectionId}`"
+                target="_blank"
+                rel="noopener"
+              >
+                <el-button size="large">
+                  <el-icon><Link /></el-icon>
+                  <span>TMDB 页面</span>
+                </el-button>
+              </a>
+            </div>
+
+            <div class="progress-wrap">
+              <div class="progress-bar">
+                <div class="progress-fill" :style="{ width: `${completeness}%` }" />
+              </div>
+              <span class="ph-muted" style="font-size: 12px">{{ completeness }}%</span>
+            </div>
           </div>
         </div>
       </section>
 
-      <section class="ph-card" style="margin-top: 18px">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><Film /></el-icon>
-            合集成员
-          </span>
-          <div class="ph-row" style="gap: 8px">
+      <div class="body-grid">
+        <section class="main-col">
+          <div class="section-head">
+            <div class="section-title">合集成员</div>
             <el-radio-group v-model="filter" size="small">
               <el-radio-button value="all">全部</el-radio-button>
               <el-radio-button value="missing">缺失</el-radio-button>
               <el-radio-button value="owned">已入库</el-radio-button>
             </el-radio-group>
-            <el-button size="small" :loading="refreshing" @click="refreshOne">
-              <el-icon><Refresh /></el-icon>
-              <span>从 TMDB 刷新</span>
-            </el-button>
           </div>
-        </div>
-        <div class="ph-card-body">
-          <div v-if="!items.length" class="ph-muted">
-            该合集还没有成员数据。点「从 TMDB 刷新」拉取完整成员列表。
+          <div v-if="!items.length" class="ph-muted empty-hint">
+            该合集还没有成员数据。点「从 TMDB 刷新成员」拉取完整成员列表。
           </div>
-          <div v-else-if="!visibleItems.length" class="ph-muted">
+          <div v-else-if="!visibleItems.length" class="ph-muted empty-hint">
             当前筛选下没有影片。
           </div>
           <div v-else class="member-grid">
@@ -104,9 +121,11 @@
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </template>
+
+    <EmptyState v-else title="合集不存在" description="找不到该合集，可能已被删除。" style="margin: 18px 22px" />
   </div>
 </template>
 
@@ -114,7 +133,8 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Back, Film, Refresh } from '@element-plus/icons-vue';
+import { Back, Link, Refresh } from '@element-plus/icons-vue';
+import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 
 const route = useRoute();
@@ -133,19 +153,28 @@ const completeness = computed(() => {
   if (!items.value.length) return 0;
   return Math.round((ownedCount.value / items.value.length) * 100);
 });
+const initials = computed(() => String(collection.value.name || '?').replace(/\s+/g, '').slice(0, 4));
 const visibleItems = computed(() => {
   if (filter.value === 'missing') return items.value.filter((item) => !item.owned);
   if (filter.value === 'owned') return items.value.filter((item) => item.owned);
   return items.value;
 });
 
+function goBack() {
+  router.push('/media?type=collection');
+}
+
 function openItem(item) {
   if (item.mediaItemId) {
     router.push(`/media/${item.mediaItemId}`);
     return;
   }
-  // 缺失影片：带上标题跳到资源搜索，便于直接添加
-  router.push({ path: '/search', query: { q: item.title || '', tmdbId: item.tmdbMovieId } });
+  // 缺失影片：带上 TMDB ID 直达在线详情，便于直接添加入库
+  if (item.tmdbMovieId) {
+    router.push(`/discover/movie/${item.tmdbMovieId}`);
+    return;
+  }
+  router.push({ path: '/online', query: { q: item.title || '' } });
 }
 
 async function load() {
@@ -178,15 +207,166 @@ watch(() => route.params.id, load);
 </script>
 
 <style scoped>
+.detail-page {
+  margin: -18px -22px 0;
+}
+.hero {
+  position: relative;
+  min-height: 400px;
+  padding: 14px 22px 22px;
+  overflow: hidden;
+  border-radius: 0 0 18px 18px;
+}
+.hero.no-backdrop {
+  background: var(--ph-panel-2);
+}
+.hero-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 22%;
+  transform: scale(1.04);
+  filter: blur(1px) saturate(1.05);
+}
+.hero-mask {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.86) 46%, var(--ph-bg) 100%);
+}
+:global(html.dark) .hero-mask {
+  background: linear-gradient(180deg, rgba(8, 11, 18, 0.5) 0%, rgba(10, 13, 20, 0.86) 46%, var(--ph-bg) 100%);
+}
+.hero-top {
+  position: relative;
+  margin-bottom: 6px;
+}
+.hero-inner {
+  position: relative;
+  display: flex;
+  gap: 24px;
+  align-items: flex-end;
+  max-width: 1500px;
+}
+.hero-poster {
+  position: relative;
+  width: 196px;
+  flex: 0 0 auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--ph-panel-3);
+  box-shadow: 0 10px 30px rgba(16, 22, 36, 0.22);
+}
+.hero-poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.poster-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--ph-text-3);
+}
+.hero-main {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 4px;
+}
+.hero-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.hero-chip {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--ph-text-2);
+  border: 1px solid var(--ph-border);
+  backdrop-filter: blur(6px);
+}
+:global(html.dark) .hero-chip {
+  background: rgba(28, 33, 45, 0.8);
+}
+.hero-chip.solid {
+  background: var(--ph-accent);
+  color: #fff;
+  border-color: transparent;
+}
+.hero-chip.ok {
+  background: var(--ph-success-soft);
+  color: var(--ph-success);
+  border-color: transparent;
+}
+.hero-chip.danger {
+  background: var(--ph-danger-soft);
+  color: var(--ph-danger);
+  border-color: transparent;
+}
+.link-chip {
+  text-decoration: none;
+  color: var(--ph-accent);
+}
+.hero-title {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.2;
+  margin: 0 0 4px;
+  letter-spacing: -0.5px;
+}
+.hero-original {
+  font-size: 13.5px;
+  color: var(--ph-text-3);
+  margin-bottom: 8px;
+}
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ph-text-2);
+  margin-bottom: 10px;
+}
+.hero-meta .dot-item::before {
+  content: '·';
+  margin-right: 10px;
+  color: var(--ph-text-3);
+}
+.hero-tagline {
+  font-size: 13px;
+  line-height: 1.85;
+  color: var(--ph-text);
+  margin: 0 0 16px;
+  opacity: 0.86;
+  max-width: 820px;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.tmdb-link {
+  text-decoration: none;
+}
 .progress-wrap {
-  margin-top: 14px;
+  margin-top: 16px;
   display: flex;
   align-items: center;
   gap: 10px;
+  max-width: 420px;
 }
 .progress-bar {
   flex: 1;
-  max-width: 320px;
   height: 6px;
   border-radius: 3px;
   background: var(--ph-border);
@@ -198,9 +378,26 @@ watch(() => route.params.id, load);
   border-radius: 3px;
   transition: width 0.3s ease;
 }
-.link-chip {
-  text-decoration: none;
-  color: var(--ph-accent);
+.body-grid {
+  padding: 22px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.section-title {
+  font-size: 14px;
+  font-weight: 700;
+  padding-left: 9px;
+  border-left: 3px solid var(--ph-accent);
+  margin-right: auto;
+}
+.empty-hint {
+  font-size: 12.5px;
+  padding: 8px 0;
 }
 .member-grid {
   display: grid;
@@ -272,5 +469,17 @@ watch(() => route.params.id, load);
   font-size: 11px;
   color: var(--ph-text-3);
   margin-top: 3px;
+}
+@media (max-width: 640px) {
+  .hero-inner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .hero-poster {
+    width: 140px;
+  }
+  .hero-title {
+    font-size: 26px;
+  }
 }
 </style>

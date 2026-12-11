@@ -24,58 +24,94 @@
         <el-button type="primary" size="large" :loading="searching" @click="runSearch">搜索</el-button>
       </div>
 
-      <div class="filter-row">
+      <div class="source-row">
         <el-radio-group v-model="filters.source" size="small" @change="onSourceChange">
           <el-radio-button value="tmdb">TMDB</el-radio-button>
           <el-radio-button value="douban">豆瓣</el-radio-button>
         </el-radio-group>
-
-        <el-radio-group v-model="filters.type" size="small" @change="reload">
-          <el-radio-button value="movie">电影</el-radio-button>
-          <el-radio-button value="tv">剧集</el-radio-button>
-        </el-radio-group>
-
-        <el-select
-          v-if="filters.source === 'tmdb'"
-          v-model="filters.category"
-          size="small"
-          style="width: 130px"
-          @change="reload"
-        >
-          <el-option v-for="item in categories" :key="item.value" :label="item.label" :value="item.value" />
-        </el-select>
-
-        <el-select
-          v-else
-          v-model="filters.tag"
-          size="small"
-          style="width: 130px"
-          filterable
-          allow-create
-          @change="reload"
-        >
-          <el-option v-for="tag in doubanTags" :key="tag" :label="tag" :value="tag" />
-        </el-select>
-
-        <template v-if="filters.source === 'tmdb'">
-          <el-select v-model="filters.region" size="small" placeholder="地区" clearable style="width: 120px" @change="reload">
-            <el-option v-for="item in options.regions || []" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
-          <el-select v-model="filters.year" size="small" placeholder="年份" clearable style="width: 110px" @change="reload">
-            <el-option v-for="year in yearOptions" :key="year" :label="String(year)" :value="year" />
-          </el-select>
-          <el-select v-model="filters.sort" size="small" style="width: 130px" @change="reload">
-            <el-option v-for="item in options.sorts || []" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
-          <el-button size="small" text @click="resetFilters">重置</el-button>
-        </template>
-
         <span class="ph-spacer" />
-        <span class="ph-muted" style="font-size: 12px">
+        <span class="ph-muted source-hint">
           <template v-if="searchMode">搜索结果 {{ items.length }} 条</template>
-          <template v-else-if="filters.source === 'douban'">豆瓣热门 · 仅作发现，点击跳豆瓣</template>
+          <template v-else-if="filters.source === 'douban'">豆瓣热门 · 仅作发现，点击跳豆瓣 · 一次只应用一个标签</template>
           <template v-else>共 {{ total }} 条</template>
         </span>
+        <el-button size="small" text @click="resetFilters">重置</el-button>
+      </div>
+
+      <!-- 标签式分类：类型 / 排序 / 风格 / 地区 / 年代 -->
+      <div class="tag-rows">
+        <div class="tag-row">
+          <span class="tag-label">类型</span>
+          <div class="tag-items">
+            <button
+              v-for="item in typeOptions"
+              :key="item.value"
+              type="button"
+              class="tag-chip"
+              :class="{ 'is-active': filters.type === item.value }"
+              @click="switchType(item.value)"
+            >{{ item.label }}</button>
+          </div>
+        </div>
+
+        <div v-if="filters.source === 'tmdb'" class="tag-row">
+          <span class="tag-label">排序</span>
+          <div class="tag-items">
+            <button
+              v-for="item in sortOptions"
+              :key="item.value"
+              type="button"
+              class="tag-chip"
+              :class="{ 'is-active': filters.sort === item.value }"
+              @click="pickSort(item.value)"
+            >{{ item.label }}</button>
+          </div>
+        </div>
+
+        <div class="tag-row">
+          <span class="tag-label">风格</span>
+          <div class="tag-items">
+            <button type="button" class="tag-chip" :class="{ 'is-active': isAllActive('genre') }" @click="pickTag('genre', null)">全部</button>
+            <button
+              v-for="item in genreOptions"
+              :key="item.value"
+              type="button"
+              class="tag-chip"
+              :class="{ 'is-active': isTagActive('genre', item) }"
+              @click="pickTag('genre', item)"
+            >{{ item.label }}</button>
+          </div>
+        </div>
+
+        <div class="tag-row">
+          <span class="tag-label">地区</span>
+          <div class="tag-items">
+            <button type="button" class="tag-chip" :class="{ 'is-active': isAllActive('region') }" @click="pickTag('region', null)">全部</button>
+            <button
+              v-for="item in regionOptions"
+              :key="item.value"
+              type="button"
+              class="tag-chip"
+              :class="{ 'is-active': isTagActive('region', item) }"
+              @click="pickTag('region', item)"
+            >{{ item.label }}</button>
+          </div>
+        </div>
+
+        <div class="tag-row">
+          <span class="tag-label">年代</span>
+          <div class="tag-items">
+            <button type="button" class="tag-chip" :class="{ 'is-active': isAllActive('decade') }" @click="pickTag('decade', null)">全部</button>
+            <button
+              v-for="item in decadeOptions"
+              :key="item.value"
+              type="button"
+              class="tag-chip"
+              :class="{ 'is-active': isTagActive('decade', item) }"
+              @click="pickTag('decade', item)"
+            >{{ item.label }}</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -171,21 +207,47 @@ const options = ref({});
 const filters = reactive({
   source: 'tmdb',
   type: 'movie',
-  category: 'trending',
-  tag: '热门',
-  region: '',
-  year: '',
   sort: 'popularity.desc',
+  genre: '',
+  region: '',
+  decade: '',
+  tag: '',
   page: 1,
 });
 
-const categories = computed(() => options.value.tmdb?.[filters.type] || []);
-const doubanTags = computed(() => options.value.douban?.[filters.type] || ['热门']);
+const typeOptions = computed(() => options.value.types || [
+  { value: 'movie', label: '电影' },
+  { value: 'tv', label: '电视剧' },
+]);
+const sortOptions = computed(() => options.value.sorts || []);
+const decadeOptions = computed(() => options.value.decades || []);
+const regionOptions = computed(() => options.value.regions || []);
 
-const yearOptions = computed(() => {
-  const current = new Date().getFullYear();
-  return Array.from({ length: 26 }, (_, index) => current + 1 - index);
+// TMDB 用真实 genre id；豆瓣只支持中文 tag，用完整标签清单
+const genreOptions = computed(() => {
+  if (filters.source === 'douban') {
+    return (options.value.doubanGenres || []).map((tag) => ({ value: tag, label: tag, tag }));
+  }
+  return options.value.genres?.[filters.type] || [];
 });
+
+// 豆瓣三个标签维度共用一个 tag（接口只支持单 tag），TMDB 各维度独立
+const isDouban = computed(() => filters.source === 'douban');
+const currentTag = computed(() => filters.tag || '');
+
+function isAllActive(dim) {
+  if (isDouban.value) return !currentTag.value;
+  return !filters[dim];
+}
+
+function isTagActive(dim, item) {
+  if (!item) return false;
+  if (isDouban.value) {
+    const tag = item.tag || item.label;
+    return Boolean(currentTag.value) && currentTag.value === tag;
+  }
+  return filters[dim] === item.value;
+}
 
 async function loadOptions() {
   try {
@@ -195,22 +257,25 @@ async function loadOptions() {
   }
 }
 
+function feedParams() {
+  const params = { source: filters.source, type: filters.type, page: filters.page, pageSize: 20 };
+  if (filters.source === 'tmdb') {
+    if (filters.sort) params.sort = filters.sort;
+    if (filters.genre) params.genre = filters.genre;
+    if (filters.region) params.region = filters.region;
+    if (filters.decade) params.decade = filters.decade;
+  } else {
+    params.tag = filters.tag || '热门';
+  }
+  return params;
+}
+
 async function load() {
   if (searchMode.value) return;
   loading.value = true;
   errorMessage.value = '';
   try {
-    const result = await api.discover.feed({
-      source: filters.source,
-      type: filters.type,
-      category: filters.category,
-      tag: filters.tag,
-      region: filters.region || undefined,
-      year: filters.year || undefined,
-      sort: filters.sort || undefined,
-      page: filters.page,
-      pageSize: 20,
-    });
+    const result = await api.discover.feed(feedParams());
     items.value = result.items || [];
     total.value = result.total || items.value.length;
     totalPages.value = result.totalPages || 1;
@@ -263,18 +328,50 @@ function reload() {
   load();
 }
 
+function switchType(value) {
+  filters.type = value;
+  // 切类型后 genre id 属于另一套体系，清空避免串味
+  filters.genre = '';
+  filters.tag = '';
+  reload();
+}
+
+function pickSort(value) {
+  filters.sort = value;
+  reload();
+}
+
+function pickTag(dim, item) {
+  if (isDouban.value) {
+    // 豆瓣只支持单个 tag：点任一风格/地区/年代都落到同一个 tag，再点一次取消
+    const tag = item?.tag || item?.label || '';
+    filters.tag = tag && currentTag.value !== tag ? tag : '';
+    filters.genre = '';
+    filters.region = '';
+    filters.decade = '';
+  } else {
+    const value = item?.value || '';
+    filters[dim] = filters[dim] === value ? '' : value;
+  }
+  reload();
+}
+
 function onSourceChange() {
   filters.page = 1;
-  filters.category = 'trending';
-  filters.tag = '热门';
+  filters.sort = 'popularity.desc';
+  filters.genre = '';
+  filters.region = '';
+  filters.decade = '';
+  filters.tag = '';
   load();
 }
 
 function resetFilters() {
-  filters.region = '';
-  filters.year = '';
   filters.sort = 'popularity.desc';
-  filters.category = 'trending';
+  filters.genre = '';
+  filters.region = '';
+  filters.decade = '';
+  filters.tag = '';
   reload();
 }
 
@@ -314,11 +411,63 @@ onMounted(async () => {
 .search-row .el-input {
   flex: 1;
 }
-.filter-row {
+.source-row {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+.source-hint {
+  font-size: 12px;
+}
+.tag-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--ph-border);
+}
+.tag-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.tag-label {
+  flex: 0 0 42px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ph-text-3);
+  line-height: 24px;
+  text-align: justify;
+  text-align-last: justify;
+}
+.tag-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 4px;
+  flex: 1;
+  min-width: 0;
+}
+.tag-chip {
+  border: none;
+  background: transparent;
+  color: var(--ph-text-2);
+  font-size: 12px;
+  line-height: 1;
+  padding: 6px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.tag-chip:hover {
+  color: var(--ph-accent);
+  background: var(--ph-accent-soft);
+}
+.tag-chip.is-active {
+  color: #fff;
+  background: var(--ph-accent);
+  font-weight: 600;
 }
 .error-block {
   display: flex;
@@ -424,6 +573,9 @@ onMounted(async () => {
 @media (max-width: 640px) {
   .search-row {
     flex-direction: column;
+  }
+  .tag-label {
+    flex-basis: 36px;
   }
 }
 </style>

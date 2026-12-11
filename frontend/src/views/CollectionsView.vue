@@ -1,17 +1,39 @@
 <template>
   <div>
-    <PageHeader title="电影合集" description="按 TMDB 合集归类，一眼看出哪些系列还没收全。">
+    <PageHeader v-if="!embedded" title="电影合集" description="按 TMDB 合集归类，一眼看出哪些系列还没收全。">
       <template #actions>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon>
           <span>刷新</span>
         </el-button>
+        <el-button :loading="syncing" @click="syncFromLibrary">
+          <el-icon><MagicStick /></el-icon>
+          <span>从本地电影补齐</span>
+        </el-button>
         <el-button type="primary" :loading="refreshing" @click="refreshAll">
           <el-icon><Download /></el-icon>
-          <span>从 TMDB 拉取全部合集</span>
+          <span>拉取合集成员</span>
         </el-button>
       </template>
     </PageHeader>
+
+    <!-- 嵌入影视库 tab 时自带一行操作按钮 -->
+    <div v-else class="embedded-actions">
+      <span class="ph-muted" style="font-size: 12.5px">按 TMDB 合集归类，看看哪些系列还没收全。</span>
+      <span class="ph-spacer" />
+      <el-button size="small" :loading="loading" :icon="Refresh" @click="load">刷新</el-button>
+      <el-button size="small" :loading="syncing" :icon="MagicStick" @click="syncFromLibrary">从本地电影补齐</el-button>
+      <el-button size="small" type="primary" :loading="refreshing" :icon="Download" @click="refreshAll">拉取合集成员</el-button>
+    </div>
+
+    <!-- 存量合集未出现的原因说明 + 一键补齐 -->
+    <div class="hint-bar">
+      <el-icon><InfoFilled /></el-icon>
+      <div class="hint-text">
+        <b>合集没显示？</b> 合集归属来自 TMDB 元数据扫描，而扫描默认跳过近期已同步的电影——升级前就同步完的存量电影不会被回填。
+        点「从本地电影补齐」会逐部检查它们的 TMDB 合集归属并拉取成员；之后再「拉取合集成员」保持最新。
+      </div>
+    </div>
 
     <div class="stat-row">
       <StatCard label="合集数" :value="stats.collections" :icon="Grid" />
@@ -79,7 +101,7 @@
     <EmptyState
       v-else
       title="还没有合集数据"
-      description="合集来自 TMDB 的电影系列信息。先完成一次 TMDB 元数据匹配，或点右上角从 TMDB 拉取合集。"
+      description="合集来自 TMDB 的电影系列信息。点「从本地电影补齐」扫描已入库电影的合集归属，或「拉取合集成员」刷新已有合集。"
     />
 
     <div v-if="totalPages > 1" class="ph-row" style="justify-content: center; margin-top: 20px">
@@ -95,16 +117,24 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { CircleCheck, Download, Film, Grid, Refresh, Search, WarningFilled } from '@element-plus/icons-vue';
+import {
+  CircleCheck, Download, Film, Grid, InfoFilled, MagicStick, Refresh, Search, WarningFilled,
+} from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 
+defineProps({
+  /** 作为影视库 tab 内嵌时隐藏页面标题，改用一行紧凑操作按钮 */
+  embedded: { type: Boolean, default: false },
+});
+
 const loading = ref(true);
 const refreshing = ref(false);
+const syncing = ref(false);
 const items = ref([]);
 const total = ref(0);
 const totalPages = ref(1);
@@ -139,7 +169,7 @@ async function refreshAll() {
   refreshing.value = true;
   try {
     const result = await api.movieCollections.refreshAll();
-    ElMessage.success(result.deduplicated ? '已有合集刷新任务在排队' : '已排队从 TMDB 拉取合集，完成后自动刷新');
+    ElMessage.success(result.deduplicated ? '已有合集刷新任务在排队' : '已排队拉取合集成员，完成后自动刷新');
     setTimeout(load, 3000);
   } catch (error) {
     ElMessage.error(error.message);
@@ -148,10 +178,55 @@ async function refreshAll() {
   }
 }
 
+async function syncFromLibrary() {
+  syncing.value = true;
+  try {
+    const result = await api.movieCollections.syncFromLibrary();
+    ElMessage.success(
+      result.deduplicated
+        ? '已有补齐任务在排队，可在任务中心查看进度'
+        : '已开始扫描本地电影并补齐合集归属，可在任务中心查看进度',
+    );
+    setTimeout(load, 4000);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    syncing.value = false;
+  }
+}
+
 onMounted(load);
 </script>
 
 <style scoped>
+.embedded-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.hint-bar {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 10px 13px;
+  margin-bottom: 14px;
+  border: 1px dashed var(--ph-accent);
+  border-radius: 9px;
+  background: var(--ph-accent-soft);
+  color: var(--ph-text-2);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.hint-bar .el-icon {
+  color: var(--ph-accent);
+  margin-top: 2px;
+  flex: none;
+}
+.hint-text b {
+  color: var(--ph-text);
+}
 .stat-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));

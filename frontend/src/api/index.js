@@ -30,6 +30,8 @@ export const api = {
     detail: (id) => http.get(`/movie-collections/${id}`),
     refreshOne: (id) => http.post(`/movie-collections/${id}/refresh`),
     refreshAll: () => http.post('/movie-collections/refresh'),
+    /** 扫描本地电影补齐合集归属 + 拉取成员（修复存量合集不显示） */
+    syncFromLibrary: (force = false) => http.post('/movie-collections/sync', { force }),
   },
 
   media: {
@@ -91,6 +93,10 @@ export const api = {
     test: (payload = {}) => http.post('/cloud/accounts/test', payload),
     browse: (params) => http.get('/cloud/browse', { params }),
     mkdir: (path) => http.post('/cloud/mkdir', { path }),
+    /** 添加账号流程：用未保存的临时 Cookie 连接/列目录/新建文件夹 */
+    connectCredential: (payload) => http.post('/cloud/connect', payload),
+    browseCredential: (payload) => http.post('/cloud/browse-credential', payload),
+    mkdirCredential: (payload) => http.post('/cloud/mkdir-credential', payload),
   },
 
   transfers: {

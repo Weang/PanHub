@@ -145,7 +145,7 @@
               <el-icon><VideoCamera /></el-icon>
               <span>电视剧</span>
             </router-link>
-            <router-link to="/collections" class="entry-chip">
+            <router-link :to="{ path: '/media', query: { type: 'collection' } }" class="entry-chip">
               <el-icon><Collection /></el-icon>
               <span>电影合集</span>
             </router-link>
