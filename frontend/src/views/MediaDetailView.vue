@@ -18,7 +18,7 @@
           <div class="hero-main">
             <div class="hero-tags">
               <span class="hero-chip solid">{{ isSeries ? '剧集' : '电影' }}</span>
-              <span v-if="local" class="hero-chip ok">已入库</span>
+              <span v-if="inLibrary" class="hero-chip ok">已入库</span>
               <span v-else class="hero-chip warn">未入库</span>
               <span v-if="isSeries && local?.missingEpisodeCount" class="hero-chip danger">
                 缺 {{ local.missingEpisodeCount }} 集
@@ -422,8 +422,12 @@ const isSeries = computed(() =>
     ? route.params.type === 'series' || detail.value?.item?.type === 'series'
     : detail.value?.item?.type === 'series',
 );
-const local = computed(() => (detail.value?.item ? detail.value.item : null));
-/** 是否真的在库：条目存在且服务器上有文件（0 文件视为未入库） */
+// 本地条目：TMDB 模式会构造 id:null 的占位 item，必须按真实本地 ID 判断，否则一律误显示「已入库」
+const local = computed(() => {
+  const item = detail.value?.item;
+  return item && item.id ? item : null;
+});
+/** 是否真的在库：本地条目存在且服务器上有文件（0 文件视为未入库） */
 const inLibrary = computed(() => Boolean(local.value) && Number(detail.value?.fileCount || 0) > 0);
 
 // 未完结（连载中）：TMDB status 或 inProduction/下一集播出日期标志

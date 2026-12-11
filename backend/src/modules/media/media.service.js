@@ -7,7 +7,7 @@ import { Errors } from '../../utils/errors.js';
  * 媒体服务器网页版条目页 URL（供详情页「播放」按钮跳转）。
  * 优先用外网播放地址 playHost，否则用配置的 baseUrl；无条目 ID 时回退到服务器首页。
  */
-function webPlayUrl(server, externalItemId) {
+function webPlayUrl(server, externalItemId, kind = 'movie') {
   if (!server) return null;
   const host = String(server.play_host || server.base_url || '').trim().replace(/\/+$/, '');
   if (!host) return null;
@@ -16,7 +16,8 @@ function webPlayUrl(server, externalItemId) {
   const type = String(server.type || '').toLowerCase();
   if (type === 'jellyfin') return `${host}/web/#/details?id=${id}`;
   if (type === 'emby') return `${host}/web/index.html#!/item?id=${id}&serverId=${server.id}`;
-  // 飞牛影视及其它：跳服务器首页（具体条目播放路径随版本变化，不猜测）
+  // 飞牛影视网页版条目页：/v/movie/<id> 或 /v/series/<id>
+  if (type === 'fnos') return `${host}/v/${kind === 'series' ? 'series' : 'movie'}/${id}`;
   return host;
 }
 
@@ -125,7 +126,7 @@ export function getMediaDetail(id) {
         serverName: file.serverName,
         serverType: file.serverType,
         libraryName: file.libraryName,
-        webUrl: webPlayUrl(server, file.externalItemId),
+        webUrl: webPlayUrl(server, file.externalItemId, item.type),
         files: [],
       });
     }

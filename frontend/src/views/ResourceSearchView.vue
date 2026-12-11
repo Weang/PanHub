@@ -1,28 +1,23 @@
 <template>
   <div>
-    <PageHeader
-      title="搜索"
-      description="搜索影视条目查看在库情况，或搜索 PanSou 网盘资源、查看文件并一键转存。"
-    >
+    <PageHeader title="搜索">
       <template #actions>
+        <el-button size="small" :icon="Setting" @click="openSearchConfig">搜索配置</el-button>
         <router-link to="/cloud">
           <el-button size="small">网盘与转存</el-button>
-        </router-link>
-        <router-link to="/settings">
-          <el-button size="small" :icon="Setting">设置</el-button>
         </router-link>
       </template>
     </PageHeader>
 
-    <!-- 搜索模式切换：影视 / PanSou 资源 -->
+    <!-- 搜索模式切换：影视 / 资源 -->
     <div class="mode-tabs">
       <button type="button" class="mode-tab" :class="{ 'is-active': mode === 'title' }" @click="switchMode('title')">
         <span class="mode-mark">影</span>
-        <span class="mode-text"><b>搜索影视</b><small>TMDB 条目 · 跳详情看在库情况</small></span>
+        <span class="mode-text"><b>搜索影视</b></span>
       </button>
       <button type="button" class="mode-tab" :class="{ 'is-active': mode === 'resource' }" @click="switchMode('resource')">
         <span class="mode-mark res">资</span>
-        <span class="mode-text"><b>搜索 PanSou 资源</b><small>网盘资源 · 查看文件 / 一键转存</small></span>
+        <span class="mode-text"><b>搜索资源</b></span>
       </button>
     </div>
 
@@ -104,16 +99,6 @@
           description="换个片名试试，或去掉年份/季数等额外信息。"
         />
 
-        <div v-if="!hasSearchedTitles" class="ph-card pad hint-block">
-          <el-icon :size="18"><InfoFilled /></el-icon>
-          <div>
-            <strong>搜索 → 详情 → 添加入库</strong>
-            <p class="ph-muted">
-              点开任意条目进入影视详情：本地已有会直接跳到本地条目；本地没有则显示「添加入库」，
-              可选择一个网盘后全自动完成搜索、筛选、转存临时目录、整理重命名与移动。
-            </p>
-          </div>
-        </div>
       </template>
     </template>
 
@@ -132,8 +117,15 @@
           </el-input>
           <el-button type="primary" size="large" :loading="searchingResources" @click="searchResources">搜索资源</el-button>
         </div>
-        <div class="ph-muted" style="font-size: 12px; margin-top: 8px">
-          通过 PanSou 搜索网盘分享；搜到的资源可查看文件清单并一键转存到网盘。需配置 PanSou 与夸克 Cookie。
+        <div class="quick-filters">
+          <span class="quick-label">快捷筛选</span>
+          <el-checkbox-group v-model="quickKeywords" size="small">
+            <el-checkbox-button v-for="word in quickOptions" :key="word" :value="word">{{ word }}</el-checkbox-button>
+          </el-checkbox-group>
+          <span class="ph-spacer" />
+          <el-select v-model="cloudTypeFilter" clearable placeholder="全部网盘" style="width: 130px">
+            <el-option v-for="provider in availableProviders" :key="provider.value" :label="provider.label" :value="provider.value" />
+          </el-select>
         </div>
       </div>
 
@@ -175,16 +167,6 @@
         description="换个关键词试试，或检查 PanSou 配置。"
       />
 
-      <div v-if="!hasSearchedResources" class="ph-card pad hint-block">
-        <el-icon :size="18"><InfoFilled /></el-icon>
-        <div>
-          <strong>查看文件 / 一键转存</strong>
-          <p class="ph-muted">
-            「查看文件」读取夸克分享里的实际文件清单；「一键转存」把整条分享转存到网盘默认转存目录。
-            转存结果可在「网盘管理 → 转存记录」查看。
-          </p>
-        </div>
-      </div>
     </template>
 
     <!-- 文件清单抽屉 -->
@@ -204,11 +186,42 @@
       </template>
       <EmptyState v-else title="无法读取文件" :description="filesError || '该资源可能不是夸克分享，或 Cookie 未配置。'" />
     </el-drawer>
+
+    <!-- 搜索配置弹窗 -->
+    <el-dialog v-model="configVisible" title="搜索配置" width="min(520px, 94vw)">
+      <el-form :model="searchConfig" label-width="150px">
+        <el-form-item label="PanSou 服务地址">
+          <el-input v-model="searchConfig.pansouBaseUrl" placeholder="http://192.168.1.10:8085" />
+        </el-form-item>
+        <el-form-item label="默认搜索源">
+          <el-select v-model="searchConfig.pansouDefaultSources" style="width: 100%">
+            <el-option label="全部（频道+插件）" value="all" />
+            <el-option label="频道 tg" value="tg" />
+            <el-option label="插件 plugin" value="plugin" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="结果上限">
+          <el-input-number v-model="searchConfig.resourceMaxResults" :min="20" :max="500" />
+        </el-form-item>
+        <el-form-item label="片库搜索">
+          <el-switch v-model="searchConfig.resourcePiankuEnabled" disabled />
+          <span class="ph-muted" style="font-size: 12px; margin-left: 10px">待接入，暂不生效</span>
+        </el-form-item>
+        <el-form-item label="Seedhub 搜索">
+          <el-switch v-model="searchConfig.resourceSeedhubEnabled" disabled />
+          <span class="ph-muted" style="font-size: 12px; margin-left: 10px">待接入，暂不生效</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="configVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingConfig" @click="saveSearchConfig">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
@@ -235,6 +248,20 @@ const resources = ref([]);
 const hasSearchedResources = ref(false);
 const searchingResources = ref(false);
 const transferringId = ref(null);
+const quickKeywords = ref([]);
+const quickOptions = ['4k', '1080p', 'HDR', '杜比视界', 'H265', '国英双语', '中字'];
+const cloudTypeFilter = ref('');
+const availableProviders = ref([]);
+
+const configVisible = ref(false);
+const savingConfig = ref(false);
+const searchConfig = reactive({
+  pansouBaseUrl: '',
+  pansouDefaultSources: 'all',
+  resourceMaxResults: 200,
+  resourcePiankuEnabled: false,
+  resourceSeedhubEnabled: false,
+});
 
 const filesVisible = ref(false);
 const filesLoading = ref(false);
@@ -250,11 +277,50 @@ function cloudLabel(type) {
 async function loadConfig() {
   try {
     const settings = await api.settings.list();
-    const item = (settings || []).find((entry) => entry.key === 'tmdb.apiKey');
+    const byKey = Object.fromEntries((settings || []).map((entry) => [entry.key, entry]));
+    const item = byKey['tmdb.apiKey'];
     // secret 类型的 value 恒为空，必须看 configured
     tmdbConfigured.value = item?.type === 'secret' ? Boolean(item.configured) : Boolean(item?.value);
+    searchConfig.pansouBaseUrl = byKey['pansou.baseUrl']?.value || '';
+    searchConfig.pansouDefaultSources = byKey['pansou.defaultSources']?.value || 'all';
+    searchConfig.resourceMaxResults = Number(byKey['resource.maxResults']?.value) || 200;
+    searchConfig.resourcePiankuEnabled = Boolean(byKey['resource.piankuEnabled']?.value);
+    searchConfig.resourceSeedhubEnabled = Boolean(byKey['resource.seedhubEnabled']?.value);
   } catch (error) {
     ElMessage.error(error.message);
+  }
+}
+
+/** 网盘类型只列已添加账号的网盘，避免选了却没凭据 */
+async function loadAddedProviders() {
+  try {
+    const [accounts, providers] = await Promise.all([api.cloud.accounts(), api.cloud.providers()]);
+    const added = new Set((accounts || []).map((account) => account.provider));
+    availableProviders.value = (providers || []).filter((item) => added.has(item.value));
+  } catch {
+    availableProviders.value = [];
+  }
+}
+
+async function openSearchConfig() {
+  await loadConfig();
+  configVisible.value = true;
+}
+
+async function saveSearchConfig() {
+  savingConfig.value = true;
+  try {
+    await api.settings.update({
+      'pansou.baseUrl': searchConfig.pansouBaseUrl,
+      'pansou.defaultSources': searchConfig.pansouDefaultSources,
+      'resource.maxResults': searchConfig.resourceMaxResults,
+    });
+    configVisible.value = false;
+    ElMessage.success('搜索配置已保存');
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    savingConfig.value = false;
   }
 }
 
@@ -300,7 +366,11 @@ async function searchResources() {
   }
   searchingResources.value = true;
   try {
-    const result = await api.resources.search({ keyword: q });
+    const fullKeyword = [q, ...quickKeywords.value].filter(Boolean).join(' ');
+    const result = await api.resources.search({
+      keyword: fullKeyword,
+      cloudTypes: cloudTypeFilter.value ? [cloudTypeFilter.value] : undefined,
+    });
     resources.value = result.items || result.resources || [];
     hasSearchedResources.value = true;
     if (!resources.value.length) ElMessage.info('PanSou 没有返回结果');
@@ -356,7 +426,7 @@ async function toggleFavorite(item) {
 }
 
 onMounted(async () => {
-  await loadConfig();
+  await Promise.all([loadConfig(), loadAddedProviders()]);
   const q = route.query.q ? String(route.query.q) : '';
   if (mode.value === 'resource') {
     if (q) {
@@ -414,6 +484,16 @@ onMounted(async () => {
 .hint-block p { margin: 6px 0 10px; font-size: 12.5px; line-height: 1.7; }
 .search-row { display: flex; gap: 10px; }
 .search-row .el-input { flex: 1; }
+.quick-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--ph-border);
+}
+.quick-label { font-size: 12.5px; font-weight: 600; color: var(--ph-text-2); }
 .title-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .title-card {
   border: 1px solid var(--ph-border); border-radius: 10px; overflow: hidden;
