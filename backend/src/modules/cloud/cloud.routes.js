@@ -98,22 +98,28 @@ router.post('/connect', async (req, res) => {
   }));
 });
 
-/** 添加账号流程：用临时 Cookie 列指定目录（连接成功后的翻页/下钻） */
+/**
+ * 列指定目录（连接成功后的翻页/下钻）。
+ * 添加账号流程传 credential（临时 Cookie）；编辑账号流程传 accountId（用该账号已保存凭据）。
+ */
 router.post('/browse-credential', async (req, res) => {
+  const credential = String(req.body?.credential ?? req.body?.cookie ?? '').trim();
   ok(res, await browseDir({
     pdirFid: req.body?.pdirFid ? String(req.body.pdirFid) : '0',
     page: req.body?.page,
     pageSize: req.body?.pageSize,
-    cookieOverride: String(req.body?.credential ?? req.body?.cookie ?? '').trim(),
+    ...(credential ? { cookieOverride: credential } : {}),
+    accountId: req.body?.accountId || null,
   }));
 });
 
-/** 添加账号流程：用临时 Cookie 在当前目录下新建文件夹 */
+/** 在当前目录下新建文件夹（同样支持临时 Cookie 或已保存账号） */
 router.post('/mkdir-credential', async (req, res) => {
   ok(res, await makeDirWithCookie({
     cookie: req.body?.credential ?? req.body?.cookie,
     parentFid: req.body?.parentFid ? String(req.body.parentFid) : '0',
     name: req.body?.name,
+    accountId: req.body?.accountId || null,
   }));
 });
 

@@ -213,10 +213,24 @@ export function resolveAccountPath(provider = 'quark', mediaType = null) {
   return byType || configured;
 }
 
-/** 目录浏览：返回当前目录内容，前端维护路径栈（夸克不提供父路径回溯） */
-export async function browseDir({ pdirFid = '0', page = 1, pageSize = 100, cookieOverride } = {}) {
-  // 添加账号流程里还没保存凭据：用本次填写的临时 Cookie 建一个临时适配器
-  const adapter = cookieOverride !== undefined ? quarkAdapter(cookieOverride) : requireQuarkAdapter();
+/**
+ * 目录浏览：返回当前目录内容，前端维护路径栈（夸克不提供父路径回溯）
+ * 凭据优先级：临时 Cookie > 指定账号（accountId）> 默认账号
+ */
+export async function browseDir({ pdirFid = '0', page = 1, pageSize = 100, cookieOverride, accountId = null } = {}) {
+  let adapter;
+  if (cookieOverride !== undefined) {
+    adapter = quarkAdapter(cookieOverride);
+  } else if (accountId) {
+    const account = repo.getAccount(accountId);
+    if (!account) throw Errors.notFound('网盘账号不存在');
+    if (account.provider !== 'quark') {
+      throw Errors.unsupported(`${getCloudProviderMeta(account.provider)?.label || account.provider} 暂不支持浏览目录`);
+    }
+    adapter = quarkAdapter(repo.accountCredential(account, getSetting('quark.cookie') || ''));
+  } else {
+    adapter = requireQuarkAdapter();
+  }
   if (!adapter.configured) throw Errors.validation('请填写 Cookie 后再连接');
   const listing = await adapter.listDir({ pdirFid: String(pdirFid || '0'), page, pageSize });
   return {
@@ -251,13 +265,23 @@ export async function connectWithCookie({ cookie, pdirFid = '0' } = {}) {
 }
 
 /** 在指定父目录下创建（或复用）单个子目录，返回该目录的 fid 与名称 */
-export async function makeDirWithCookie({ cookie, parentFid = '0', name } = {}) {
-  const value = String(cookie || '').trim();
-  if (!value) throw Errors.validation('请先填写 Cookie');
+export async function makeDirWithCookie({ cookie, parentFid = '0', name, accountId = null } = {}) {
   const clean = String(name || '').trim();
   if (!clean) throw Errors.validation('请填写文件夹名称');
   if (/[\\/]/.test(clean)) throw Errors.validation('文件夹名称不能包含斜杠');
-  const adapter = quarkAdapter(value);
+  let adapter;
+  if (accountId) {
+    const account = repo.getAccount(accountId);
+    if (!account) throw Errors.notFound('网盘账号不存在');
+    if (account.provider !== 'quark') {
+      throw Errors.unsupported(`${getCloudProviderMeta(account.provider)?.label || account.provider} 暂不支持创建目录`);
+    }
+    adapter = quarkAdapter(repo.accountCredential(account, getSetting('quark.cookie') || ''));
+  } else {
+    const value = String(cookie || '').trim();
+    if (!value) throw Errors.validation('请先填写 Cookie');
+    adapter = quarkAdapter(value);
+  }
   if (!adapter.configured) throw Errors.validation('请填写 Cookie 后再连接');
   const listing = await adapter.listDir({ pdirFid: String(parentFid || '0'), pageSize: 200 });
   const existing = listing.items.find((item) => item.isDir && item.name === clean);

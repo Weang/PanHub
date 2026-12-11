@@ -310,3 +310,34 @@ test('临时凭据接口：不带凭据时拒绝浏览与新建', async () => {
   const mkdir = await h.api('/api/cloud/mkdir-credential', { method: 'POST', body: { name: 'x' } });
   assert.equal(mkdir.status, 422);
 });
+
+test('编辑账号：用 accountId 浏览/新建目录，走该账号自己的凭据', async () => {
+  // 保存一个 quark 账号（凭据指向 mock），再仅凭 accountId 浏览目录
+  const saved = await h.api('/api/cloud/accounts/sync', {
+    method: 'POST',
+    body: { provider: 'quark', credential: 'temp-only-cookie' },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const accountId = saved.body.data.account.id;
+
+  const browse = await h.api('/api/cloud/browse-credential', {
+    method: 'POST',
+    body: { accountId, pdirFid: '0', pageSize: 200 },
+  });
+  assert.equal(browse.status, 200, JSON.stringify(browse.body));
+  assert.ok(browse.body.data.items.some((item) => item.name === '影音库'));
+
+  const created = await h.api('/api/cloud/mkdir-credential', {
+    method: 'POST',
+    body: { accountId, parentFid: '0', name: '编辑新建目录' },
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  assert.equal(created.body.data.name, '编辑新建目录');
+
+  // 不存在的账号明确报错，不回退到默认账号
+  const missing = await h.api('/api/cloud/browse-credential', {
+    method: 'POST',
+    body: { accountId: 'nonexistent-id', pdirFid: '0' },
+  });
+  assert.equal(missing.status, 404);
+});

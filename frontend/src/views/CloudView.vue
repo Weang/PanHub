@@ -224,13 +224,22 @@
         <div class="form-row">
           <div class="form-item">
             <div class="form-label">电影转存路径</div>
-            <el-input v-model="editForm.moviePath" placeholder="/PanHub/电影" />
+            <el-input v-model="editForm.moviePath" placeholder="/PanHub/电影">
+              <template #append>
+                <el-button :icon="Folder" :disabled="!canEditBrowse" @click="openPicker('moviePath', 'edit')">选择</el-button>
+              </template>
+            </el-input>
           </div>
           <div class="form-item">
             <div class="form-label">剧集转存路径</div>
-            <el-input v-model="editForm.tvPath" placeholder="/PanHub/剧集" />
+            <el-input v-model="editForm.tvPath" placeholder="/PanHub/剧集">
+              <template #append>
+                <el-button :icon="Folder" :disabled="!canEditBrowse" @click="openPicker('tvPath', 'edit')">选择</el-button>
+              </template>
+            </el-input>
           </div>
         </div>
+        <div class="form-hint">点「选择」浏览该账号网盘目录，可选已有文件夹或新建；也可直接输入路径。</div>
         <div class="form-item">
           <div class="form-label">更新 Cookie（留空表示不修改）</div>
           <el-input v-model="editForm.credential" type="textarea" :rows="3" placeholder="只在需要轮换凭据时填写" />
@@ -410,6 +419,8 @@ const form = reactive({ name: '', credential: '', moviePath: '', tvPath: '' });
 const connecting = ref(false);
 const pickerVisible = ref(false);
 const pickerTarget = ref('moviePath');
+const pickerMode = ref('add');       // add=临时 Cookie；edit=用已保存账号凭据
+const pickerAccount = ref(null);     // 编辑模式下的账号对象
 const connect = reactive({
   linked: false,
   account: {},
@@ -421,6 +432,8 @@ const connect = reactive({
 });
 
 const canBrowse = computed(() => Boolean(selectedProvider.value.capabilities?.listDir));
+// 编辑弹窗的「选择」按正在编辑账号的网盘类型判断（不依赖添加流程的 selectedProvider）
+const canEditBrowse = computed(() => pickerAccount.value?.provider === 'quark');
 
 const currentPickerPath = computed(() =>
   connect.crumbs.length ? `/${connect.crumbs.map((item) => item.name).join('/')}` : '/',
@@ -441,8 +454,26 @@ function resetConnect() {
   pickerVisible.value = false;
 }
 
-/** 点击输入框右侧「选择」：未连接时先提示链接，已连接则打开目录弹窗 */
-function openPicker(field) {
+/** 点击输入框右侧「选择」：add 需先链接；edit 用该账号已保存凭据直接浏览 */
+async function openPicker(field, mode = 'add') {
+  pickerMode.value = mode;
+  pickerTarget.value = field;
+  connect.newFolderName = '';
+  connect.crumbs = [];
+  connect.items = [];
+  if (mode === 'edit') {
+    const account = pickerAccount.value;
+    if (!account) return;
+    if (account.provider !== 'quark') {
+      ElMessage.info(`${providerLabel(account.provider)} 的目录接口尚未接入，请直接手填路径`);
+      return;
+    }
+    connect.linked = true;
+    connect.account = { nickname: account.nickname || account.name };
+    pickerVisible.value = true;
+    await loadPickerDir('0', []);
+    return;
+  }
   if (!canBrowse.value) {
     ElMessage.info(`${selectedProvider.value.label} 的目录接口尚未接入，请直接手填路径`);
     return;
@@ -451,8 +482,6 @@ function openPicker(field) {
     ElMessage.warning('请先填写 Cookie 并点「链接」读取网盘目录');
     return;
   }
-  pickerTarget.value = field;
-  connect.newFolderName = '';
   pickerVisible.value = true;
 }
 
@@ -516,6 +545,8 @@ function openAddAccount() {
   form.credential = '';
   form.moviePath = '';
   form.tvPath = '';
+  pickerMode.value = 'add';
+  pickerAccount.value = null;
   resetConnect();
   addDialog.value = true;
 }
@@ -550,11 +581,13 @@ async function connectAccount() {
 async function loadPickerDir(pdirFid, crumbs) {
   connect.loadingDir = true;
   try {
-    const result = await api.cloud.browseCredential({
-      credential: form.credential.trim(),
+    const payload = {
       pdirFid: String(pdirFid || '0'),
       pageSize: 200,
-    });
+    };
+    if (pickerMode.value === 'edit') payload.accountId = pickerAccount.value?.id;
+    else payload.credential = form.credential.trim();
+    const result = await api.cloud.browseCredential(payload);
     connect.items = result.items || [];
     connect.crumbs = crumbs;
   } catch (error) {
@@ -580,9 +613,11 @@ function buildPickerPath(extraName) {
 }
 
 function setPath(field, extraName) {
-  form[field] = buildPickerPath(extraName);
+  const path = buildPickerPath(extraName);
+  const target = pickerMode.value === 'edit' ? editForm : form;
+  target[field] = path;
   pickerVisible.value = false;
-  ElMessage.success(`已设为${field === 'moviePath' ? '电影' : '剧集'}转存路径：${form[field]}`);
+  ElMessage.success(`已设为${field === 'moviePath' ? '电影' : '剧集'}转存路径：${path}`);
 }
 
 async function createFolder() {
@@ -593,11 +628,13 @@ async function createFolder() {
   }
   connect.creating = true;
   try {
-    await api.cloud.mkdirCredential({
-      credential: form.credential.trim(),
+    const payload = {
       parentFid: currentFid(),
       name,
-    });
+    };
+    if (pickerMode.value === 'edit') payload.accountId = pickerAccount.value?.id;
+    else payload.credential = form.credential.trim();
+    await api.cloud.mkdirCredential(payload);
     ElMessage.success(`已创建文件夹「${name}」`);
     connect.newFolderName = '';
     await loadPickerDir(currentFid(), connect.crumbs);
@@ -648,6 +685,7 @@ function openEditAccount(item) {
   editForm.moviePath = item.moviePath || '';
   editForm.tvPath = item.tvPath || '';
   editForm.credential = '';
+  pickerAccount.value = item;
   editDialog.value = true;
 }
 
