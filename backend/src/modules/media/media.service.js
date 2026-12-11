@@ -1,6 +1,24 @@
 import * as repo from './media.repository.js';
+import * as libraryRepo from '../library/library.repository.js';
 import { collectionOfMovie } from '../collection/collection.service.js';
 import { Errors } from '../../utils/errors.js';
+
+/**
+ * 媒体服务器网页版条目页 URL（供详情页「播放」按钮跳转）。
+ * 优先用外网播放地址 playHost，否则用配置的 baseUrl；无条目 ID 时回退到服务器首页。
+ */
+function webPlayUrl(server, externalItemId) {
+  if (!server) return null;
+  const host = String(server.play_host || server.base_url || '').trim().replace(/\/+$/, '');
+  if (!host) return null;
+  const id = externalItemId ? encodeURIComponent(String(externalItemId)) : null;
+  if (!id) return host;
+  const type = String(server.type || '').toLowerCase();
+  if (type === 'jellyfin') return `${host}/web/#/details?id=${id}`;
+  if (type === 'emby') return `${host}/web/index.html#!/item?id=${id}&serverId=${server.id}`;
+  // 飞牛影视及其它：跳服务器首页（具体条目播放路径随版本变化，不猜测）
+  return host;
+}
 
 function mediaDto(row) {
   return {
@@ -101,11 +119,13 @@ export function getMediaDetail(id) {
   for (const file of files) {
     const key = `${file.serverId}`;
     if (!fileGroups.has(key)) {
+      const server = libraryRepo.getServer(file.serverId);
       fileGroups.set(key, {
         serverId: file.serverId,
         serverName: file.serverName,
         serverType: file.serverType,
         libraryName: file.libraryName,
+        webUrl: webPlayUrl(server, file.externalItemId),
         files: [],
       });
     }

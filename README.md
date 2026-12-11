@@ -583,7 +583,7 @@ docker compose start panhub
 
 - 数据来源唯一是 TMDB：元数据扫描时记录 `belongs_to_collection`（迁移 008 新增 `collection` / `collection_item` 表与 `media_item.tmdb_collection_id`）。
 - 合集成员首次只记录当前片；打开合集页时按需从 TMDB 拉全量成员，避免扫描阶段打满 TMDB。
-- 合集详情页与影视详情一致，采用沉浸式头部（背景图 + 海报 + 进度 + 简介），下方可按「全部 / 缺失 / 已入库」筛选成员。
+- 合集详情页与影视详情一致，采用沉浸式头部（背景图 + 海报 + 进度 + 简介），下方可按「全部 / 缺失 / 已入库」筛选成员；成员按上映时间先后排序（release_date 升序）。
 - 「合集中缺失的电影」= `collection_item.media_item_id IS NULL` 且该片已上映（`release_date` 为空或晚于今天都不算缺失），即 TMDB 有且已上映、本地媒体库没有的片；合集详情页对未上映成员标「未上映」、不计入缺失与完整度分母。
 - **已有合集没显示？** 合集归属只在元数据扫描时写入，而扫描默认按 `metadata.refreshDays` 跳过近期已同步的电影——升级前就同步完的存量电影不会被回填。迁移 012 新增 `collection_checked_at`，用「缺失」页合集缺失标签里的「从本地电影补齐合集」（`POST /api/movie-collections/sync` → `collection.sync` 任务）逐部按 TMDB ID 检查 `belongs_to_collection` 并拉取成员；之后用「拉取合集成员」保持最新。
 
@@ -593,6 +593,7 @@ docker compose start panhub
 - **移除**「已用 TMDB 的完整剧集与播出日期做对比：已播出 X 集，入库 Y 集，缺失 Z 集」这一行（缺失口径统一看「缺失媒体」页）。
 - **移除**「文件信息」表格（文件路径 / 大小 / 编码）。飞牛影视接口不返回这些字段，全空表格没有意义；只在右侧信息卡保留「媒体文件 N 个 / 所在服务器 N 台」这类可信汇总。
 - 「在库」判定改为**服务器上确有文件**：`fileCount === 0` 的条目同样显示「添加入库」按钮，而不是「订阅追更」。
+- 操作按钮按在库与完结状态切换：未入库时，已完结显示「添加入库」、未完结（TMDB status 为 Returning/In Production/Planned，或 inProduction/有下一集播出日期）显示「入库并添加追更」（入库完成后按 TMDB ID 轮询本地条目，自动建追更规则）；已入库显示「播放」（新窗口打开媒体服务器网页版条目页，用 playHost/baseUrl + 服务器类型拼 URL，飞牛影视因路径随版本变化只跳服务器首页），其中未完结剧集另显示「添加追更」。
 - 外链为 TheMovieDB 与豆瓣（按标题打开豆瓣搜索，TMDB 不提供豆瓣条目 ID，不伪造具体链接）；属于合集时显示合集入口。
 - **只有一个影视详情页**（`MediaDetailView`），本地条目走 `/media/:id`，TMDB 条目走 `/media/tmdb/:type/:tmdbId`，共用同一套沉浸式布局与「已入库 / 未入库」状态口径；从榜单进入的 TMDB 条目同样补齐演员阵容、季与集（TMDB 预期集，标记为未入库）、推荐与类似，页面与本地详情一致。原来的 `/discover/:type/:tmdbId` 仅作重定向兼容。添加入库弹窗（选网盘 → 自动筛选 → 转存整理）也合并进该页面，0 文件条目与 TMDB 条目都可就地添加，不再跳另一页。
 

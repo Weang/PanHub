@@ -77,6 +77,10 @@ test('影视详情返回合集入口（含已入库数与缺失数）', async ()
   assert.equal(collection.tmdbCollectionId, '726871');
   assert.equal(collection.name, '沙丘合集');
   assert.ok(collection.ownedCount >= 1);
+  // 已入库条目带媒体服务器网页播放地址，供详情页「播放」按钮跳转
+  const group = detail.body.data.fileGroups.find((item) => item.webUrl);
+  assert.ok(group, 'fileGroups 应带 webUrl');
+  assert.ok(group.webUrl.startsWith('http'), 'webUrl 应为可打开的 URL');
 });
 
 test('合集列表：从 TMDB 拉取全部成员后才能统计缺失', async () => {
@@ -114,6 +118,9 @@ test('合集详情：成员按上映顺序返回，并标注哪些已入库', as
   assert.equal(detail.body.data.items[0].tmdbMovieId, '438631');
   assert.equal(detail.body.data.items[0].owned, true);
   assert.equal(detail.body.data.items[1].owned, false);
+  // 成员按上映时间先后排序
+  const dates = detail.body.data.items.map((item) => item.releaseDate).filter(Boolean);
+  assert.deepEqual(dates, [...dates].sort(), '成员应按上映日期升序');
 });
 
 test('合集统计与真实数据一致（不伪造已收全）', async () => {

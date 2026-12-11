@@ -42,21 +42,26 @@
             <p v-if="tagline" class="hero-tagline">{{ tagline }}</p>
 
             <div class="hero-actions">
-              <!-- 「在库」以服务器上是否有文件为准：有条目但 0 个文件时同样给出添加入库 -->
+              <!-- 未入库：已完结显示「添加入库」，未完结显示「入库并添加追更」 -->
               <template v-if="!inLibrary">
-                <el-button type="primary" size="large" :loading="previewing" @click="openIngest">
+                <el-button type="primary" size="large" :loading="previewing" @click="openIngest(false)">
                   <el-icon><Plus /></el-icon>
-                  <span>添加入库</span>
+                  <span>{{ isOngoing ? '入库并添加追更' : '添加入库' }}</span>
                 </el-button>
                 <el-button size="large" @click="searchResources">
                   <el-icon><Search /></el-icon>
                   <span>搜索资源</span>
                 </el-button>
               </template>
+              <!-- 已入库：显示「播放」跳媒体服务器；未完结剧集另显示「添加追更」 -->
               <template v-else>
-                <el-button type="primary" size="large" @click="subscribe">
+                <el-button v-if="playUrl" type="primary" size="large" @click="play">
+                  <el-icon><VideoPlay /></el-icon>
+                  <span>播放</span>
+                </el-button>
+                <el-button v-if="isSeries && isOngoing" size="large" @click="subscribe">
                   <el-icon><Star /></el-icon>
-                  <span>订阅追更</span>
+                  <span>添加追更</span>
                 </el-button>
                 <el-button size="large" @click="searchResources">
                   <el-icon><Search /></el-icon>
@@ -376,7 +381,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Back, Link, Plus, Search, Star, Warning } from '@element-plus/icons-vue';
+import { Back, Link, Plus, Search, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel } from '../utils/format.js';
@@ -402,7 +407,9 @@ const submitting = ref(false);
 const providers = ref([]);
 const form = reactive({ provider: 'quark' });
 const activeTask = ref(null);
+const pendingFollow = ref(false);   // 入库完成后自动建追更规则
 let pollTimer = null;
+let followTimer = null;
 
 const isTmdbMode = computed(() => route.name === 'media-tmdb' || Boolean(route.params.tmdbId));
 const tmdbId = computed(() => route.params.tmdbId || detail.value?.item?.tmdbId || null);
@@ -415,6 +422,21 @@ const isSeries = computed(() =>
 const local = computed(() => (detail.value?.item ? detail.value.item : null));
 /** 是否真的在库：条目存在且服务器上有文件（0 文件视为未入库） */
 const inLibrary = computed(() => Boolean(local.value) && Number(detail.value?.fileCount || 0) > 0);
+
+// 未完结（连载中）：TMDB status 或 inProduction/下一集播出日期标志
+const isOngoing = computed(() => {
+  const status = String(tmdb.value?.status || detail.value?.item?.tmdbStatus || '').toLowerCase();
+  if (['returning series', 'in production', 'planned', 'upcoming'].includes(status)) return true;
+  if (tmdb.value?.inProduction === true || detail.value?.item?.inProduction === true) return true;
+  return Boolean(tmdb.value?.nextEpisodeAirDate || detail.value?.item?.nextEpisodeAirDate);
+});
+
+// 播放：取第一个有 webUrl 的媒体服务器组
+const playUrl = computed(() => {
+  const groups = detail.value?.fileGroups || [];
+  const group = groups.find((item) => item.webUrl);
+  return group?.webUrl || null;
+});
 
 const title = computed(() => tmdb.value?.title || detail.value?.item?.title || '');
 const originalTitle = computed(() => tmdb.value?.originalTitle || detail.value?.item?.originalTitle || '');
@@ -564,7 +586,16 @@ function selectProvider(item) {
   form.provider = item.value;
 }
 
-async function openIngest() {
+function play() {
+  if (!playUrl.value) {
+    ElMessage.info('该条目所在媒体服务器未配置外网播放地址');
+    return;
+  }
+  window.open(playUrl.value, '_blank', 'noopener,noreferrer');
+}
+
+async function openIngest(autoFollow = false) {
+  pendingFollow.value = autoFollow;
   const id = String(tmdbId.value || '').trim();
   if (!/^\d+$/.test(id)) {
     ElMessage.warning('该条目没有 TMDB ID，无法自动添加入库');
@@ -612,6 +643,7 @@ function startPolling(taskId) {
         if (activeTask.value.status === 'completed') {
           ElMessage.success('添加任务完成，媒体库扫描已通知');
           setTimeout(load, 1500);
+          if (pendingFollow.value && isSeries.value) attachFollowWhenReady();
         }
       }
     } catch {
@@ -629,12 +661,53 @@ function stopPolling() {
   }
 }
 
+/** 入库完成后按 tmdbId 轮询本地条目，出现后自动创建追更规则（最多 20 次 × 3 秒） */
+async function attachFollowWhenReady() {
+  stopFollowPolling();
+  let attempt = 0;
+  const id = String(tmdbId.value || '').trim();
+  const tick = async () => {
+    attempt += 1;
+    try {
+      const { local: found } = await api.resources.localLookup({ tmdbId: id, type: 'series' });
+      if (found?.mediaItemId) {
+        stopFollowPolling();
+        try {
+          await api.follow.createRule({ mediaItemId: found.mediaItemId, enabled: true });
+          ElMessage.success('已为该剧自动创建追更规则');
+        } catch (error) {
+          // 409=已存在规则，视为成功；其它错误提示
+          if (error?.response?.status !== 409 && !String(error.message).includes('已经存在')) {
+            ElMessage.warning(`追更规则创建失败：${error.message}`);
+          }
+        }
+        return;
+      }
+    } catch {
+      // 网络波动继续重试
+    }
+    if (attempt >= 20) {
+      stopFollowPolling();
+      ElMessage.info('媒体库同步尚未完成，追更规则请稍后在「自动追更」页添加');
+    }
+  };
+  tick();
+  followTimer = setInterval(tick, 3000);
+}
+
+function stopFollowPolling() {
+  if (followTimer) {
+    clearInterval(followTimer);
+    followTimer = null;
+  }
+}
+
 async function loadEpisodes(seasonNumber) {
   if (seasonNumber === null || seasonNumber === undefined) return;
   episodesLoading.value = true;
   try {
-    if (isTmdbMode.value) {
-      // TMDB 模式：拉 TMDB 预期集，每集标记为未入库（无本地文件）
+    if (!detail.value?.item?.id) {
+      // 本地无条目（纯 TMDB 模式）：拉 TMDB 预期集，每集标记为未入库
       const result = await api.discover.tmdbSeason({ tmdbId: route.params.tmdbId, seasonNumber });
       const today = new Date().toISOString().slice(0, 10);
       episodes.value = (result.episodes || []).map((episode) => ({
@@ -686,30 +759,38 @@ async function load() {
       } catch {
         full = null;
       }
-      // 季与集：用 TMDB 季概览构造与本地同构的 seasons（无本地文件）
-      const seasonList = full?.seasonList || [];
-      const seasons = seasonList.map((season) => ({
-        seasonNumber: season.seasonNumber,
-        name: season.name,
-        airedEpisodeCount: season.episodeCount,
-        knownEpisodeCount: season.episodeCount,
-        availableEpisodeCount: 0,
-        missingEpisodeCount: season.episodeCount,
-      }));
-      detail.value = {
-        item: info.local
-          ? { ...info.local, id: info.local.mediaItemId, type: info.local.type || kind, tmdbId: String(route.params.tmdbId) }
-          : { id: null, type: kind, tmdbId: String(route.params.tmdbId), title: info.title || full?.title, year: info.year, rating: info.rating, posterUrl: info.posterUrl, backdropUrl: info.backdropUrl },
-        fileCount: info.local?.fileCount || 0,
-        fileGroups: [],
-        seasons,
-        overview: info.overview || full?.overview,
-      };
       // tmdb-detail 提供 cast/recommendations/similar/seasonList，补足 tmdb-title 缺失的字段
       tmdb.value = full ? { ...full, local: info.local } : info;
-      if (seasons.length) {
-        selectedSeason.value = seasons[0].seasonNumber;
-        loadEpisodes(seasons[0].seasonNumber);
+      if (info.local?.mediaItemId) {
+        // 本地已有条目：复用影视库详情数据（含 fileGroups 播放链接、真实季与集），与本地详情完全一致
+        const localDetail = await api.media.detail(info.local.mediaItemId);
+        detail.value = localDetail;
+        if (localDetail.item.type === 'series' && localDetail.seasons.length) {
+          selectedSeason.value = localDetail.seasons[0].seasonNumber;
+          loadEpisodes(localDetail.seasons[0].seasonNumber);
+        }
+      } else {
+        // 本地无条目：用 TMDB 季概览构造与本地同构的 seasons（无本地文件）
+        const seasonList = full?.seasonList || [];
+        const seasons = seasonList.map((season) => ({
+          seasonNumber: season.seasonNumber,
+          name: season.name,
+          airedEpisodeCount: season.episodeCount,
+          knownEpisodeCount: season.episodeCount,
+          availableEpisodeCount: 0,
+          missingEpisodeCount: season.episodeCount,
+        }));
+        detail.value = {
+          item: { id: null, type: kind, tmdbId: String(route.params.tmdbId), title: info.title || full?.title, year: info.year, rating: info.rating, posterUrl: info.posterUrl, backdropUrl: info.backdropUrl },
+          fileCount: 0,
+          fileGroups: [],
+          seasons,
+          overview: info.overview || full?.overview,
+        };
+        if (seasons.length) {
+          selectedSeason.value = seasons[0].seasonNumber;
+          loadEpisodes(seasons[0].seasonNumber);
+        }
       }
     } else {
       const result = await api.media.detail(route.params.id);
@@ -743,7 +824,10 @@ onMounted(async () => {
   loadProviders();
 });
 watch(() => [route.params.id, route.params.tmdbId, route.params.type], load);
-onBeforeUnmount(stopPolling);
+onBeforeUnmount(() => {
+  stopPolling();
+  stopFollowPolling();
+});
 </script>
 
 <style scoped>

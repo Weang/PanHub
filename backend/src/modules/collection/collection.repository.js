@@ -100,7 +100,7 @@ export function listCollectionItems(collectionId) {
        FROM collection_item ci
        LEFT JOIN media_item mi ON mi.id = ci.media_item_id
        WHERE ci.collection_id = ?
-       ORDER BY ci.sort_order ASC, ci.release_date ASC`,
+       ORDER BY (ci.release_date IS NULL OR ci.release_date = '') ASC, ci.release_date ASC, ci.sort_order ASC`,
     )
     .all(Number(collectionId));
 }
