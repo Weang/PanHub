@@ -489,8 +489,13 @@ const externalLinks = computed(() => {
       href: `https://www.themoviedb.org/${isSeries.value ? 'tv' : 'movie'}/${tmdb.value.tmdbId}`,
     });
   }
-  if (tmdb.value?.imdbId) {
-    links.push({ label: 'IMDb', href: `https://www.imdb.com/title/${tmdb.value.imdbId}/` });
+  // TMDB 不提供豆瓣条目 ID，按标题打开豆瓣搜索（不伪造具体条目链接）
+  const name = String(title.value || '').trim();
+  if (name) {
+    links.push({
+      label: '豆瓣',
+      href: `https://search.douban.com/movie/subject_search?search_text=${encodeURIComponent(name)}`,
+    });
   }
   return links;
 });
@@ -628,8 +633,23 @@ async function loadEpisodes(seasonNumber) {
   if (seasonNumber === null || seasonNumber === undefined) return;
   episodesLoading.value = true;
   try {
-    const result = await api.media.episodes(detail.value.item.id, seasonNumber);
-    episodes.value = result.episodes;
+    if (isTmdbMode.value) {
+      // TMDB 模式：拉 TMDB 预期集，每集标记为未入库（无本地文件）
+      const result = await api.discover.tmdbSeason({ tmdbId: route.params.tmdbId, seasonNumber });
+      const today = new Date().toISOString().slice(0, 10);
+      episodes.value = (result.episodes || []).map((episode) => ({
+        id: `tmdb-${seasonNumber}-${episode.episodeNumber}`,
+        seasonNumber,
+        episodeNumber: episode.episodeNumber,
+        title: episode.title,
+        status: episode.airDate && episode.airDate > today ? 'unaired' : 'missing',
+        airDate: episode.airDate,
+        availability: [],
+      }));
+    } else {
+      const result = await api.media.episodes(detail.value.item.id, seasonNumber);
+      episodes.value = result.episodes;
+    }
   } catch (error) {
     ElMessage.error(error.message);
     episodes.value = [];
@@ -657,22 +677,40 @@ async function load() {
   episodes.value = [];
   try {
     if (isTmdbMode.value) {
-      // TMDB 条目：本地可能没有记录，用 tmdb-title 的数据组装成同一份 detail
-      const info = await api.resources.tmdbTitle({
-        tmdbId: route.params.tmdbId,
-        type: route.params.type === 'series' ? 'series' : 'movie',
-      });
+      // TMDB 条目：本地可能没有记录，用 tmdb-title 的本地匹配 + tmdb-detail 的完整信息组装成同一份 detail
       const kind = route.params.type === 'series' ? 'series' : 'movie';
+      const info = await api.resources.tmdbTitle({ tmdbId: route.params.tmdbId, type: kind });
+      let full = null;
+      try {
+        full = await api.discover.tmdbDetail({ tmdbId: route.params.tmdbId, type: kind === 'series' ? 'tv' : 'movie' });
+      } catch {
+        full = null;
+      }
+      // 季与集：用 TMDB 季概览构造与本地同构的 seasons（无本地文件）
+      const seasonList = full?.seasonList || [];
+      const seasons = seasonList.map((season) => ({
+        seasonNumber: season.seasonNumber,
+        name: season.name,
+        airedEpisodeCount: season.episodeCount,
+        knownEpisodeCount: season.episodeCount,
+        availableEpisodeCount: 0,
+        missingEpisodeCount: season.episodeCount,
+      }));
       detail.value = {
         item: info.local
           ? { ...info.local, id: info.local.mediaItemId, type: info.local.type || kind, tmdbId: String(route.params.tmdbId) }
-          : { id: null, type: kind, tmdbId: String(route.params.tmdbId), title: info.title, year: info.year, rating: info.rating, posterUrl: info.posterUrl, backdropUrl: info.backdropUrl },
+          : { id: null, type: kind, tmdbId: String(route.params.tmdbId), title: info.title || full?.title, year: info.year, rating: info.rating, posterUrl: info.posterUrl, backdropUrl: info.backdropUrl },
         fileCount: info.local?.fileCount || 0,
         fileGroups: [],
-        seasons: [],
-        overview: info.overview,
+        seasons,
+        overview: info.overview || full?.overview,
       };
-      tmdb.value = info;
+      // tmdb-detail 提供 cast/recommendations/similar/seasonList，补足 tmdb-title 缺失的字段
+      tmdb.value = full ? { ...full, local: info.local } : info;
+      if (seasons.length) {
+        selectedSeason.value = seasons[0].seasonNumber;
+        loadEpisodes(seasons[0].seasonNumber);
+      }
     } else {
       const result = await api.media.detail(route.params.id);
       detail.value = result;

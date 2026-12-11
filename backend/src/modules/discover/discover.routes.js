@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { discoverOptions, feed, proxyDoubanImage, search, tmdbFullDetail } from './discover.service.js';
+import { discoverOptions, feed, proxyDoubanImage, search, tmdbFullDetail, tmdbSeasonEpisodes } from './discover.service.js';
 import { ok } from '../../utils/respond.js';
 
 const router = Router();
@@ -30,6 +30,14 @@ router.get('/search', async (req, res) => {
 /** TMDB 完整详情（沉浸式详情页用） */
 router.get('/tmdb-detail', async (req, res) => {
   ok(res, await tmdbFullDetail({ tmdbId: req.query.tmdbId, type: req.query.type || 'movie' }));
+});
+
+/** TMDB 单季集列表（榜单详情页的「季与集」区块用） */
+router.get('/tmdb-season', async (req, res) => {
+  ok(res, await tmdbSeasonEpisodes({
+    tmdbId: req.query.tmdbId,
+    seasonNumber: req.query.seasonNumber,
+  }));
 });
 
 export default router;

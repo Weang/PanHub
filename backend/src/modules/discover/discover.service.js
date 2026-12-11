@@ -497,12 +497,47 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
     homepage: detail.homepage || null,
     seasons: isTv ? (detail.number_of_seasons ?? null) : null,
     episodes: isTv ? (detail.number_of_episodes ?? null) : null,
+    seasonList: isTv
+      ? (detail.seasons || [])
+          .filter((season) => Number(season.season_number) >= 0)
+          .map((season) => ({
+            seasonNumber: Number(season.season_number),
+            name: season.name || `第 ${season.season_number} 季`,
+            episodeCount: Number(season.episode_count || 0),
+            airDate: season.air_date || null,
+            posterUrl: IMAGE(adapter, season.poster_path, 'w300'),
+          }))
+      : [],
     inProduction: isTv ? Boolean(detail.in_production) : null,
     cast,
     crew,
     recommendations: (detail.recommendations?.results || []).slice(0, 12).map((raw) => tmdbItem(adapter, raw, isTv ? 'tv' : 'movie')),
     similar: (detail.similar?.results || []).slice(0, 12).map((raw) => tmdbItem(adapter, raw, isTv ? 'tv' : 'movie')),
   };
+}
+
+/**
+ * TMDB 单季集列表（榜单进入的详情页用，本地未入库时展示 TMDB 预期集）。
+ * 每集状态固定为 unaired/available 由前端按 air_date 计算，库里没有文件。
+ */
+export async function tmdbSeasonEpisodes({ tmdbId, seasonNumber } = {}) {
+  const id = String(tmdbId || '').trim();
+  if (!/^\d+$/.test(id)) throw Errors.validation('TMDB ID 不合法');
+  const season = Number(seasonNumber);
+  if (!Number.isInteger(season) || season < 0) throw Errors.validation('季号不合法');
+  const adapter = requireTmdb();
+  const data = await adapter.getTvSeason(id, season);
+  if (!data) throw Errors.notFound(`TMDB 上找不到第 ${season} 季`);
+  const episodes = (data.episodes || []).map((episode) => ({
+    episodeNumber: Number(episode.episode_number),
+    title: episode.name || `第 ${episode.episode_number} 集`,
+    overview: episode.overview || null,
+    airDate: episode.air_date || null,
+    runtimeMinutes: Number(episode.runtime || 0) || null,
+    stillUrl: IMAGE(adapter, episode.still_path, 'w300'),
+    voteAverage: Number(episode.vote_average || 0) || null,
+  }));
+  return { tmdbId: id, seasonNumber: season, episodes };
 }
 
 /** 从 release_dates 里挑某个 release type 的最早日期 */

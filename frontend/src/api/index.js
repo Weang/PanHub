@@ -57,6 +57,7 @@ export const api = {
     feed: (params) => http.get('/discover/feed', { params }),
     search: (params) => http.get('/discover/search', { params }),
     tmdbDetail: (params) => http.get('/discover/tmdb-detail', { params }),
+    tmdbSeason: (params) => http.get('/discover/tmdb-season', { params }),
   },
 
   resources: {

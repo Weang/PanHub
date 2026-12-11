@@ -31,7 +31,7 @@
       </div>
     </div>
 
-    <div class="stat-row">
+    <div v-if="!embedded" class="stat-row">
       <StatCard label="合集数" :value="stats.collections" :icon="Grid" />
       <StatCard label="合集内影片" :value="stats.members" :icon="Film" />
       <StatCard label="已入库" :value="stats.owned" :icon="CircleCheck" tone="success" />
@@ -50,7 +50,7 @@
         >
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
-        <el-checkbox v-model="query.onlyMissing" @change="load">只看有缺失的合集</el-checkbox>
+        <el-checkbox v-if="!embedded" v-model="query.onlyMissing" @change="load">只看有缺失的合集</el-checkbox>
         <span class="ph-muted" style="font-size: 12px">共 {{ total }} 个合集</span>
       </div>
     </div>
@@ -59,7 +59,7 @@
       <div v-for="n in 8" :key="n" class="ph-card" style="overflow: hidden">
         <el-skeleton animated>
           <template #template>
-            <el-skeleton-item variant="image" style="width: 100%; aspect-ratio: 16 / 9" />
+            <el-skeleton-item variant="image" style="width: 100%; aspect-ratio: 2 / 3" />
             <div style="padding: 10px">
               <el-skeleton-item variant="text" style="width: 70%" />
               <el-skeleton-item variant="text" style="width: 40%; margin-top: 6px" />
@@ -88,7 +88,7 @@
             </div>
           </div>
         </div>
-        <div class="collection-meta">
+        <div v-if="!embedded" class="collection-meta">
           <div class="collection-bar">
             <div class="collection-bar-fill" :style="{ width: `${progressOf(item)}%` }" />
           </div>
@@ -275,7 +275,7 @@ onMounted(load);
 }
 .collection-cover {
   position: relative;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 2 / 3;
   background: var(--ph-panel-2);
   display: flex;
   align-items: center;
