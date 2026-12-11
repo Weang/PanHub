@@ -39,6 +39,11 @@
       <el-select v-model="filters.serverId" placeholder="服务器" clearable style="width: 150px" @change="applyFilter">
         <el-option v-for="server in servers" :key="server.id" :label="server.name" :value="String(server.id)" />
       </el-select>
+      <el-select v-if="filters.type !== 'movie'" v-model="filters.completeness" placeholder="完整度" clearable style="width: 130px" @change="applyFilter">
+        <el-option label="有缺失" value="missing" />
+        <el-option label="已完整" value="complete" />
+        <el-option label="未匹配 TMDB" value="unmatched" />
+      </el-select>
       <el-select v-model="filters.sort" style="width: 130px" @change="applyFilter">
         <el-option label="最近入库" value="added" />
         <el-option label="标题排序" value="title" />
@@ -121,6 +126,7 @@ const filters = reactive({
   year: '',
   serverId: '',
   sort: 'added',
+  completeness: '',
   page: 1,
   pageSize: 48,
   libraryId: '',
@@ -148,7 +154,9 @@ const pageDesc = computed(() => {
   return '电影与电视剧统一管理，元数据在多个服务器间共享，入库情况按服务器独立统计。';
 });
 
-const hasFilters = computed(() => Boolean(filters.q || filters.year || filters.serverId || filters.libraryId));
+const hasFilters = computed(() =>
+  Boolean(filters.q || filters.year || filters.serverId || filters.libraryId || filters.completeness),
+);
 
 function readQuery() {
   const query = route.query;
@@ -158,6 +166,7 @@ function readQuery() {
   filters.serverId = query.serverId ? String(query.serverId) : '';
   filters.libraryId = query.libraryId ? String(query.libraryId) : '';
   filters.sort = query.sort ? String(query.sort) : 'added';
+  filters.completeness = query.completeness ? String(query.completeness) : '';
   filters.page = Number(query.page) > 0 ? Number(query.page) : 1;
   filters.pageSize = [24, 48, 96, 120].includes(Number(query.pageSize)) ? Number(query.pageSize) : 48;
 }
@@ -170,6 +179,7 @@ function pushQuery() {
   if (filters.serverId) query.serverId = filters.serverId;
   if (filters.libraryId) query.libraryId = filters.libraryId;
   if (filters.sort && filters.sort !== 'added') query.sort = filters.sort;
+  if (filters.completeness) query.completeness = filters.completeness;
   if (filters.page > 1) query.page = String(filters.page);
   if (filters.pageSize !== 48) query.pageSize = String(filters.pageSize);
   router.replace({ path: '/media', query });
@@ -188,6 +198,7 @@ async function fetchData() {
     if (filters.year) params.year = filters.year;
     if (filters.serverId) params.serverId = filters.serverId;
     if (filters.libraryId) params.libraryId = filters.libraryId;
+    if (filters.completeness) params.completeness = filters.completeness;
 
     const [result, yearList] = await Promise.all([
       api.media.list(params),
@@ -237,6 +248,7 @@ function switchType(type) {
   filters.type = type;
   filters.page = 1;
   filters.year = '';
+  if (type === 'movie') filters.completeness = '';
   applyFilter();
 }
 
@@ -245,6 +257,7 @@ function resetFilters() {
   filters.year = '';
   filters.serverId = '';
   filters.libraryId = '';
+  filters.completeness = '';
   filters.sort = 'added';
   filters.page = 1;
   applyFilter();

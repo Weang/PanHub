@@ -7,6 +7,8 @@ import settingsRoutes from '../modules/settings/settings.routes.js';
 import systemRoutes from '../modules/system/system.routes.js';
 import imagesRoutes from '../modules/images/images.routes.js';
 import eventsRoutes from '../modules/task/events.routes.js';
+import metadataRoutes from '../modules/metadata/metadata.routes.js';
+import missingRoutes from '../modules/missing/missing.routes.js';
 import { getLibraryDetail, listLibraries } from '../modules/library/library.service.js';
 import { ok } from '../utils/respond.js';
 
@@ -19,6 +21,8 @@ router.use('/tasks', taskRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/system', systemRoutes);
 router.use('/images', imagesRoutes);
+router.use('/metadata', metadataRoutes);
+router.use('/missing', missingRoutes);
 router.use('/', eventsRoutes);
 
 // 扁平媒体库列表（跨服务器）

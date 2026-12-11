@@ -620,6 +620,11 @@ a {
   left: auto;
   right: 8px;
 }
+.poster-badge.missing {
+  top: auto;
+  bottom: 8px;
+  background: rgba(190, 42, 42, 0.9);
+}
 .poster-meta {
   padding: 9px 11px 11px;
 }

@@ -18,8 +18,12 @@ export const SETTING_DEFS = [
   { key: 'task.concurrency', group: 'task', type: 'number', default: 2, min: 1, max: 4, label: '任务并发数（重启生效）' },
   { key: 'log.level', group: 'log', type: 'select', options: ['debug', 'info', 'warn', 'error'], default: 'info', label: '日志级别（重启生效）' },
   { key: 'ui.defaultTheme', group: 'ui', type: 'select', options: ['system', 'light', 'dark'], default: 'system', label: '默认主题' },
-  { key: 'tmdb.apiKey', group: 'metadata', type: 'secret', default: '', label: 'TMDB API Key', stage: 'P1' },
-  { key: 'tmdb.language', group: 'metadata', type: 'string', default: 'zh-CN', label: 'TMDB 语言', stage: 'P1' },
+  { key: 'tmdb.apiKey', group: 'metadata', type: 'secret', default: '', label: 'TMDB API Key / Read Access Token', description: 'v3 Key 或 v4 Token 均可，填在 https://www.themoviedb.org/settings/api 申请' },
+  { key: 'tmdb.language', group: 'metadata', type: 'string', default: 'zh-CN', label: 'TMDB 语言', description: '如 zh-CN / en-US' },
+  { key: 'tmdb.baseUrl', group: 'metadata', type: 'string', default: 'https://api.themoviedb.org', label: 'TMDB API 地址', description: '国内可填反向代理地址，默认官方地址' },
+  { key: 'tmdb.imageBaseUrl', group: 'metadata', type: 'string', default: 'https://image.tmdb.org/t/p', label: 'TMDB 图片地址', description: '图片 CDN 可单独走反代' },
+  { key: 'tmdb.refreshDays', group: 'metadata', type: 'number', default: 7, min: 1, max: 90, label: '元数据刷新间隔（天）', description: '在追剧集可设小一点，例如 1-3 天' },
+  { key: 'missing.autoAfterSync', group: 'metadata', type: 'boolean', default: false, label: '媒体库同步后自动检测缺失', description: '需要先配置 TMDB' },
   { key: 'pansou.baseUrl', group: 'resource', type: 'string', default: '', label: 'PanSou 服务地址', stage: 'P2' },
   { key: 'quark.cookie', group: 'cloud', type: 'secret', default: '', label: '夸克网盘 Cookie', stage: 'P2' },
   { key: 'litepan.baseUrl', group: 'storage', type: 'string', default: '', label: 'LitePan 服务地址', stage: 'P2' },
@@ -118,6 +122,17 @@ export function ensureDefaultSettings() {
     }
   });
   run();
+}
+
+/** TMDB 相关配置（含密钥明文），仅供后端适配器使用 */
+export function getTmdbSettings() {
+  return {
+    apiKey: getSetting('tmdb.apiKey') || '',
+    language: getSetting('tmdb.language') || 'zh-CN',
+    baseUrl: getSetting('tmdb.baseUrl') || 'https://api.themoviedb.org',
+    imageBaseUrl: getSetting('tmdb.imageBaseUrl') || 'https://image.tmdb.org/t/p',
+    refreshDays: Number(getSetting('tmdb.refreshDays')) || 7,
+  };
 }
 
 export function isSensitiveKey(key) {

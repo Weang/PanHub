@@ -12,7 +12,7 @@ router.get('/meta', (req, res) => {
       name: 'PanHub',
       version: config.version,
       env: config.env,
-      stage: 'P0',
+      stage: 'P1',
     },
     adapters: ADAPTER_TYPES,
     paths: {
@@ -29,8 +29,8 @@ router.get('/meta', (req, res) => {
     /** 各阶段功能开关：未实现的功能明确标注，前端据此显示真实状态 */
     features: {
       librarySync: { available: true, stage: 'P0' },
-      metadataTmdb: { available: false, stage: 'P1', reason: '尚未接入 TMDB' },
-      missingEpisodes: { available: false, stage: 'P1', reason: '缺失集检测依赖 TMDB 剧集数据' },
+      metadataTmdb: { available: true, stage: 'P1' },
+      missingEpisodes: { available: true, stage: 'P1' },
       resourceSearch: { available: false, stage: 'P2', reason: '尚未接入 PanSou' },
       cloudStorage: { available: false, stage: 'P2', reason: '尚未接入夸克网盘' },
       autoFollow: { available: false, stage: 'P3', reason: '自动追更依赖资源搜索与转存' },

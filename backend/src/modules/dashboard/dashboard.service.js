@@ -4,6 +4,7 @@ import * as libraryService from '../library/library.service.js';
 import { getDb, getDatabaseSize } from '../../database/client.js';
 import { config } from '../../config.js';
 import { getClientCount } from '../task/events.js';
+import { getTmdbSettings } from '../settings/settings.service.js';
 
 const startedAt = new Date();
 
@@ -15,6 +16,7 @@ export function getDashboard() {
   const libraries = mediaRepo.libraryBreakdown();
   const taskCounts = taskRepo.taskCounts();
   const libraryTotal = db.prepare('SELECT COUNT(*) AS count FROM media_library').get().count;
+  const tmdb = getTmdbSettings();
 
   return {
     servers: {
@@ -41,11 +43,22 @@ export function getDashboard() {
       failed: taskCounts.failed,
     },
     missing: {
-      available: false,
-      total: null,
-      // 缺失集检测需要 TMDB 作为「完整剧集」来源，P0 阶段尚未接入，这里如实标注
-      note: '缺失剧集检测依赖 TMDB 元数据，将在 P1 阶段接入',
+      available: Boolean(tmdb.apiKey),
+      total: counts.missingEpisodes,
+      seriesWithMissing: counts.seriesWithMissing,
+      unmatched: db.prepare("SELECT COUNT(*) AS count FROM media_item WHERE metadata_state = 'unmatched'").get().count,
+      lastScannedAt: db.prepare('SELECT MAX(tmdb_last_synced_at) AS at FROM media_item').get()?.at || null,
+      note: tmdb.apiKey
+        ? null
+        : '缺失剧集检测需要 TMDB：请在「系统设置 → 元数据（TMDB）」填写 API Key 后扫描',
     },
+    metadata: {
+      configured: Boolean(tmdb.apiKey),
+      refreshDays: tmdb.refreshDays,
+      matched: counts.matchedItems,
+      total: counts.totalItems,
+    },
+    recentMissing: mediaRepo.recentMissing(6),
     follow: {
       available: false,
       active: null,

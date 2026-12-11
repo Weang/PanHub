@@ -79,9 +79,9 @@
       <StatCard
         label="缺失剧集"
         :value="missingValue"
-        :foot="data.missing.note"
-        :icon="QuestionFilled"
-        tone="muted"
+        :foot="missingFoot"
+        :icon="Warning"
+        :tone="data.missing.total ? 'danger' : 'muted'"
         :loading="loading"
       />
     </div>
@@ -193,6 +193,76 @@
       </section>
     </div>
 
+    <div class="dash-row" style="margin-top: 18px">
+      <section class="ph-card">
+        <div class="ph-card-head">
+          <span class="ph-card-title">
+            <el-icon><Warning /></el-icon>
+            最近发现的缺失剧集
+          </span>
+          <router-link to="/missing" class="ph-chip accent">缺失清单</router-link>
+        </div>
+        <div class="ph-card-body">
+          <div v-if="!data.metadata.configured" class="ph-muted" style="padding: 8px 0; font-size: 12.5px">
+            配置 TMDB 后即可检测缺失剧集。
+            <router-link to="/settings" class="link">去配置</router-link>
+          </div>
+          <template v-else-if="data.recentMissing.length">
+            <div v-for="item in data.recentMissing" :key="item.id" class="missing-mini" @click="$router.push(`/media/${item.mediaItemId}`)">
+              <span class="code">{{ episodeCode(item.seasonNumber, item.episodeNumber) }}</span>
+              <div class="mini-main">
+                <div class="mini-title">{{ item.seriesTitle }}</div>
+                <div class="ph-muted mini-sub">{{ item.title || '未命名' }}</div>
+              </div>
+              <div class="mini-date">{{ item.airDate || '播出日期未知' }}</div>
+            </div>
+          </template>
+          <div v-else class="ph-muted" style="padding: 8px 0; font-size: 12.5px">
+            没有发现缺失剧集，或还没有执行过检测。
+            <router-link to="/missing" class="link">去检测</router-link>
+          </div>
+        </div>
+      </section>
+
+      <section class="ph-card">
+        <div class="ph-card-head">
+          <span class="ph-card-title">
+            <el-icon><Collection /></el-icon>
+            TMDB 元数据
+          </span>
+          <span class="ph-chip" :class="data.metadata.configured ? 'success' : 'warn'">
+            {{ data.metadata.configured ? '已配置' : '未配置' }}
+          </span>
+        </div>
+        <div class="ph-card-body">
+          <div class="meta-line">
+            <span>已匹配条目</span>
+            <b>{{ data.metadata.matched }} / {{ data.metadata.total }}</b>
+          </div>
+          <div class="meta-line">
+            <span>未匹配</span>
+            <b>{{ data.missing.unmatched }}</b>
+          </div>
+          <div class="meta-line">
+            <span>刷新间隔</span>
+            <b>{{ data.metadata.refreshDays }} 天</b>
+          </div>
+          <div class="meta-line">
+            <span>最近扫描</span>
+            <b>{{ data.missing.lastScannedAt ? fromNow(data.missing.lastScannedAt) : '从未' }}</b>
+          </div>
+          <div class="ph-row" style="margin-top: 12px; gap: 8px">
+            <router-link to="/missing">
+              <el-button size="small" type="primary" plain>缺失检测</el-button>
+            </router-link>
+            <router-link to="/settings">
+              <el-button size="small">TMDB 设置</el-button>
+            </router-link>
+          </div>
+        </div>
+      </section>
+    </div>
+
     <section class="ph-card pad system-strip" style="margin-top: 18px">
       <div class="ph-row wrap" style="gap: 22px">
         <span class="ph-muted">版本 <b style="color: var(--ph-text)">v{{ data.system.version }}</b></span>
@@ -231,7 +301,7 @@ import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
-import { formatBytes, formatDuration, fromNow } from '../utils/format.js';
+import { episodeCode, formatBytes, formatDuration, fromNow } from '../utils/format.js';
 
 const router = useRouter();
 const loading = ref(true);
@@ -241,7 +311,9 @@ const emptyState = {
   libraries: { total: 0, items: [] },
   media: { movies: 0, series: 0, episodes: 0, seasons: 0, files: 0, totalSize: 0 },
   tasks: { pending: 0, running: 0, completed: 0, failed: 0 },
-  missing: { available: false, total: null, note: '' },
+  missing: { available: false, total: null, seriesWithMissing: 0, unmatched: 0, lastScannedAt: null, note: '' },
+  metadata: { configured: false, refreshDays: 7, matched: 0, total: 0 },
+  recentMissing: [],
   recentMedia: [],
   recentTasks: [],
   system: { version: '0.1.0', uptimeSeconds: 0, node: '-', dbSize: 0, sseClients: 0 },
@@ -255,6 +327,12 @@ const serverFoot = computed(() => {
 });
 
 const missingValue = computed(() => (data.missing.available ? data.missing.total : '—'));
+
+const missingFoot = computed(() => {
+  if (!data.missing.available) return '需要配置 TMDB 才能检测';
+  if (!data.missing.lastScannedAt) return '尚未执行检测';
+  return `${data.missing.seriesWithMissing} 部剧存在缺失`;
+});
 
 const chartData = computed(() =>
   (data.libraries.items || []).map((item) => ({
@@ -402,6 +480,65 @@ onBeforeUnmount(() => {
 .task-row-time {
   font-size: 11.5px;
   white-space: nowrap;
+}
+.missing-mini {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ph-border);
+  cursor: pointer;
+}
+.missing-mini:last-child {
+  border-bottom: none;
+}
+.missing-mini:hover .mini-title {
+  color: var(--ph-accent);
+}
+.missing-mini .code {
+  font-family: var(--ph-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ph-danger);
+  flex: none;
+}
+.mini-main {
+  flex: 1;
+  min-width: 0;
+}
+.mini-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: color 0.15s ease;
+}
+.mini-sub {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-date {
+  font-size: 11px;
+  color: var(--ph-text-3);
+  flex: none;
+}
+.meta-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--ph-border);
+  font-size: 12.5px;
+  color: var(--ph-text-2);
+}
+.meta-line:last-of-type {
+  border-bottom: none;
+}
+.meta-line b {
+  color: var(--ph-text);
+}
+.link {
+  color: var(--ph-accent);
 }
 .system-strip {
   padding: 14px 20px;

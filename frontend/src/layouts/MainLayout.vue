@@ -59,7 +59,6 @@
         >
           <el-icon><Warning /></el-icon>
           <span>缺失剧集</span>
-          <span class="ph-chip warn" style="margin-left: auto; height: 18px; font-size: 10px">P1</span>
         </router-link>
 
         <div class="ph-nav-group">其他</div>

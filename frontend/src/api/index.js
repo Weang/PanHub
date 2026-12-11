@@ -39,6 +39,20 @@ export const api = {
     types: () => http.get('/tasks/types'),
   },
 
+  metadata: {
+    status: () => http.get('/metadata/status'),
+    scan: (payload = {}) => http.post('/metadata/scan', payload),
+    test: (payload = {}) => http.post('/metadata/test', payload),
+  },
+
+  missing: {
+    overview: () => http.get('/missing/overview'),
+    list: (params) => http.get('/missing', { params }),
+    episodes: (params) => http.get('/missing/episodes', { params }),
+    scan: (payload = {}) => http.post('/missing/scan', payload),
+    detail: (mediaItemId) => http.get(`/missing/media/${mediaItemId}`),
+  },
+
   settings: {
     list: () => http.get('/settings'),
     update: (values) => http.put('/settings', { values }),

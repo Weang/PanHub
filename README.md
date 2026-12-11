@@ -2,7 +2,7 @@
 
 NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统一管理多台 Emby / Jellyfin / 飞牛影视，把电影、电视剧、季、集和「每台服务器上的实际入库情况」收进同一个数据库。
 
-> 当前版本：`0.1.0` · **已完成 P0（媒体库接入与同步）**，P1–P4 尚未实现，界面中已明确标注，不会用假数据填充。
+> 当前版本：`0.2.0` · **已完成 P0（媒体库接入与同步）+ P1（TMDB 元数据与缺失剧集检测）**，P2–P4 尚未实现，界面中已明确标注，不会用假数据填充。
 
 ---
 
@@ -20,15 +20,18 @@ NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统
 | 媒体库可视化 | ✅ | 海报墙、搜索、年份/服务器/媒体库筛选、排序、分页 |
 | 电视剧季集 | ✅ | 季选择器 + 集数网格 + 每集在哪些服务器上有文件（分辨率/编码/大小/路径） |
 | 任务中心 | ✅ | 持久化任务队列、实时进度（SSE）、日志、取消、重试、清理、重启恢复 |
-| 系统设置 | ✅ | 分类配置项持久化、运行环境信息、功能阶段矩阵 |
+| TMDB 元数据 | ✅ | 搜索匹配（标题+年份/原始标题兜底）、电影与剧集详情、季集与播出日期、海报/评分/类型、手动刷新 |
+| 缺失剧集检测 | ✅ | 用 TMDB 完整剧集对比实际入库；区分已入库/已播出缺失/未播出/特别篇/未匹配；完整度与缺失集统计 |
+| 缺失可视化 | ✅ | 缺失清单、按剧聚合、单剧缺失明细抽屉、集数网格缺失高亮、列表完整度筛选、首页最近缺失 |
+| 系统设置 | ✅ | 分类配置项持久化、运行环境信息、功能阶段矩阵、TMDB 连通性测试 |
 | 深/浅色主题 | ✅ | 跟随系统或手动切换，移动端适配 |
 
 **还没做（不会假装做了）**
 
 | 能力 | 阶段 | 现状 |
 | --- | --- | --- |
-| TMDB 元数据、缺失剧集检测 | P1 | 需要 TMDB API Key；缺失集数为 `null` 而非 0 |
-| PanSou 资源搜索、夸克网盘、转存、文件整理 | P2 | 设置项已预留，页面明确显示「未实现」 |
+| PanSou 资源搜索 | P2 | 需要 PanSou 地址；当前搜索页明确显示未实现 |
+| 夸克网盘、转存、文件整理 | P2 | 设置项已预留，页面明确显示「未实现」 |
 | 自动补集、自动追更、STRM | P3 | 依赖 P2 的搜索与转存 |
 | 用户认证、权限、备份恢复界面、自动更新 | P4 | 当前为内网单用户模式 |
 
@@ -104,7 +107,8 @@ PanHub/
 | `media_item` | 影视元数据，**跨服务器共享**。`UNIQUE(type, match_key)`，`match_key = 归一化标题|年份` |
 | `media_item_source` | 影视/季/集 在各服务器上的外部 ID，**按服务器独立**。删除服务器只删这里 |
 | `library_server` 凭据列 | Emby/Jellyfin 用 `api_key`；飞牛影视用 `username` + `password`（密文）+ `access_code`（密文）+ `play_host` |
-| `season` / `episode` | 季、集。`episode` 逻辑唯一键 = (作品, 季号, 集号) |
+| `season` / `episode` | 季、集。`episode` 逻辑唯一键 = (作品, 季号, 集号)；`source` 区分媒体库与 TMDB，`aired` 记录是否已播出 |
+| `media_item` 完整度列 | `metadata_state`、`aired_episode_count`、`available_aired_episode_count`、`missing_episode_count`、`completeness`、`tmdb_status`、`next_episode_air_date` |
 | `media_file` | 实际文件，`UNIQUE(server_id, external_item_id)`，含路径/大小/分辨率/编码 |
 | `task` / `task_log` | 任务与日志，任务全量落库，重启后自动重新排队 |
 | `system_setting` | 配置项，敏感值加密后入库 |
@@ -163,6 +167,28 @@ docker compose up -d --build
 
 相关源码：`backend/src/adapters/fnos/FnosAdapter.js`；对应测试：`backend/test/mock-fnos.js` + `backend/test/fnos.test.js`（含访问码、签名、错误密码、非影视服务等用例）。
 
+### TMDB 与缺失剧集（P1）
+
+1. 到 [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) 申请 API Key（v3 Key 或 v4 Read Access Token 都支持）。
+2. 系统设置 → 元数据（TMDB）填入，点「测试 TMDB」确认连通。
+3. 进入「缺失剧集」页点「扫描并检测」，或等媒体库同步后自动触发（设置项 `missing.autoAfterSync`）。
+
+判定规则（不做猜测）：
+
+| 状态 | 含义 |
+| --- | --- |
+| 已入库 | 已播出，且至少一台媒体服务器有该集文件 |
+| 已播出 · 缺失 | 已播出，但所有服务器都没有该集 |
+| 尚未播出 | TMDB 播出日期晚于今天，不计入缺失 |
+| 特别篇 | 第 0 季，单独展示 |
+| 未匹配 | 没匹配到 TMDB，无法判断缺失，缺失数为 `null` 而不是 0 |
+
+- 匹配优先用媒体服务器带的 TMDB ID；没有时按「标题 + 年份（±1 年）」搜索，再用原始标题兜底，同名不同年份不会误合。
+- 完整度 = 已入库已播出集 / 已播出集；只有拿到 TMDB 数据后才有值。
+- TMDB 写入的预期集有 `source='tmdb'` 标记，媒体库同步清理时会跳过，不会被误删（有回归测试）。
+- 已完结且集数已完整的季不会重复请求 TMDB，避免每次扫描打满接口。
+- 支持为单部剧强制刷新元数据；接口 `POST /api/metadata/scan` 可传 `ids`。
+
 ### 环境变量
 
 | 变量 | 默认 | 说明 |
@@ -207,19 +233,29 @@ cd ../backend && npm start   # 打开 http://127.0.0.1:3000
 cd backend && npm test
 ```
 
-27 个用例，分两类：
+47 个用例，分三类：
 
 - `test/core.test.js`：纯函数与安全相关 —— 地址归一化、标题去重键、分辨率换算、条目字段映射、凭据加解密、日志脱敏。
 - `test/e2e.test.js`：真实 HTTP 链路。用 `test/mock-emby.js` 起一个按 Emby 4.x 结构实现的模拟服务器（并故意把每页条数限制为 2 来验证分页），完整跑：
   添加服务器 → 后台探测 → 同步 → 影视列表 → 季集 → 图片代理 → 多服务器合并 → 删除服务器保留元数据 → 任务失败与重试 → SSE。
+- `test/p1.test.js` + `test/mock-tmdb.js`：TMDB 匹配与缺失检测。Mock TMDB 里第 1 季有 4 集而媒体库只有 3 集，用来验证「S01E04 缺失」；第 2 季第 2 集是未来播出，验证「未播出不算缺失」。
+- `test/fnos.test.js` + `test/mock-fnos.js`：飞牛影视 TriMeMedia 协议（登录、authx 签名、访问码、季集与图片）。
 
-当前结果：**27 passed / 0 failed**。
+当前结果：**47 passed / 0 failed**。
 
 ### 7.2 手工联调（推荐用假服务器先跑通链路）
 
 仓库自带 Mock Emby，可以在本机起一个「真实响应结构」的服务器，避免拿真库反复试：
 
 ```bash
+# 终端 0：Mock TMDB（可选，用于无 Key 时验证 P1）
+cat > /tmp/mocktmdb.mjs <<'EOF'
+import { createMockTmdb } from '/绝对路径/PanHub/backend/test/mock-tmdb.js';
+await createMockTmdb({ port: 9070, host: '0.0.0.0', apiKey: 'demo-tmdb-key' });
+EOF
+node /tmp/mocktmdb.mjs
+# 然后在设置里把 TMDB API 地址填 http://127.0.0.1:9070，Key 填 demo-tmdb-key
+
 # 终端 1：Mock Emby（8096）
 cat > /tmp/mock8096.mjs <<'EOF'
 import { createMockEmbyServer } from '/绝对路径/PanHub/backend/test/mock-emby.js';
@@ -277,7 +313,9 @@ curl -N localhost:3000/api/events
 | 报「无法连接媒体服务器接口」 | 地址/端口错，或容器到服务器网络不通。`docker exec -it panhub curl -v http://IP:8096/System/Info/Public` 验证 |
 | 报「无法探测到可用的媒体服务器 API」 | 试试地址加 `/emby` 或去掉它；反向代理可能改了路径 |
 | 同步成功但电影数 0 | 该库 `CollectionType` 不是 movies/tvshows/mixed（音乐、照片会被跳过），任务日志里会写明「跳过非影视库」 |
-| 海报不显示 | 服务器没有 Primary 图片，或 Jenkins… 见日志 `图片代理失败`（`PANHUB_LOG_LEVEL=debug`）。界面已有文字占位，不会破版 |
+| 海报不显示 | 服务器没有 Primary 图片，或图片地址不可达。TMDB 海报走 `image.tmdb.org`，国内可把「TMDB 图片地址」改成反代。界面已有文字占位，不会破版 |
+| 缺失检测提示需要 TMDB | 未配置 API Key。缺失判断必须依赖 TMDB 的完整剧集与播出日期 |
+| 「未匹配 TMDB」很多 | 片名与 TMDB 差异过大，或年份缺失。可手动改片名/年份后对该剧强制刷新元数据 |
 | 任务一直 pending | 检查是否有任务卡在 running（并发占满）；重启容器会把中断任务重新排队 |
 | 页面实时进度不动 | 反向代理需关闭 SSE 缓冲（已发送 `X-Accel-Buffering: no`）；直连端口测试 |
 | 升级后数据丢了 | 说明 `./data` 没挂对。数据全在 `/app/data`：`panhub.db`、`secrets.json`、`logs/` |
@@ -312,6 +350,14 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | GET | `/api/media/:id` | 详情：季、服务器来源、文件分组 |
 | GET | `/api/media/:id/episodes?season=` | 某季的集 + 每集在哪些服务器有文件 |
 | GET | `/api/media/years` | 年份筛选候选 |
+| GET | `/api/metadata/status` | TMDB 配置与匹配统计 |
+| POST | `/api/metadata/scan` | 扫描/刷新元数据（`force`、`ids`） |
+| POST | `/api/metadata/test` | 测试 TMDB 连通性（可传覆盖配置） |
+| GET | `/api/missing` | 缺失剧集汇总（按剧聚合） |
+| GET | `/api/missing/episodes` | 缺失集明细 |
+| GET | `/api/missing/overview` | 缺失统计概览 |
+| GET | `/api/missing/media/:id` | 单剧缺失明细（按季） |
+| POST | `/api/missing/scan` | 缺失检测任务 |
 | GET | `/api/tasks` | 任务列表：`status,type,page,pageSize` |
 | GET | `/api/tasks/:id` | 任务详情 + 日志 |
 | POST | `/api/tasks/:id/retry` · `/cancel` | 重试 / 取消 |
@@ -348,7 +394,7 @@ docker compose start panhub
 
 按 P1 → P2 → P3 → P4 顺序推进，每一步都以「真实数据可用」为准：
 
-1. **P1**：TMDB 接入（匹配、季集清单、播出日期）→ Missing Episode Engine → 完整度与缺失可视化（替换当前 `null`）。
+1. ~~**P1**：TMDB 接入 → Missing Episode Engine → 完整度与缺失可视化~~ ✅ 已完成（v0.2.0）。
 2. **P2**：PanSou Adapter → 搜索/筛选 → Quark Adapter → 转存 → 文件整理（STRM / 本地）。
 3. **P3**：自动补集、Follow Engine、任务失败策略、媒体库扫描确认闭环。
 4. **P4**：认证、权限、备份恢复、自动更新、多架构发布与安装文档完善。

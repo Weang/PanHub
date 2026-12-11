@@ -24,7 +24,17 @@
               <el-icon><component :is="group.icon" /></el-icon>
               {{ group.label }}
             </span>
-            <span v-if="group.stage" class="ph-chip warn">{{ group.stage }} 阶段</span>
+            <div class="ph-row" style="gap: 6px">
+              <el-button
+                v-if="group.key === 'metadata'"
+                size="small"
+                :loading="tmdbTesting"
+                @click="testTmdb"
+              >
+                测试 TMDB
+              </el-button>
+              <span v-if="group.stage" class="ph-chip warn">{{ group.stage }} 阶段</span>
+            </div>
           </div>
           <div class="ph-card-body">
             <p v-if="group.description" class="ph-muted" style="font-size: 12.5px; margin: 0 0 12px; line-height: 1.65">
@@ -158,7 +168,11 @@ const GROUP_META = {
   task: { label: '任务调度', icon: Tickets, description: '任务队列的并发与历史保留策略。' },
   log: { label: '日志', icon: Files, description: '容器日志写在数据目录 logs/ 下，按天切分。' },
   ui: { label: '界面', icon: Setting, description: '默认主题，仅影响未手动切换过的浏览器。' },
-  metadata: { label: '元数据（TMDB）', icon: Collection, description: '缺失集检测与完整剧集信息依赖 TMDB，将在 P1 阶段启用。', stage: 'P1' },
+  metadata: {
+    label: '元数据（TMDB）',
+    icon: Collection,
+    description: '缺失集检测用 TMDB 的完整剧集与播出日期作为基准。配置后可到「缺失剧集」页扫描。',
+  },
   resource: { label: '资源搜索（PanSou）', icon: List, description: 'PanSou 提供影视资源搜索能力，将在 P2 阶段接入。', stage: 'P2' },
   cloud: { label: '网盘（夸克）', icon: Cloudy, description: '夸克网盘转存与目录管理，将在 P2 阶段接入。', stage: 'P2' },
   storage: { label: '存储与 STRM', icon: Files, description: 'STRM 输出与本地存储工作流，将在 P2/P3 阶段实现。', stage: 'P2' },
@@ -186,6 +200,20 @@ const groups = computed(() => {
   }
   return [...map.values()];
 });
+
+const tmdbTesting = ref(false);
+
+async function testTmdb() {
+  tmdbTesting.value = true;
+  try {
+    const result = await api.metadata.test({ apiKey: draft['tmdb.apiKey'] || undefined, baseUrl: draft['tmdb.baseUrl'] || undefined });
+    ElMessage.success(`TMDB 连接成功：图片尺寸 ${result.images?.poster_sizes?.slice(0, 3).join(' / ') || '未知'}`);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    tmdbTesting.value = false;
+  }
+}
 
 const dirtyKeys = computed(() =>
   Object.keys(draft).filter((key) => {

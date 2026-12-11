@@ -1,112 +1,443 @@
 <template>
   <div>
-    <PageHeader title="缺失剧集" description="对比 TMDB 完整剧集清单与媒体服务器实际入库情况，找出已播出但缺失的集。">
+    <PageHeader title="缺失剧集" description="用 TMDB 的完整剧集与播出日期，对比媒体库实际入库情况；只把「已播出」的缺失算进来。">
       <template #actions>
-        <el-button disabled>
+        <el-button :loading="loading" @click="load">
+          <el-icon><Refresh /></el-icon>
+          <span>刷新</span>
+        </el-button>
+        <el-button :loading="scanning" @click="scan">
           <el-icon><Search /></el-icon>
-          <span>扫描缺失剧集</span>
+          <span>扫描并检测</span>
         </el-button>
       </template>
     </PageHeader>
 
-    <div class="ph-grid cols-4">
-      <StatCard label="电视剧" :value="stats.series" foot="已同步的剧集条目" :icon="VideoCamera" />
-      <StatCard label="季" :value="stats.seasons" foot="来自媒体服务器" :icon="Collection" />
-      <StatCard label="已入库集" :value="stats.episodes" foot="服务器上实际存在的集" :icon="Film" />
-      <StatCard label="缺失集" value="—" foot="需要 TMDB 完整剧集数据" :icon="QuestionFilled" tone="muted" />
-    </div>
-
-    <div class="ph-card pad" style="margin-top: 16px">
-      <StagePlaceholder
-        title="缺失剧集检测引擎"
-        stage="P1"
+    <div v-if="!configured" class="ph-card pad" style="margin-bottom: 14px">
+      <EmptyState
         :icon="Warning"
-        description="当前只能知道媒体服务器上「有哪些集」，无法知道「应该有多少集」。缺失检测必须以 TMDB 的季集清单作为基准，逐集比对播出状态与入库状态。"
-        :planned="[
-          '按 TMDB ID 匹配媒体库中的电视剧，未匹配的标记为「待确认匹配」',
-          '拉取 TMDB 的完整季/集清单与播出日期',
-          '区分「已播出且已入库 / 已播出但缺失 / 尚未播出 / 特别篇」',
-          '以集号为单位高亮缺失，统计每部剧的入库完整度',
-          '动漫支持绝对集数与季集数映射',
-        ]"
-        blocked-by="进入 P1 阶段后，需要先在系统设置中配置 TMDB API Key。在接入前，这里不会展示任何推测出来的缺失数量。"
-      />
+        title="还没有配置 TMDB"
+        description="缺失检测不能仅凭媒体服务器已有集数推算，必须用 TMDB 作为完整剧集与播出日期的来源。配置一个 API Key 就能启用。"
+      >
+        <template #actions>
+          <el-button type="primary" @click="$router.push('/settings')">去配置 TMDB</el-button>
+        </template>
+      </EmptyState>
     </div>
 
-    <div class="ph-card" style="margin-top: 16px">
-      <div class="ph-card-head">
-        <span class="ph-card-title">
-          <el-icon><Collection /></el-icon>
-          当前已同步的剧集清单
+    <template v-else>
+      <div class="ph-grid cols-4">
+        <StatCard label="缺失剧集（集）" :value="overview.missingEpisodes" foot="已播出但没有文件" :icon="Warning" tone="danger" format />
+        <StatCard label="涉及剧集（部）" :value="overview.seriesWithMissing" :foot="`共 ${overview.seriesTotal} 部剧`" :icon="VideoCamera" format />
+        <StatCard
+          label="已播出集数"
+          :value="overview.airedEpisodes"
+          :foot="overview.airedEpisodes ? `整体完整度 ${overallCompleteness}` : '暂无元数据'"
+          :icon="CircleCheck"
+          tone="success"
+          format
+        />
+        <StatCard
+          label="未匹配 TMDB"
+          :value="overview.unmatchedSeries"
+          :foot="overview.unmatchedSeries ? '这些剧无法判断缺失' : '全部已匹配'"
+          :icon="QuestionFilled"
+          tone="warn"
+          format
+        />
+      </div>
+
+      <div class="ph-card pad filter-bar" style="margin-top: 14px">
+        <el-input v-model="filters.q" placeholder="搜索剧名" clearable style="width: 220px" @input="onSearch" @clear="onSearch">
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-select v-model="filters.sort" style="width: 160px" @change="applyFilter">
+          <el-option label="缺失最多优先" value="missing" />
+          <el-option label="完整度最低优先" value="completeness" />
+          <el-option label="按标题" value="title" />
+        </el-select>
+        <div class="ph-spacer" />
+        <span class="ph-muted" style="font-size: 12px">
+          <template v-if="overview.lastScannedAt">上次检测：{{ fromNow(overview.lastScannedAt) }}</template>
+          <template v-else>还没有检测过，点右上角「扫描并检测」</template>
         </span>
-        <span class="ph-muted" style="font-size: 12px">真实入库数据，可先用于核对</span>
       </div>
-      <div class="ph-card-body">
-        <el-table v-if="items.length" v-loading="loading" :data="items" size="small">
-          <el-table-column label="电视剧" min-width="200">
-            <template #default="{ row }">
-              <div style="font-weight: 600">{{ row.title }}</div>
-              <div class="ph-muted" style="font-size: 11.5px">{{ row.year || '年份未知' }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="季 / 集" width="130">
-            <template #default="{ row }">{{ row.seasonCount }} 季 · {{ row.episodeCount }} 集</template>
-          </el-table-column>
-          <el-table-column label="服务器" width="100" align="right">
-            <template #default="{ row }">{{ row.serverCount }} 台</template>
-          </el-table-column>
-          <el-table-column label="操作" width="100" align="right">
-            <template #default="{ row }">
-              <router-link :to="`/media/${row.id}`">
-                <el-button size="small" text type="primary">查看季集</el-button>
-              </router-link>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <EmptyState title="还没有电视剧数据" description="先同步媒体服务器，再回到这里查看季集。" :icon="VideoCamera" />
-          </template>
-        </el-table>
-        <EmptyState v-else title="还没有电视剧数据" description="先同步媒体服务器，再回到这里查看季集。" :icon="VideoCamera" />
-      </div>
-    </div>
+
+      <section class="ph-card" style="margin-top: 14px">
+        <div class="ph-card-head">
+          <span class="ph-card-title"><el-icon><List /></el-icon>待补剧集</span>
+          <span class="ph-muted" style="font-size: 12px">共 {{ total }} 部 · 只统计已播出且无文件的集</span>
+        </div>
+        <div class="ph-card-body">
+          <div v-if="loading" class="ph-muted" style="padding: 12px 0">加载中…</div>
+          <div v-else-if="items.length" class="missing-list">
+            <article v-for="item in items" :key="item.id" class="missing-row">
+              <div class="missing-poster" @click="$router.push(`/media/${item.id}`)">
+                <img
+                  v-if="item.posterUrl && !brokenPosters[item.id]"
+                  :src="item.posterUrl"
+                  :alt="item.title"
+                  loading="lazy"
+                  @error="brokenPosters[item.id] = true"
+                />
+                <span v-else>{{ item.title.slice(0, 2) }}</span>
+              </div>
+              <div class="missing-main">
+                <div class="missing-title" @click="$router.push(`/media/${item.id}`)">
+                  {{ item.title }}
+                  <span class="ph-chip">{{ item.year || '年份未知' }}</span>
+                  <span v-if="item.inProduction" class="ph-chip accent">连载中</span>
+                  <span v-if="item.missingSeasons" class="ph-chip warn">
+                    {{ item.missingSeasonNumbers.map((n) => (n === 0 ? '特别篇' : `S${String(n).padStart(2, '0')}`)).join(' / ') }}
+                  </span>
+                </div>
+                <div class="missing-sub">
+                  已播出 {{ item.airedEpisodes }} 集 · 已入库 {{ item.availableEpisodes }} 集 ·
+                  缺失 <b class="danger">{{ item.missingEpisodes }}</b> 集
+                  <template v-if="item.nextEpisodeAirDate"> · 下一集 {{ item.nextEpisodeAirDate }}</template>
+                </div>
+                <div class="missing-progress">
+                  <el-progress
+                    :percentage="Math.round((item.completeness || 0) * 100)"
+                    :stroke-width="6"
+                    :status="item.missingEpisodes ? 'warning' : 'success'"
+                  />
+                </div>
+              </div>
+              <div class="missing-actions">
+                <el-button size="small" @click="openDetail(item)">查看缺失</el-button>
+                <router-link :to="`/media/${item.id}`">
+                  <el-button size="small" type="primary" plain>剧集详情</el-button>
+                </router-link>
+              </div>
+            </article>
+          </div>
+          <EmptyState
+            v-else
+            :icon="CircleCheck"
+            :title="scannedOnce ? '没有缺失剧集' : '还没有检测结果'"
+            :description="scannedOnce ? '当前所有已播出的剧集都已入库。' : '点击右上角「扫描并检测」，PanHub 会匹配 TMDB 并计算缺失。'"
+          />
+        </div>
+        <div v-if="total > filters.pageSize" class="pager">
+          <el-pagination
+            v-model:current-page="filters.page"
+            :page-size="filters.pageSize"
+            :total="total"
+            layout="prev, pager, next"
+            background
+            @current-change="applyFilter"
+          />
+        </div>
+      </section>
+    </template>
+
+    <el-drawer v-model="drawerVisible" :title="activeItem ? `${activeItem.title} · 缺失明细` : '缺失明细'" size="min(560px, 92vw)">
+      <template v-if="activeItem">
+        <div class="ph-row wrap" style="gap: 6px">
+          <span class="ph-chip danger">缺失 {{ activeItem.missingEpisodes }} 集</span>
+          <span class="ph-chip">完整度 {{ Math.round((activeItem.completeness || 0) * 100) }}%</span>
+          <span v-if="activeItem.tmdbId" class="ph-chip">TMDB {{ activeItem.tmdbId }}</span>
+        </div>
+
+        <div v-if="detailLoading" class="ph-muted" style="padding: 16px 0">加载中…</div>
+        <div v-else-if="detail">
+          <div v-for="season in detail.seasons.filter((s) => s.missingEpisodeCount > 0)" :key="season.seasonNumber" class="season-block">
+            <div class="season-head">
+              <strong>{{ season.seasonNumber === 0 ? '特别篇' : `第 ${season.seasonNumber} 季` }}</strong>
+              <span class="ph-chip warn">缺 {{ season.missingEpisodeCount }} / {{ season.airedEpisodeCount }} 集</span>
+            </div>
+            <div class="missing-episodes">
+              <div v-for="episode in season.missing" :key="episode.episodeNumber" class="missing-episode">
+                <span class="code">{{ episodeCode(season.seasonNumber, episode.episodeNumber) }}</span>
+                <span class="name">{{ episode.title || '未命名' }}</span>
+                <span class="date">{{ episode.airDate || '播出日期未知' }}</span>
+              </div>
+            </div>
+          </div>
+          <EmptyState v-if="!detail.missingEpisodes" title="没有缺失" description="该剧已播出的集都已入库。" />
+        </div>
+
+        <div class="ph-row" style="margin-top: 16px">
+          <el-button @click="rescan(true)">重新检测该剧</el-button>
+          <el-button type="primary" @click="$router.push(`/media/${activeItem.id}`)">打开剧集详情</el-button>
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
-  Collection,
-  Film,
+  CircleCheck,
+  List,
   QuestionFilled,
+  Refresh,
   Search,
   VideoCamera,
   Warning,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
-import StagePlaceholder from '../components/StagePlaceholder.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
+import { onServerEvent } from '../stores/app.js';
+import { episodeCode, fromNow } from '../utils/format.js';
 
 const loading = ref(true);
+const scanning = ref(false);
+const configured = ref(false);
+const overview = reactive({
+  missingEpisodes: 0,
+  seriesWithMissing: 0,
+  seriesTotal: 0,
+  airedEpisodes: 0,
+  unmatchedSeries: 0,
+  lastScannedAt: null,
+});
 const items = ref([]);
-const stats = reactive({ series: 0, seasons: 0, episodes: 0 });
+const total = ref(0);
+const scannedOnce = ref(false);
+const filters = reactive({ q: '', sort: 'missing', page: 1, pageSize: 20 });
+const drawerVisible = ref(false);
+const activeItem = ref(null);
+const detail = ref(null);
+const detailLoading = ref(false);
+const brokenPosters = reactive({});
 
-onMounted(async () => {
+const overallCompleteness = computed(() => {
+  if (!overview.airedEpisodes) return '—';
+  const available = overview.airedEpisodes - overview.missingEpisodes;
+  return `${Math.round((available / overview.airedEpisodes) * 100)}%`;
+});
+
+let searchTimer = null;
+function onSearch() {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    filters.page = 1;
+    applyFilter();
+  }, 320);
+}
+
+async function load() {
+  loading.value = true;
   try {
-    const [dashboard, series] = await Promise.all([
-      api.dashboard(),
-      api.media.list({ type: 'series', pageSize: 50, sort: 'updated' }),
+    const meta = await api.metadata.status();
+    configured.value = meta.configured;
+    if (!meta.configured) {
+      items.value = [];
+      total.value = 0;
+      return;
+    }
+    const [ov, list] = await Promise.all([
+      api.missing.overview(),
+      api.missing.list({ q: filters.q || undefined, sort: filters.sort, page: filters.page, pageSize: filters.pageSize }),
     ]);
-    stats.series = dashboard.media.series;
-    stats.seasons = dashboard.media.seasons;
-    stats.episodes = dashboard.media.episodes;
-    items.value = series.items;
+    Object.assign(overview, ov);
+    items.value = list.items;
+    total.value = list.total;
+    scannedOnce.value = Boolean(ov.lastScannedAt);
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
     loading.value = false;
   }
+}
+
+function applyFilter() {
+  load();
+}
+
+async function scan() {
+  scanning.value = true;
+  try {
+    const result = await api.missing.scan({});
+    ElMessage.success(result.deduplicated ? '已有检测任务在执行' : '检测任务已入队，可在任务中心查看进度');
+    await load();
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    scanning.value = false;
+  }
+}
+
+async function rescan(force) {
+  try {
+    await api.metadata.scan({ force, ids: activeItem.value ? [activeItem.value.id] : null });
+    ElMessage.success('已排队刷新该剧元数据');
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+}
+
+async function openDetail(item) {
+  activeItem.value = item;
+  detail.value = null;
+  drawerVisible.value = true;
+  detailLoading.value = true;
+  try {
+    detail.value = await api.missing.detail(item.id);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    detailLoading.value = false;
+  }
+}
+
+let unsubscribe = null;
+let timer = null;
+function scheduleRefresh() {
+  if (timer) return;
+  timer = setTimeout(() => {
+    timer = null;
+    load();
+  }, 800);
+}
+
+onMounted(() => {
+  load();
+  unsubscribe = onServerEvent((type) => {
+    if (type === 'task.updated' || type === 'library.synced') scheduleRefresh();
+  });
+});
+
+onBeforeUnmount(() => {
+  if (unsubscribe) unsubscribe();
+  if (timer) clearTimeout(timer);
 });
 </script>
+
+<style scoped>
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+}
+.missing-list {
+  display: flex;
+  flex-direction: column;
+}
+.missing-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ph-border);
+}
+.missing-row:last-child {
+  border-bottom: none;
+}
+.missing-poster {
+  width: 46px;
+  height: 66px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--ph-panel-3);
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ph-text-2);
+  cursor: pointer;
+}
+.missing-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.missing-main {
+  flex: 1;
+  min-width: 0;
+}
+.missing-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+.missing-title:hover {
+  color: var(--ph-accent);
+}
+.missing-sub {
+  font-size: 12px;
+  color: var(--ph-text-3);
+  margin-top: 4px;
+}
+.missing-sub .danger {
+  color: var(--ph-danger);
+}
+.missing-progress {
+  margin-top: 8px;
+  max-width: 320px;
+}
+.missing-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 16px;
+}
+.season-block {
+  margin-top: 16px;
+}
+.season-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.missing-episodes {
+  border: 1px solid var(--ph-border);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.missing-episode {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--ph-border);
+  background: var(--ph-panel-2);
+}
+.missing-episode:last-child {
+  border-bottom: none;
+}
+.missing-episode .code {
+  font-family: var(--ph-mono);
+  color: var(--ph-danger);
+  font-weight: 600;
+  flex: none;
+}
+.missing-episode .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.missing-episode .date {
+  color: var(--ph-text-3);
+  flex: none;
+}
+@media (max-width: 900px) {
+  .missing-actions {
+    flex-direction: column;
+  }
+  .missing-progress {
+    max-width: 100%;
+  }
+}
+</style>

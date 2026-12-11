@@ -34,6 +34,18 @@
             <span v-if="detail.item.tmdbId" class="ph-chip">TMDB {{ detail.item.tmdbId }}</span>
             <span v-if="detail.item.imdbId" class="ph-chip">IMDb {{ detail.item.imdbId }}</span>
             <span v-for="genre in detail.item.genres" :key="genre" class="ph-chip">{{ genre }}</span>
+            <span v-if="detail.item.tmdbStatus" class="ph-chip accent">{{ detail.item.tmdbStatus }}</span>
+            <span v-if="detail.item.metadataState !== 'matched'" class="ph-chip warn">未匹配 TMDB</span>
+            <span
+              v-else-if="detail.item.type === 'series' && detail.item.missingEpisodeCount !== null"
+              class="ph-chip"
+              :class="detail.item.missingEpisodeCount ? 'danger' : 'success'"
+            >
+              {{ detail.item.missingEpisodeCount ? `缺 ${detail.item.missingEpisodeCount} 集` : '已完整' }}
+              <template v-if="detail.item.completeness !== null">
+                · {{ Math.round(detail.item.completeness * 100) }}%
+              </template>
+            </span>
             <span v-for="source in uniqueSources" :key="source.id" class="ph-chip">
               {{ source.serverName }} · {{ source.libraryName || '未知库' }}
             </span>
@@ -49,16 +61,30 @@
             <div v-if="detail.item.type === 'series'" class="detail-stat">
               <b>{{ detail.item.episodeCount }}</b><span>已入库集数</span>
             </div>
+            <div v-if="detail.item.type === 'series' && detail.item.airedEpisodeCount" class="detail-stat">
+              <b>{{ detail.item.airedEpisodeCount }}</b><span>已播出集数</span>
+            </div>
+            <div v-if="detail.item.type === 'series' && detail.item.missingEpisodeCount" class="detail-stat">
+              <b class="danger-text">{{ detail.item.missingEpisodeCount }}</b><span>缺失集数</span>
+            </div>
             <div class="detail-stat"><b>{{ detail.fileCount }}</b><span>媒体文件</span></div>
             <div class="detail-stat"><b>{{ detail.fileGroups.length }}</b><span>台服务器有文件</span></div>
           </div>
         </div>
       </section>
 
-      <div class="notice" style="margin-top: 14px">
+      <div v-if="detail.item.type === 'series'" class="notice" style="margin-top: 14px">
         <el-icon><InfoFilled /></el-icon>
-        <span>
-          当前显示的是媒体服务器<b>实际入库</b>的季与集。缺失集数需要与 TMDB 完整剧集对比，属于 P1 阶段功能，因此这里不做推测。
+        <span v-if="detail.item.metadataState === 'matched'">
+          已用 TMDB 的完整剧集与播出日期做对比：已播出 <b>{{ detail.item.airedEpisodeCount }}</b> 集，
+          入库 <b>{{ detail.item.availableAiredEpisodeCount }}</b> 集，缺失
+          <b :class="detail.item.missingEpisodeCount ? 'danger-text' : ''">{{ detail.item.missingEpisodeCount }}</b> 集。
+          未播出的集不计入缺失。
+          <router-link v-if="detail.item.missingEpisodeCount" to="/missing" class="link">查看缺失清单</router-link>
+        </span>
+        <span v-else>
+          该条目还没有匹配到 TMDB，无法判断哪些集缺失。季与集只显示媒体服务器实际入库的内容。
+          <el-button size="small" type="primary" link :loading="scanning" @click="scanMetadata">立即匹配 TMDB</el-button>
         </span>
       </div>
 
@@ -70,6 +96,7 @@
           </span>
           <span class="ph-muted" style="font-size: 12px">
             {{ seasons.length }} 季 · {{ totalEpisodes }} 集已入库
+            <template v-if="detail.item.missingEpisodeCount"> · <b class="danger-text">缺 {{ detail.item.missingEpisodeCount }} 集</b></template>
           </span>
         </div>
         <div class="ph-card-body">
@@ -85,7 +112,10 @@
                 @click="selectSeason(season.seasonNumber)"
               >
                 <span class="season-name">{{ seasonLabel(season.seasonNumber) }}</span>
-                <span class="season-count">{{ season.availableEpisodeCount }}/{{ season.knownEpisodeCount }}</span>
+                <span class="season-count">
+                  {{ season.availableEpisodeCount }}/{{ season.airedEpisodeCount || season.knownEpisodeCount }}
+                </span>
+                <span v-if="season.missingEpisodeCount" class="season-missing">缺 {{ season.missingEpisodeCount }}</span>
               </button>
             </div>
 
@@ -95,19 +125,19 @@
                 v-for="episode in episodes"
                 :key="episode.id"
                 class="episode-cell"
-                :class="{ missing: !episode.available }"
+                :class="`state-${episode.status}`"
                 @click="openEpisode(episode)"
               >
                 <div class="episode-code">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</div>
                 <div class="episode-name" :title="episode.title">{{ episode.title || '未命名' }}</div>
                 <div class="episode-state">
-                  <span class="ph-dot" :class="episode.available ? 'online' : 'unknown'" style="width: 6px; height: 6px" />
-                  {{ episode.available ? `${episode.availability.length} 台服务器已有` : '未入库' }}
+                  <span class="ph-dot" :class="statusDot(episode.status)" style="width: 6px; height: 6px" />
+                  {{ statusLabel(episode) }}
                 </div>
               </div>
             </div>
             <div v-else class="ph-muted" style="padding: 16px 0">
-              该季没有已入库的集。可能是服务器上确实没有，或尚未同步。
+              该季还没有任何集记录。可能是服务器上确实没有，或尚未同步 / 未匹配 TMDB。
             </div>
           </template>
         </div>
@@ -186,6 +216,9 @@
           <span class="ph-chip accent">{{ episodeCode(activeEpisode.seasonNumber, activeEpisode.episodeNumber) }}</span>
           <span v-if="activeEpisode.airDate" class="ph-chip">播出 {{ activeEpisode.airDate.slice(0, 10) }}</span>
           <span v-if="activeEpisode.runtimeMinutes" class="ph-chip">{{ activeEpisode.runtimeMinutes }} 分钟</span>
+          <span class="ph-chip" :class="{ danger: activeEpisode.status === 'missing', success: activeEpisode.status === 'available' }">
+            {{ STATUS_TEXT[activeEpisode.status] || '状态未知' }}
+          </span>
         </div>
         <p v-if="activeEpisode.overview" class="ph-muted" style="font-size: 13px; line-height: 1.7">
           {{ activeEpisode.overview }}
@@ -239,6 +272,40 @@ const uniqueSources = computed(() => {
   return [...seen.values()];
 });
 const initials = computed(() => String(detail.value?.item?.title || '?').replace(/\s+/g, '').slice(0, 4));
+const scanning = ref(false);
+
+const STATUS_TEXT = {
+  available: '已入库',
+  missing: '已播出 · 缺失',
+  unaired: '尚未播出',
+  special: '特别篇',
+  unknown: '播出状态未知',
+};
+const STATUS_DOT = { available: 'online', missing: 'offline', unaired: 'unknown', special: 'unknown', unknown: 'unknown' };
+
+function statusLabel(episode) {
+  if (episode.status === 'available') return `${episode.availability.length} 台服务器已有`;
+  return STATUS_TEXT[episode.status] || '状态未知';
+}
+
+function statusDot(status) {
+  return STATUS_DOT[status] || 'unknown';
+}
+
+async function scanMetadata() {
+  scanning.value = true;
+  try {
+    await api.metadata.scan({ force: true, ids: [detail.value.item.id] });
+    const { ElMessage } = await import('element-plus');
+    ElMessage.success('已排队匹配 TMDB，完成后自动刷新');
+  } catch (error) {
+    const { ElMessage } = await import('element-plus');
+    ElMessage.error(error.message);
+  } finally {
+    scanning.value = false;
+  }
+}
+
 const drawerTitle = computed(() => {
   if (!activeEpisode.value) return '剧集详情';
   return `${activeEpisode.value.title || '未命名'} · ${episodeCode(activeEpisode.value.seasonNumber, activeEpisode.value.episodeNumber)}`;
@@ -295,6 +362,20 @@ watch(() => route.params.id, load);
 </script>
 
 <style scoped>
+.danger-text {
+  color: var(--ph-danger);
+}
+.link {
+  color: var(--ph-accent);
+  margin-left: 6px;
+}
+.season-missing {
+  font-size: 10.5px;
+  color: var(--ph-danger);
+  background: var(--ph-danger-soft);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
 .notice {
   display: flex;
   gap: 9px;
@@ -356,5 +437,27 @@ watch(() => route.params.id, load);
   padding: 10px 12px;
   margin-top: 8px;
   background: var(--ph-panel-2);
+}
+.episode-cell.state-missing {
+  border-style: dashed;
+  border-color: var(--ph-danger);
+  background: var(--ph-danger-soft);
+}
+.episode-cell.state-missing .episode-code {
+  color: var(--ph-danger);
+}
+.episode-cell.state-missing .episode-state {
+  color: var(--ph-danger);
+}
+.episode-cell.state-unaired {
+  opacity: 0.62;
+  border-style: dashed;
+  background: transparent;
+}
+.episode-cell.state-special {
+  border-color: var(--ph-warn);
+}
+.episode-cell.state-unknown .episode-state {
+  color: var(--ph-text-3);
 }
 </style>

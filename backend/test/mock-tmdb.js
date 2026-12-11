@@ -1,0 +1,224 @@
+import http from 'node:http';
+
+/**
+ * 最小可用的 TMDB v3 模拟服务，字段结构按官方文档构造。
+ * 数据刻意设计成：第 1 季有 4 集（媒体库只有 3 集 → 缺失 1 集），
+ * 第 2 季第 2 集是未来播出（未播出，不应算缺失）。
+ */
+
+const MOVIES = {
+  535167: {
+    id: 535167,
+    title: '流浪地球',
+    original_title: 'The Wandering Earth',
+    release_date: '2019-02-05',
+    overview: '太阳即将毁灭，人类启动流浪地球计划。',
+    poster_path: '/movie-wandering.jpg',
+    backdrop_path: '/movie-wandering-bd.jpg',
+    vote_average: 7.9,
+    genres: [{ id: 878, name: '科幻' }],
+    runtime: 125,
+    imdb_id: 'tt7605074',
+    external_ids: { imdb_id: 'tt7605074' },
+    status: 'Released',
+  },
+  27205: {
+    id: 27205,
+    title: 'Inception',
+    original_title: 'Inception',
+    release_date: '2010-07-16',
+    overview: 'Dom Cobb 是一名盗梦者。',
+    poster_path: '/movie-inception.jpg',
+    backdrop_path: '/movie-inception-bd.jpg',
+    vote_average: 8.4,
+    genres: [{ id: 878, name: '科幻' }, { id: 53, name: '惊悚' }],
+    runtime: 148,
+    imdb_id: 'tt1375666',
+    external_ids: { imdb_id: 'tt1375666' },
+    status: 'Released',
+  },
+  438631: {
+    id: 438631,
+    title: '沙丘',
+    original_title: 'Dune',
+    release_date: '2021-09-15',
+    overview: '厄拉科斯星球上的权力斗争。',
+    poster_path: '/movie-dune.jpg',
+    backdrop_path: null,
+    vote_average: 7.8,
+    genres: [{ id: 878, name: '科幻' }],
+    runtime: 155,
+    imdb_id: 'tt1160419',
+    external_ids: { imdb_id: 'tt1160419' },
+    status: 'Released',
+  },
+};
+
+const TV = {
+  108545: {
+    id: 108545,
+    name: '三体',
+    original_name: 'Three-Body',
+    first_air_date: '2023-01-15',
+    overview: '纳米科学家意外卷入一场跨越星际的阴谋。',
+    poster_path: '/tv-threebody.jpg',
+    backdrop_path: '/tv-threebody-bd.jpg',
+    vote_average: 8.7,
+    genres: [{ id: 10765, name: '科幻奇幻' }],
+    status: 'Returning Series',
+    in_production: true,
+    number_of_seasons: 2,
+    number_of_episodes: 6,
+    last_air_date: '2024-01-01',
+    external_ids: { imdb_id: 'tt20232074' },
+    next_episode_to_air: {
+      air_date: '2099-01-01',
+      season_number: 2,
+      episode_number: 2,
+      name: '未播出的第 2 集',
+    },
+    seasons: [
+      { season_number: 1, name: '第 1 季', episode_count: 4, air_date: '2023-01-15', poster_path: '/tv-s1.jpg' },
+      { season_number: 2, name: '第 2 季', episode_count: 2, air_date: '2024-01-01', poster_path: null },
+    ],
+  },
+};
+
+const SEASONS = {
+  '108545:1': [
+    { episode_number: 1, name: '第 1 集 科学边界', air_date: '2023-01-15', runtime: 45, overview: '汪淼受邀加入科学边界。' },
+    { episode_number: 2, name: '第 2 集 射手与农场主', air_date: '2023-01-16', runtime: 45, overview: '倒计时出现。' },
+    { episode_number: 3, name: '第 3 集 三体游戏', air_date: '2023-01-17', runtime: 44, overview: '进入三体世界。' },
+    { episode_number: 4, name: '第 4 集 面壁者', air_date: '2023-01-18', runtime: 46, overview: '这一集媒体库里没有。' },
+  ],
+  '108545:2': [
+    { episode_number: 1, name: '第 1 集 破壁', air_date: '2024-01-01', runtime: 45, overview: '第二季开篇。' },
+    { episode_number: 2, name: '第 2 集 未来', air_date: '2099-01-01', runtime: 45, overview: '尚未播出。' },
+  ],
+};
+
+function json(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+}
+
+export function createMockTmdb(options = {}) {
+  const { apiKey = 'test-tmdb-key', port = 0, host = '127.0.0.1' } = options;
+  const requests = [];
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    requests.push({ path: url.pathname, query: Object.fromEntries(url.searchParams) });
+
+    const headerAuth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const queryAuth = url.searchParams.get('api_key');
+    if (headerAuth !== apiKey && queryAuth !== apiKey) {
+      json(res, 401, { status_code: 7, status_message: 'Invalid API key', success: false });
+      return;
+    }
+
+    const pathname = url.pathname.replace(/^\/3/, '');
+    const language = url.searchParams.get('language') || 'zh-CN';
+
+    if (pathname === '/configuration') {
+      json(res, 200, {
+        images: { base_url: 'http://image.tmdb.org/t/p/', secure_base_url: 'https://image.tmdb.org/t/p/', poster_sizes: ['w500'] },
+        languages: [{ iso_639_1: 'zh', name: '中文' }],
+      });
+      return;
+    }
+
+    if (pathname === '/search/movie' || pathname === '/search/tv') {
+      const query = String(url.searchParams.get('query') || '').toLowerCase();
+      const year = url.searchParams.get('year') || url.searchParams.get('first_air_date_year');
+      const pool = pathname.endsWith('movie') ? Object.values(MOVIES) : Object.values(TV);
+      const results = pool
+        .filter((item) => {
+          const names = [item.title, item.name, item.original_title, item.original_name].filter(Boolean).map((n) => n.toLowerCase());
+          return names.some((name) => name.includes(query) || query.includes(name));
+        })
+        .filter((item) => {
+          if (!year) return true;
+          const date = item.release_date || item.first_air_date || '';
+          return date.startsWith(String(year));
+        })
+        .map((item) => ({
+          id: item.id,
+          title: item.title,
+          name: item.name,
+          original_title: item.original_title,
+          original_name: item.original_name,
+          release_date: item.release_date,
+          first_air_date: item.first_air_date,
+          popularity: 50,
+          adult: false,
+        }));
+      json(res, 200, { page: 1, results, total_results: results.length, total_pages: 1 });
+      return;
+    }
+
+    let match = pathname.match(/^\/movie\/(\d+)$/);
+    if (match) {
+      const movie = MOVIES[Number(match[1])];
+      if (!movie) {
+        json(res, 404, { status_code: 34, status_message: 'The resource you requested could not be found.', success: false });
+        return;
+      }
+      json(res, 200, { ...movie });
+      return;
+    }
+
+    match = pathname.match(/^\/tv\/(\d+)$/);
+    if (match) {
+      const tv = TV[Number(match[1])];
+      if (!tv) {
+        json(res, 404, { status_code: 34, status_message: 'The resource you requested could not be found.', success: false });
+        return;
+      }
+      json(res, 200, { ...tv });
+      return;
+    }
+
+    match = pathname.match(/^\/tv\/(\d+)\/season\/(\d+)$/);
+    if (match) {
+      const tvId = Number(match[1]);
+      const seasonNumber = Number(match[2]);
+      const episodes = SEASONS[`${tvId}:${seasonNumber}`];
+      if (!episodes) {
+        json(res, 404, { status_code: 34, status_message: 'The resource you requested could not be found.', success: false });
+        return;
+      }
+      const season = (TV[tvId]?.seasons || []).find((item) => item.season_number === seasonNumber);
+      json(res, 200, {
+        id: seasonNumber,
+        name: season?.name || `第 ${seasonNumber} 季`,
+        season_number: seasonNumber,
+        air_date: season?.air_date || null,
+        poster_path: season?.poster_path || null,
+        episodes: episodes.map((episode) => ({
+          ...episode,
+          season_number: seasonNumber,
+          still_path: null,
+          vote_average: 8.5,
+          overview: language === 'zh-CN' ? episode.overview : episode.overview,
+        })),
+      });
+      return;
+    }
+
+    json(res, 404, { status_code: 34, status_message: 'The resource you requested could not be found.', success: false });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(port, host, () => {
+      const { port: actualPort } = server.address();
+      resolve({
+        server,
+        port: actualPort,
+        url: `http://${host}:${actualPort}`,
+        requests,
+        close: () => new Promise((done) => server.close(done)),
+      });
+    });
+  });
+}

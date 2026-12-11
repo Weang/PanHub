@@ -5,6 +5,9 @@
       <div v-else class="poster-fallback">{{ initials }}</div>
       <span class="poster-badge">{{ item.type === 'movie' ? '电影' : '剧集' }}</span>
       <span v-if="item.serverCount > 1" class="poster-badge right">{{ item.serverCount }} 台</span>
+      <span v-if="item.type === 'series' && item.missingEpisodeCount" class="poster-badge missing">
+        缺 {{ item.missingEpisodeCount }} 集
+      </span>
     </div>
     <div class="poster-meta">
       <div class="poster-title" :title="item.title">{{ item.title }}</div>

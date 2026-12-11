@@ -23,9 +23,16 @@ function mediaDto(row) {
     lastAddedAt: row.last_added_at || row.updated_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    /** P0 未接入 TMDB，缺失集数/完整度无法计算，明确返回 null 而不是编造 */
-    missingEpisodeCount: null,
-    completeness: null,
+    metadataState: row.metadata_state || 'unmatched',
+    tmdbStatus: row.tmdb_status || null,
+    inProduction: row.in_production === 1,
+    totalSeasons: row.total_seasons ?? null,
+    lastAirDate: row.last_air_date || null,
+    airedEpisodeCount: row.aired_episode_count ?? 0,
+    availableAiredEpisodeCount: row.available_aired_episode_count ?? 0,
+    /** 只有拿到 TMDB 预期剧集后才有意义；没有元数据时为 null，避免把「未知」当成「完整」 */
+    missingEpisodeCount: row.aired_episode_count > 0 ? row.missing_episode_count ?? 0 : null,
+    completeness: row.completeness ?? null,
   };
 }
 
@@ -66,6 +73,8 @@ export function listMedia(query = {}) {
     sort,
     page,
     pageSize,
+    completeness: query.completeness ? String(query.completeness) : null,
+    metadata: query.metadata ? String(query.metadata) : null,
   });
   return {
     items: result.items.map(mediaDto),
@@ -109,11 +118,21 @@ export function getMediaDetail(id) {
       seasonNumber: season.season_number,
       title: season.title || `第 ${season.season_number} 季`,
       episodeCount: season.episode_count,
+      expectedEpisodeCount: season.expected_episode_count,
       knownEpisodeCount: season.known_episode_count,
+      airedEpisodeCount: season.aired_episode_count,
       availableEpisodeCount: season.available_episode_count,
+      missingEpisodeCount: season.missing_episode_count,
       airDate: season.air_date,
       posterUrl: season.poster_url,
     })),
+    missing: {
+      airedEpisodes: item.aired_episode_count || 0,
+      availableEpisodes: item.available_aired_episode_count || 0,
+      missingEpisodes: item.missing_episode_count || 0,
+      completeness: item.completeness ?? null,
+      metadataState: item.metadata_state || 'unmatched',
+    },
     sources: sources.map((source) => ({
       id: source.id,
       serverId: source.server_id,
@@ -145,6 +164,7 @@ export function getEpisodes(id, seasonNumber = null) {
   }
 
   const episodes = repo.listEpisodes(mediaId, targetSeason).map((episode) => ({
+    status: episodeStatus(episode),
     id: episode.id,
     seasonNumber: episode.season_number,
     episodeNumber: episode.episode_number,
@@ -165,9 +185,8 @@ export function getEpisodes(id, seasonNumber = null) {
       videoCodec: file.video_codec,
       container: file.container,
     })),
-    /** 是否已播出需 TMDB 播出日期（P1），P0 返回 null 表示未知 */
-    aired: null,
-    status: null,
+    aired: episode.aired === null || episode.aired === undefined ? null : Number(episode.aired) === 1,
+    source: episode.source || 'library',
   }));
 
   return {
@@ -178,12 +197,30 @@ export function getEpisodes(id, seasonNumber = null) {
       title: season.title || `第 ${season.season_number} 季`,
       episodeCount: season.episode_count,
       knownEpisodeCount: season.known_episode_count,
+      airedEpisodeCount: season.aired_episode_count,
       availableEpisodeCount: season.available_episode_count,
+      missingEpisodeCount: season.missing_episode_count,
     })),
     episodes,
     total: episodes.length,
     availableCount: episodes.filter((episode) => episode.available).length,
   };
+}
+
+/**
+ * 集状态：
+ * - available：已播出且入库
+ * - missing：已播出但缺失
+ * - unaired：尚未播出
+ * - special：特别篇（第 0 季）
+ * - unknown：未拿到播出日期（未匹配 TMDB）
+ */
+function episodeStatus(episode) {
+  const aired = episode.aired === null || episode.aired === undefined ? null : Number(episode.aired) === 1;
+  if (aired === true) return episode.available ? 'available' : 'missing';
+  if (Number(episode.season_number) === 0) return 'special';
+  if (aired === false) return 'unaired';
+  return 'unknown';
 }
 
 export function listYears(type) {

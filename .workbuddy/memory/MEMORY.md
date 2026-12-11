@@ -18,6 +18,12 @@
 - 容器内 3000，映射 18080；数据目录 `/app/data`（panhub.db / secrets.json / logs / backups）。
 - 本地联调后端常用 3111；前端 dev 5173 + `PANHUB_API`。
 
+## P1 数据语义（重要）
+- 缺失判定必须用 TMDB 预期剧集：episode.aired=1 且无 media_file 才算缺失；未播出不计。
+- 同步 `episode.source`: 'library' | 'tmdb'；prune 跳过 'tmdb'，否则预期集会被人为删除。
+- media_item 上冗余 aired/available/missing/completeness，列表筛选与首页都读这些列，改算法后需重算。
+- TMDB 图片是绝对 URL（image.tmdb.org），不经过 /api/images 代理；国内可改 imageBaseUrl 反代。
+
 ## 阶段
-- P0 已完成（媒体库接入/同步/可视化）。P1 TMDB+缺失检测，P2 PanSou+夸克+整理，P3 补集/追更，P4 认证/备份。
+- P0 已完成（媒体库接入/同步/可视化）。P1 已完成（TMDB + 缺失检测，v0.2.0）。P2 PanSou+夸克+整理，P3 补集/追更，P4 认证/备份。
 - 未实现的接口必须明确报错/占位，禁止伪造成功或假数据。
