@@ -133,7 +133,37 @@
         <el-skeleton :rows="5" animated />
       </div>
 
-      <section v-else-if="resources.length" class="ph-card" style="margin-top: 14px">
+      <!-- 本地已有：与输入片名匹配的本地影视，置顶显示 -->
+      <section v-if="localMatches.length && !searchingResources" class="ph-card" style="margin-top: 14px">
+        <div class="ph-card-head">
+          <span class="ph-card-title"><el-icon><Folder /></el-icon>本地已有</span>
+          <span class="ph-muted" style="font-size: 12px">匹配到 {{ localMatches.length }} 部本地影视 · 点击查看详情</span>
+        </div>
+        <div class="ph-card-body">
+          <div class="title-grid">
+            <div v-for="item in localMatches" :key="item.id" class="title-card" @click="openLocal(item)">
+              <div class="title-cover">
+                <img
+                  v-if="item.posterUrl"
+                  :src="item.posterUrl"
+                  :alt="item.title"
+                  loading="lazy"
+                  @error="$event.target.style.display = 'none'"
+                />
+                <div class="title-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+                <span class="title-type">{{ item.type === 'movie' ? '电影' : '剧集' }}</span>
+                <span class="title-local ok">本地已有</span>
+              </div>
+              <div class="title-meta">
+                <div class="title-name" :title="item.title">{{ item.title }}</div>
+                <div class="title-sub">{{ item.year || '年份未知' }}<template v-if="item.fileCount"> · {{ item.fileCount }} 个文件</template></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="resources.length && !searchingResources" class="ph-card" style="margin-top: 14px">
         <div class="ph-card-head">
           <span class="ph-card-title"><el-icon><Tickets /></el-icon>PanSou 资源</span>
           <span class="ph-muted" style="font-size: 12px">共 {{ resources.length }} 条</span>
@@ -161,9 +191,9 @@
       </section>
 
       <EmptyState
-        v-else-if="hasSearchedResources"
+        v-if="hasSearchedResources && !searchingResources && !resources.length && !localMatches.length"
         :icon="Search"
-        title="没有搜到资源"
+        title="没有搜到匹配结果"
         description="换个关键词试试，或检查 PanSou 配置。"
       />
 
@@ -245,6 +275,7 @@ const tmdbConfigured = ref(false);
 
 const resKeyword = ref('');
 const resources = ref([]);
+const localMatches = ref([]);   // 搜索资源时同时匹配的本地影视（在库）
 const hasSearchedResources = ref(false);
 const searchingResources = ref(false);
 const transferringId = ref(null);
@@ -358,6 +389,21 @@ function openTitle(item) {
   router.push(`/media/tmdb/${item.type}/${item.tmdbId}`);
 }
 
+function openLocal(item) {
+  router.push(`/media/${item.id}`);
+}
+
+/** 用原始片名搜索本地媒体库，只保留确有文件的在库条目 */
+async function searchLocalMedia(q) {
+  try {
+    const result = await api.media.list({ q, pageSize: 20 });
+    return (result.items || []).filter((item) => Number(item.fileCount || 0) > 0);
+  } catch {
+    // 本地搜索失败不影响 PanSou 资源搜索
+    return [];
+  }
+}
+
 async function searchResources() {
   const q = resKeyword.value.trim();
   if (!q) {
@@ -365,6 +411,11 @@ async function searchResources() {
     return;
   }
   searchingResources.value = true;
+  localMatches.value = [];
+  // 本地匹配与 PanSou 资源搜索并发且互不影响：任一失败都不吞掉另一方的结果
+  // 本地用原始片名（不带 4k 等快捷词），避免在库条目匹配不到
+  const localPromise = searchLocalMedia(q);
+  let searchError = null;
   try {
     const fullKeyword = [q, ...quickKeywords.value].filter(Boolean).join(' ');
     const result = await api.resources.search({
@@ -372,14 +423,19 @@ async function searchResources() {
       cloudTypes: cloudTypeFilter.value ? [cloudTypeFilter.value] : undefined,
     });
     resources.value = result.items || result.resources || [];
-    hasSearchedResources.value = true;
-    if (!resources.value.length) ElMessage.info('PanSou 没有返回结果');
   } catch (error) {
-    ElMessage.error(error.message);
+    searchError = error;
     resources.value = [];
-  } finally {
-    searchingResources.value = false;
   }
+  localMatches.value = await localPromise;
+  hasSearchedResources.value = true;
+  if (searchError) {
+    if (localMatches.value.length) ElMessage.warning(`资源搜索失败，仅显示本地匹配：${searchError.message}`);
+    else ElMessage.error(searchError.message);
+  } else if (!resources.value.length && !localMatches.value.length) {
+    ElMessage.info('没有搜到匹配结果');
+  }
+  searchingResources.value = false;
 }
 
 async function viewFiles(item) {
