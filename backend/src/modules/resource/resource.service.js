@@ -1,5 +1,6 @@
 import * as repo from './resource.repository.js';
 import { getPansouAdapter } from '../../adapters/pansou/PansouAdapter.js';
+import { requireQuarkAdapter } from '../cloud/cloud.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { Errors } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
@@ -262,6 +263,31 @@ export function getResourceDetail(id) {
   const resource = repo.getResource(id);
   if (!resource) throw Errors.notFound('资源不存在');
   return resource;
+}
+
+/** 读取夸克分享里的文件清单（转存前预览），仅夸克支持 */
+export async function getResourceFiles(id) {
+  const resource = repo.getResource(id);
+  if (!resource) throw Errors.notFound('资源不存在');
+  if (resource.cloudType !== 'quark') {
+    throw Errors.unsupported(`${resource.cloudType || '该网盘'} 暂不支持查看分享文件`);
+  }
+  const shareId = String(resource.shareId || shareIdFromUrl(resource.shareUrl || '') || '').trim();
+  if (!shareId) throw Errors.validation('该资源缺少分享 ID，无法查看文件');
+  const adapter = requireQuarkAdapter();
+  if (!adapter.configured) throw Errors.validation('请先在网盘管理中配置夸克 Cookie');
+  const resolved = await adapter.resolveShare({ shareId, passcode: resource.accessCode || '' });
+  return {
+    shareId: resolved.shareId,
+    title: resolved.title,
+    fileCount: resolved.fileCount,
+    files: (resolved.topFiles || []).map((file) => ({
+      name: file.name,
+      size: file.size || null,
+      isDir: Boolean(file.isDir),
+      path: file.path || null,
+    })),
+  };
 }
 
 export function setFavorite(id, favorited) {

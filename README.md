@@ -33,7 +33,7 @@ NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统
 | 电影合集 | ✅ | 按 TMDB `belongs_to_collection` 归类，合集页显示已入库/缺失，独立「合集中缺失的电影」清单，详情页可直达合集 |
 | TMDB 影视搜索 | ✅ | 先搜 TMDB 定片，再用条目标题找 PanSou 资源，避免同名不同片混淆；结果标注本地是否已有 |
 | 一键添加（替换/新增） | ✅ | 按 `tmdb_id` 判断本地是否已有：已存在则询问「替换 / 新增」，不存在直接转存；PanHub 从不删除网盘文件 |
-| 榜单 | ✅ | TMDB 与豆瓣热门影视聚合，支持类型/排序/风格/地区/年代标签筛选与顶部搜索；豆瓣封面经白名单代理加载 |
+| 在线榜单 | ✅ | TMDB 与豆瓣热门影视聚合，支持全部类型/电影/电视剧 + 排序/风格/地区/年代标签筛选；豆瓣封面经白名单代理加载 |
 | 多网盘凭据 | ✅ | 同一网盘可多账号、可设默认、可分别配置电影/剧集转存路径；UC / 115 / 123 / 光鸭 / 天翼 可保存凭据并加密存储；能力未接入的操作会明确报错，不伪造成功 |
 | 添加入库 | ✅ | 从 TMDB 条目一键全自动：搜索 → 筛选（分辨率/年份/整包规则）→ 转存临时目录 → 整理重命名 → 移动到正式目录 → 通知扫描 |
 | 系统设置 | ✅ | 分类配置项持久化、数据与备份路径、TMDB / PanSou 连通性测试 |
@@ -109,7 +109,7 @@ PanHub/
 │   │   ├── scheduler/             # 定时同步
 │   │   ├── middleware/            # 请求日志、统一错误处理
 │   │   └── utils/                 # logger(脱敏)、crypto、errors、validate
-│   └── test/                      # 117 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
+│   └── test/                      # 118 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
 └── frontend/
     └── src/
         ├── layouts/MainLayout.vue # 侧边导航 + 顶部工具栏 + 主题
@@ -263,7 +263,7 @@ cd ../backend && npm start   # 打开 http://127.0.0.1:3000
 cd backend && npm test
 ```
 
-117 个用例，分十类：
+118 个用例，分十类：
 
 - `test/core.test.js`：纯函数与安全相关 —— 地址归一化、标题去重键、分辨率换算、条目字段映射、凭据加解密、日志脱敏。
 - `test/e2e.test.js`：真实 HTTP 链路。用 `test/mock-emby.js` 起一个按 Emby 4.x 结构实现的模拟服务器（并故意把每页条数限制为 2 来验证分页），完整跑：
@@ -278,7 +278,7 @@ cd backend && npm test
 - `test/cloud-providers.test.js`：多网盘骨架。类型清单只声明夸克可转存、未接入网盘的凭据以「未验证」落库且加密、测试/浏览/建目录都返回 `NOT_IMPLEMENTED`、缺凭据与未知类型直接拒绝。
 - `test/v050-additions.test.js`：在线影音库分类与新增能力。校验风格/地区/年代/排序确实落到 TMDB `/discover` 请求参数（而非前端假筛选）、剧集用 `first_air_date`、近期热度走 `/trending`、本地条目 `local` 标记；复现「普通元数据扫描跳过已同步存量电影不回填合集」并验证 `collection.sync` 补齐；验证临时 Cookie 连接/下钻目录/新建文件夹（重名复用、拒绝斜杠）且凭据不落库。
 
-当前结果：**117 passed / 0 failed**。
+当前结果：**118 passed / 0 failed**。
 
 ### 7.2 手工联调（推荐用假服务器先跑通链路）
 
@@ -415,6 +415,8 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | GET | `/api/ingest/runs` | 添加运行记录（`tmdbId,type,status,page,pageSize`） |
 | GET | `/api/resources` | 已入库资源列表（收藏、历史结果） |
 | GET | `/api/resources/facets` | 网盘类型 / 分辨率候选 |
+| GET | `/api/resources/:id` | 资源详情 |
+| GET | `/api/resources/:id/files` | 查看夸克分享里的文件清单（转存前预览，非夸克明确 501） |
 | POST | `/api/resources/:id/favorite` · `/check` | 收藏切换 / 分享链接有效性检查（仅夸克） |
 | POST | `/api/resources/test` | 测试 PanSou 连通性（可传 baseUrl） |
 | GET | `/api/cloud/accounts` | 网盘账号列表（含 `isDefault`、`moviePath`、`tvPath`） |
@@ -577,7 +579,7 @@ docker compose start panhub
 - 媒体服务器管理仍在 `/libraries`，入口是影视库页右上角的「媒体服务器」按钮；该页顶部有「返回影视库」。
 - 「电影合集」不再有侧边栏独立入口，已并入影视库页的「全部 / 电影 / 电视剧 / 电影合集」标签（`?type=collection`）；旧 `/collections` 链接重定向到该标签。合集 tab 只做展示：封面为 2:3 海报（与电影一致），不显示统计卡、只看有缺失筛选与底部进度条；补齐入口移到「缺失」页的合集缺失 tab。
 - 「缺失剧集」改为「缺失」：页内「缺失剧集 / 合集缺失」双标签，旧 `/collections/missing` 重定向到 `?tab=collection`。
-- 新增「榜单」（`/online`），侧边栏独立入口；原「资源搜索」入口移除（搜索并入榜单顶部搜索框，与筛选面板分成两个独立卡片）。
+- 新增「在线榜单」（`/online`），只做热门榜单浏览（TMDB / 豆瓣置顶切换，类型含「全部类型」，电影与剧集两批合并交错展示）；独立「搜索」（`/search`）入口提供「搜索影视」与「搜索 PanSou 资源」双模式：影视结果跳详情，资源可查看夸克分享文件清单、一键转存，转存记录在网盘管理。
 
 ### 3) 电影合集
 

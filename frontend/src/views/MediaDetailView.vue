@@ -37,6 +37,16 @@
               <span v-for="genre in genres" :key="genre" class="dot-item">{{ genre }}</span>
               <span v-if="rating" class="rating">★ {{ rating.toFixed(1) }}</span>
               <span v-if="voteCount" class="ph-muted" style="font-size: 12px">({{ voteCount }} 人评分)</span>
+              <a
+                v-for="link in externalLinks"
+                :key="link.href"
+                class="hero-ext-link"
+                :href="link.href"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <el-icon><Link /></el-icon>{{ link.label }}
+              </a>
             </div>
 
             <p v-if="tagline" class="hero-tagline">{{ tagline }}</p>
@@ -94,14 +104,6 @@
                 <div class="crew-name">{{ group.names.join('、') }}</div>
               </div>
             </div>
-          </section>
-
-          <!-- 外部链接 -->
-          <section v-if="externalLinks.length" class="block links">
-            <a v-for="link in externalLinks" :key="link.href" class="ext-link" :href="link.href" target="_blank" rel="noopener noreferrer">
-              <el-icon><Link /></el-icon>
-              <span>{{ link.label }}</span>
-            </a>
           </section>
 
           <!-- 演员 -->
@@ -577,7 +579,7 @@ async function subscribe() {
   }
 }
 function searchResources() {
-  router.push({ path: '/online', query: { q: title.value } });
+  router.push({ path: '/search', query: { mode: 'resource', q: title.value } });
 }
 function goMissing() {
   router.push('/missing');
@@ -992,6 +994,21 @@ onBeforeUnmount(() => {
 .hero-meta .rating {
   color: var(--ph-warn);
   font-weight: 600;
+}
+.hero-ext-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border: 1px solid var(--ph-border);
+  border-radius: 6px;
+  color: var(--ph-accent);
+  text-decoration: none;
+  font-size: 11.5px;
+  transition: background 0.15s ease;
+}
+.hero-ext-link:hover {
+  background: var(--ph-accent-soft);
 }
 .hero-tagline {
   font-size: 15px;

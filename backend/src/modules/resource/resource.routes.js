@@ -3,6 +3,7 @@ import {
   searchResources,
   listSavedResources,
   getResourceDetail,
+  getResourceFiles,
   setFavorite,
   facets,
   checkValidity,
@@ -91,6 +92,11 @@ router.get('/', (req, res) => {
 
 router.get('/facets', (req, res) => {
   ok(res, facets());
+});
+
+/** 查看夸克分享里的文件清单（转存前预览），仅夸克支持 */
+router.get('/:id/files', async (req, res) => {
+  ok(res, await getResourceFiles(req.params.id));
 });
 
 router.get('/:id', (req, res) => {

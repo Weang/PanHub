@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="榜单" description="TMDB 与豆瓣热门榜单，点进详情查看在库情况与添加入库。">
+    <PageHeader title="在线榜单" description="TMDB 与豆瓣热门榜单，点进详情查看在库情况与添加入库。搜索请到侧边栏「搜索」。">
       <template #actions>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon>
@@ -35,27 +35,6 @@
           <small>华语口碑榜单 · 发现用</small>
         </span>
       </button>
-    </div>
-
-    <!-- 搜索：独立组件卡片 -->
-    <div class="ph-card pad search-card">
-      <div class="search-row">
-        <el-input
-          v-model="keyword"
-          placeholder="搜索电影、剧集，例如：沙丘 / 三体"
-          size="large"
-          clearable
-          @keyup.enter="runSearch"
-          @clear="exitSearch"
-        >
-          <template #prefix><el-icon><Search /></el-icon></template>
-        </el-input>
-        <el-button type="primary" size="large" :loading="searching" @click="runSearch">搜索</el-button>
-      </div>
-      <div class="search-hint">
-        <template v-if="searchMode">搜索结果 {{ items.length }} 条 · 清除关键词返回浏览</template>
-        <template v-else>按片名 / 关键词搜索 TMDB 的电影与剧集</template>
-      </div>
     </div>
 
     <!-- 筛选：独立组件卡片 -->
@@ -247,9 +226,12 @@ const filters = reactive({
   page: 1,
 });
 
-const typeOptions = computed(() => options.value.types || [
-  { value: 'movie', label: '电影' },
-  { value: 'tv', label: '电视剧' },
+const typeOptions = computed(() => [
+  { value: 'all', label: '全部类型' },
+  ...(options.value.types || [
+    { value: 'movie', label: '电影' },
+    { value: 'tv', label: '电视剧' },
+  ]),
 ]);
 const sortOptions = computed(() => options.value.sorts || []);
 const decadeOptions = computed(() => options.value.decades || []);
@@ -259,6 +241,13 @@ const regionOptions = computed(() => options.value.regions || []);
 const genreOptions = computed(() => {
   if (filters.source === 'douban') {
     return (options.value.doubanGenres || []).map((tag) => ({ value: tag, label: tag, tag }));
+  }
+  if (filters.type === 'all') {
+    const movieGenres = options.value.genres?.movie || [];
+    const tvGenres = options.value.genres?.tv || [];
+    const merged = new Map();
+    for (const genre of [...movieGenres, ...tvGenres]) if (!merged.has(genre.value)) merged.set(genre.value, genre);
+    return [...merged.values()];
   }
   return options.value.genres?.[filters.type] || [];
 });

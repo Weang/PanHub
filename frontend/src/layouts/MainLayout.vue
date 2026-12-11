@@ -40,7 +40,16 @@
           @click="sidebarOpen = false"
         >
           <el-icon><Compass /></el-icon>
-          <span>榜单</span>
+          <span>在线榜单</span>
+        </router-link>
+        <router-link
+          to="/search"
+          class="ph-nav-item"
+          :class="{ 'is-active': route.path === '/search' }"
+          @click="sidebarOpen = false"
+        >
+          <el-icon><Search /></el-icon>
+          <span>搜索</span>
         </router-link>
         <router-link
           to="/missing"
@@ -154,6 +163,7 @@ import {
   Loading,
   Moon,
   Refresh,
+  Search,
   Setting,
   Sunny,
   Tickets,

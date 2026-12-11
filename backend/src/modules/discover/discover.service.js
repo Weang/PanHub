@@ -368,9 +368,42 @@ function resolveDoubanTag(query) {
   return explicit || '热门';
 }
 
+/** 「全部类型」：电影/剧集各取一批后按评分交错，避免清一色电影或剧集 */
+function interleaveByRating(items = []) {
+  const sorted = [...items].sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0));
+  const movies = sorted.filter((item) => item.type !== 'series');
+  const series = sorted.filter((item) => item.type === 'series');
+  const merged = [];
+  const max = Math.max(movies.length, series.length);
+  for (let i = 0; i < max; i += 1) {
+    if (movies[i]) merged.push(movies[i]);
+    if (series[i]) merged.push(series[i]);
+  }
+  return merged;
+}
+
 export async function feed(query = {}) {
   const source = String(query.source || 'tmdb');
-  const type = String(query.type || 'movie') === 'tv' ? 'tv' : 'movie';
+  const rawType = String(query.type || 'movie');
+
+  // 全部类型：并行拉电影与剧集两批榜单合并
+  if (rawType === 'all') {
+    const [movies, series] = await Promise.all([
+      feed({ ...query, type: 'movie' }),
+      feed({ ...query, type: 'tv' }),
+    ]);
+    const items = interleaveByRating([...(movies.items || []), ...(series.items || [])]);
+    return {
+      items,
+      page: Number(query.page) || 1,
+      pageSize: items.length,
+      total: (movies.total || 0) + (series.total || 0),
+      totalPages: Math.max(movies.totalPages || 1, series.totalPages || 1),
+      hasMore: Boolean(movies.hasMore || series.hasMore),
+    };
+  }
+
+  const type = rawType === 'tv' ? 'tv' : 'movie';
   const page = Math.max(Number(query.page) || 1, 1);
 
   if (source === 'douban') {

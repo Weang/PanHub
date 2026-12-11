@@ -70,6 +70,7 @@ export const api = {
     list: (params) => http.get('/resources', { params }),
     facets: () => http.get('/resources/facets'),
     detail: (id) => http.get(`/resources/${id}`),
+    files: (id) => http.get(`/resources/${id}/files`),
     favorite: (id, favorited) => http.post(`/resources/${id}/favorite`, { favorited }),
     check: (id) => http.post(`/resources/${id}/check`),
     test: (payload = {}) => http.post('/resources/test', payload),

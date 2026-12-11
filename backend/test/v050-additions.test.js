@@ -122,6 +122,15 @@ test('TMDB 源：风格/地区/年代/排序真实落到 /discover 请求，不�
   assert.ok(response.body.data.items.every((item) => item.source === 'tmdb' && item.type === 'movie'));
 });
 
+test('榜单全部类型：电影与剧集合并返回，两类都有', async () => {
+  const response = await h.api('/api/discover/feed?source=tmdb&type=all&page=1');
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const items = response.body.data.items || [];
+  assert.ok(items.some((item) => item.type === 'movie'), '应包含电影');
+  assert.ok(items.some((item) => item.type === 'series'), '应包含剧集');
+  assert.equal(items.length, response.body.data.pageSize);
+});
+
 test('TMDB 源：剧集用 first_air_date / first_air_date.desc，不会误用电影日期字段', async () => {
   const before = tmdb.requests.length;
   const response = await h.api('/api/discover/feed?source=tmdb&type=tv&decade=2010s&sort=release.desc');

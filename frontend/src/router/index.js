@@ -34,7 +34,7 @@ const routes = [
         path: 'online',
         name: 'online',
         component: () => import('../views/DiscoverLibraryView.vue'),
-        meta: { title: '榜单', crumb: ['影视库', '榜单'] },
+        meta: { title: '在线榜单', crumb: ['影视库', '在线榜单'] },
       },
       {
         // TMDB 条目详情：与本地详情共用 MediaDetailView（静态段在前，避免被 media/:id 吞掉）
@@ -80,7 +80,7 @@ const routes = [
         path: 'search',
         name: 'search',
         component: () => import('../views/ResourceSearchView.vue'),
-        meta: { title: '资源搜索', crumb: ['资源搜索'] },
+        meta: { title: '搜索', crumb: ['搜索'] },
       },
       {
         path: 'cloud',
