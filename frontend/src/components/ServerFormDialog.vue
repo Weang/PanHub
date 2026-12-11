@@ -13,35 +13,59 @@
           <el-option v-for="item in types" :key="item.value" :label="item.label" :value="item.value">
             <div class="type-option">
               <span>{{ item.label }}</span>
-              <span class="ph-chip" :class="item.experimental ? 'warn' : 'accent'">
-                {{ item.experimental ? '实验性' : item.value }}
+              <span class="ph-chip" :class="item.authMode === 'password' ? 'warn' : 'accent'">
+                {{ item.authMode === 'password' ? '账号登录' : 'API Key' }}
               </span>
             </div>
           </el-option>
         </el-select>
-        <div v-if="currentType?.experimental" class="field-hint warn">
-          飞牛影视接口未公开，PanHub 只会按 Emby 兼容接口做探测，并如实标注探测结果，不保证可用。
-        </div>
-        <div v-else-if="currentType?.description" class="field-hint">{{ currentType.description }}</div>
+        <div v-if="currentType?.description" class="field-hint">{{ currentType.description }}</div>
       </el-form-item>
 
       <el-form-item label="名称" required>
-        <el-input v-model="form.name" maxlength="64" placeholder="例如：家里 Emby / 客厅 Jellyfin" />
+        <el-input v-model="form.name" maxlength="64" :placeholder="isPasswordAuth ? '例如：飞牛影视 / 客厅 Emby' : '例如：家里 Emby / 客厅 Jellyfin'" />
       </el-form-item>
 
       <el-form-item label="服务地址" required>
-        <el-input v-model="form.baseUrl" placeholder="http://192.168.1.10:8096 或 http://192.168.1.10:8096/emby" />
-        <div class="field-hint">从 Docker 容器访问时请用局域网 IP，不要用 127.0.0.1。地址可带或不带 /emby 前缀，系统会自动探测。</div>
+        <el-input v-model="form.baseUrl" :placeholder="baseUrlPlaceholder" />
+        <div class="field-hint">{{ baseUrlHint }}</div>
       </el-form-item>
 
-      <el-form-item :label="isEdit ? 'API Key（留空表示不修改）' : 'API Key'" :required="!isEdit">
-        <el-input v-model="form.apiKey" type="password" show-password autocomplete="new-password" placeholder="在 Emby/Jellyfin 后台 → 高级 → API 密钥 中创建" />
-        <div v-if="isEdit && server?.apiKeyMask" class="field-hint">当前密钥：{{ server.apiKeyMask }}</div>
-      </el-form-item>
+      <template v-if="isPasswordAuth">
+        <el-form-item label="飞牛影视账号" required>
+          <el-input v-model="form.username" placeholder="飞牛影视的登录账号（不是飞牛 OS 的设备账号）" />
+        </el-form-item>
+        <el-form-item :label="isEdit ? '密码（留空表示不修改）' : '密码'" :required="!isEdit">
+          <el-input v-model="form.password" type="password" show-password autocomplete="new-password" />
+          <div v-if="isEdit && server?.hasPassword" class="field-hint">已保存密码，留空即不修改。</div>
+        </el-form-item>
+        <el-form-item label="设备访问码（可选）">
+          <el-input v-model="form.accessCode" placeholder="影视设置里开启「设备访问码」时才需要填写" />
+          <div v-if="isEdit && server?.accessCodeEnabled" class="field-hint">
+            当前已配置访问码：{{ server.accessCodeMask }}，留空即不修改。
+          </div>
+        </el-form-item>
+        <el-form-item label="外网播放地址（可选）">
+          <el-input v-model="form.playHost" placeholder="例如 https://media.example.com" />
+          <div class="field-hint">仅用于生成跳转链接，不参与同步。</div>
+        </el-form-item>
+      </template>
 
-      <el-form-item label="用户 ID（可留空）">
-        <el-input v-model="form.userId" placeholder="留空则自动使用管理员账号" />
-      </el-form-item>
+      <template v-else>
+        <el-form-item :label="isEdit ? 'API Key（留空表示不修改）' : 'API Key'" :required="!isEdit">
+          <el-input
+            v-model="form.apiKey"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            placeholder="在 Emby/Jellyfin 后台 → 高级 → API 密钥 中创建"
+          />
+          <div v-if="isEdit && server?.apiKeyMask" class="field-hint">当前密钥：{{ server.apiKeyMask }}</div>
+        </el-form-item>
+        <el-form-item label="用户 ID（可留空）">
+          <el-input v-model="form.userId" placeholder="留空则自动使用管理员账号" />
+        </el-form-item>
+      </template>
 
       <el-form-item label="自动同步">
         <div class="ph-row" style="width: 100%">
@@ -63,10 +87,10 @@
             <div>
               连接成功：
               <strong>{{ testResult.serverName || '未知服务器' }}</strong>
-              <span class="ph-muted"> · v{{ testResult.version || '?' }} · {{ testResult.latencyMs }}ms</span>
+              <span class="ph-muted"> · {{ testResult.version ? `v${testResult.version} · ` : '' }}{{ testResult.latencyMs }}ms</span>
             </div>
-            <div v-if="testResult.apiBasePath !== undefined" class="ph-muted" style="font-size: 12px; margin-top: 2px">
-              API 路径：{{ testResult.apiBasePath || '/' }}
+            <div v-if="testResult.apiBasePath" class="ph-muted" style="font-size: 12px; margin-top: 2px">
+              API 路径：{{ testResult.apiBasePath }}
             </div>
             <div v-if="testResult.libraries?.length" class="lib-list">
               <span class="ph-chip" v-for="lib in testResult.libraries" :key="lib.externalId">
@@ -118,6 +142,10 @@ const form = reactive({
   baseUrl: '',
   apiKey: '',
   userId: '',
+  username: '',
+  password: '',
+  accessCode: '',
+  playHost: '',
   syncEnabled: false,
   syncIntervalMinutes: 360,
 });
@@ -129,34 +157,53 @@ const testError = ref('');
 
 const isEdit = computed(() => Boolean(props.server?.id));
 const currentType = computed(() => props.types.find((item) => item.value === form.type));
+const isPasswordAuth = computed(() => currentType.value?.authMode === 'password' || form.type === 'fnos');
+
+const baseUrlPlaceholder = computed(() =>
+  isPasswordAuth.value
+    ? 'http://192.168.1.10:5666 或 http://192.168.1.10:5666/v'
+    : 'http://192.168.1.10:8096 或 http://192.168.1.10:8096/emby',
+);
+
+const baseUrlHint = computed(() =>
+  isPasswordAuth.value
+    ? '填飞牛影视的访问地址即可，带不带 /v 都会自动探测。容器内访问请用局域网 IP。'
+    : '从 Docker 容器访问时请用局域网 IP，不要用 127.0.0.1。地址可带或不带 /emby 前缀，系统会自动探测。',
+);
 
 function handleOpen() {
   testResult.value = null;
   testError.value = '';
+  const base = {
+    type: 'emby',
+    name: '',
+    baseUrl: '',
+    apiKey: '',
+    userId: '',
+    username: '',
+    password: '',
+    accessCode: '',
+    playHost: '',
+    syncEnabled: false,
+    syncIntervalMinutes: 360,
+  };
   if (props.server) {
-    Object.assign(form, {
+    Object.assign(form, base, {
       type: props.server.type,
       name: props.server.name,
       baseUrl: props.server.baseUrl,
-      apiKey: '',
       userId: props.server.userId || '',
+      username: props.server.username || '',
+      playHost: props.server.playHost || '',
       syncEnabled: Boolean(props.server.syncEnabled),
       syncIntervalMinutes: props.server.syncIntervalMinutes || 360,
     });
   } else {
-    Object.assign(form, {
-      type: 'emby',
-      name: '',
-      baseUrl: '',
-      apiKey: '',
-      userId: '',
-      syncEnabled: false,
-      syncIntervalMinutes: 360,
-    });
+    Object.assign(form, base);
   }
 }
 
-function validate(requireKey = true) {
+function validate(requireCredential = true) {
   if (!form.name.trim()) {
     ElMessage.warning('请填写服务器名称');
     return false;
@@ -165,7 +212,16 @@ function validate(requireKey = true) {
     ElMessage.warning('请填写服务地址');
     return false;
   }
-  if (requireKey && !form.apiKey.trim()) {
+  if (isPasswordAuth.value) {
+    if (!form.username.trim()) {
+      ElMessage.warning('请填写飞牛影视账号');
+      return false;
+    }
+    if (requireCredential && !form.password) {
+      ElMessage.warning('请填写飞牛影视密码');
+      return false;
+    }
+  } else if (requireCredential && !form.apiKey.trim()) {
     ElMessage.warning('请填写 API Key');
     return false;
   }
@@ -179,15 +235,24 @@ async function handleTest() {
   testResult.value = null;
   try {
     let result;
-    if (isEdit.value && !form.apiKey.trim()) {
+    const credentialChanged = isPasswordAuth.value ? Boolean(form.password) : Boolean(form.apiKey.trim());
+    if (isEdit.value && !credentialChanged) {
       result = await api.servers.test(props.server.id);
     } else {
-      result = await api.servers.testConfig({
+      const payload = {
         type: form.type,
         baseUrl: form.baseUrl,
-        apiKey: form.apiKey,
         userId: form.userId,
-      });
+      };
+      if (isPasswordAuth.value) {
+        payload.username = form.username;
+        payload.password = form.password;
+        payload.accessCode = form.accessCode;
+        payload.playHost = form.playHost;
+      } else {
+        payload.apiKey = form.apiKey;
+      }
+      result = await api.servers.testConfig(payload);
     }
     testResult.value = { ...result, ok: true };
   } catch (error) {
@@ -210,13 +275,21 @@ async function handleSave() {
       syncEnabled: form.syncEnabled,
       syncIntervalMinutes: form.syncIntervalMinutes,
     };
-    if (form.apiKey.trim()) payload.apiKey = form.apiKey;
+    if (isPasswordAuth.value) {
+      payload.username = form.username.trim();
+      if (form.password) payload.password = form.password;
+      if (form.accessCode) payload.accessCode = form.accessCode;
+      payload.playHost = form.playHost.trim();
+    } else if (form.apiKey.trim()) {
+      payload.apiKey = form.apiKey;
+    }
+
     if (isEdit.value) {
       await api.servers.update(props.server.id, payload);
       ElMessage.success('已保存修改');
     } else {
       await api.servers.create(payload);
-      ElMessage.success('已添加，正在后台探测连接');
+      ElMessage.success('已添加，正在后台登录并探测媒体库');
     }
     emit('saved');
     emit('update:modelValue', false);
@@ -240,9 +313,6 @@ async function handleSave() {
   color: var(--ph-text-3);
   line-height: 1.6;
   margin-top: 4px;
-}
-.field-hint.warn {
-  color: var(--ph-warn);
 }
 .test-result {
   margin-top: 4px;

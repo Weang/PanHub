@@ -309,15 +309,14 @@ test('两台服务器同一个剧集：清理不会删掉另一台服务器独�
   }
 });
 
-test('飞牛影视适配器只做兼容性探测，并如实标注未验证', async () => {
+test('飞牛影视走独立协议：拿它连 Emby 服务器会明确失败，而不是假装兼容', async () => {
   const { status, body } = await api('/api/libraries/test-config', {
     method: 'POST',
-    body: { type: 'fnos', baseUrl: mockA.url, apiKey: 'test-key' },
+    body: { type: 'fnos', baseUrl: mockA.url, username: 'fnos', password: 'whatever' },
   });
-  assert.equal(status, 200);
-  assert.equal(body.data.compatibility.verified, false);
-  assert.equal(body.data.compatibility.mode, 'emby-compatible');
-  assert.ok(body.data.compatibility.warnings.some((item) => item.includes('未公开')));
+  assert.equal(status, 502);
+  assert.equal(body.ok, false);
+  assert.match(body.error.message, /无法连接飞牛影视/);
 });
 
 test('飞牛影视适配器对非 Emby 服务明确失败', async () => {
@@ -330,7 +329,7 @@ test('飞牛影视适配器对非 Emby 服务明确失败', async () => {
   try {
     const { status, body } = await api('/api/libraries/test-config', {
       method: 'POST',
-      body: { type: 'fnos', baseUrl: `http://127.0.0.1:${port}`, apiKey: 'test-key' },
+      body: { type: 'fnos', baseUrl: `http://127.0.0.1:${port}`, username: 'fnos', password: 'whatever' },
     });
     assert.equal(status, 502);
     assert.equal(body.ok, false);

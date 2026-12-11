@@ -13,7 +13,7 @@ NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统
 | 多服务器管理 | ✅ | 增删改查、启用/禁用、自动探测地址与版本、API Key 加密存储 |
 | Emby 接入 | ✅ | 真实 Emby 4.x API：`/System/Info`、`/Users`、`/Views`、`/Users/{id}/Items` |
 | Jellyfin 接入 | ✅ | 真实 Jellyfin 10.x API（`Authorization: MediaBrowser Token=...`） |
-| 飞牛影视接入 | ⚠️ 实验 | 接口未公开，只做 Emby 兼容性探测并如实报告，不假设可用 |
+| 飞牛影视接入 | ✅ | 按 TriMeMedia 协议实现：账号密码登录 + authx 请求签名 + 媒体库/条目/季集/图片（参考 MoviePilot `trimemedia`） |
 | 连接测试 | ✅ | 保存前测试 + 保存后后台探测，返回服务器名/版本/延迟/媒体库列表 |
 | 媒体库同步 | ✅ | 电影、电视剧、季、集全量分页拉取，持久化到 SQLite，支持手动 + 定时 |
 | 统一影视模型 | ✅ | 跨服务器共享元数据（TMDB ID / 标题+年份去重），入库情况按服务器独立记录 |
@@ -99,10 +99,11 @@ PanHub/
 
 | 表 | 作用 |
 | --- | --- |
-| `library_server` | 媒体服务器。`api_key` 为 AES-256-GCM 密文，`api_base_path` 缓存探测结果 |
+| `library_server` | 媒体服务器。凭据（API Key / 密码 / 访问码）均为 AES-256-GCM 密文，`api_base_path` 缓存探测结果 |
 | `media_library` | 服务器内部的媒体库（Emby Views），一台服务器多条 |
 | `media_item` | 影视元数据，**跨服务器共享**。`UNIQUE(type, match_key)`，`match_key = 归一化标题|年份` |
 | `media_item_source` | 影视/季/集 在各服务器上的外部 ID，**按服务器独立**。删除服务器只删这里 |
+| `library_server` 凭据列 | Emby/Jellyfin 用 `api_key`；飞牛影视用 `username` + `password`（密文）+ `access_code`（密文）+ `play_host` |
 | `season` / `episode` | 季、集。`episode` 逻辑唯一键 = (作品, 季号, 集号) |
 | `media_file` | 实际文件，`UNIQUE(server_id, external_item_id)`，含路径/大小/分辨率/编码 |
 | `task` / `task_log` | 任务与日志，任务全量落库，重启后自动重新排队 |
@@ -130,12 +131,37 @@ docker compose up -d --build
 
 ### 首次配置
 
-1. **Emby**：后台 → 设置（齿轮）→ 高级 → API 密钥 → 新建 → 复制。
-2. **Jellyfin**：控制台 → API 密钥 → 新建。
-3. 填地址：`http://192.168.1.10:8096` 或 `http://192.168.1.10:8096/emby`，两种都能自动探测。
-   **容器内访问不要填 127.0.0.1**，那是容器自己。
-4. 点「测试连接」→ 看到服务器名、版本和媒体库列表后再保存。
-5. 保存后会自动跑一次探测任务；随后点「立即同步」，在任务中心看进度。
+**Emby**
+
+1. 后台 → 设置（齿轮）→ 高级 → API 密钥 → 新建 → 复制。
+2. 填地址 `http://192.168.1.10:8096` 或 `http://192.168.1.10:8096/emby`，两种都能自动探测。
+
+**Jellyfin**
+
+1. 控制台 → API 密钥 → 新建。
+2. 填地址 `http://192.168.1.10:8096`。
+
+**飞牛影视（fnOS）**
+
+1. 类型选「飞牛影视」，地址填影视应用的访问地址，如 `http://192.168.1.10:5666`（带不带 `/v` 都行，会自动探测）。
+2. 账号密码填**飞牛影视的登录账号**，不是飞牛 OS 的设备账号。
+3. 影视设置里开启了「设备访问码」时才需要填访问码；填了会先校验 `{root}/c/{code}` 拿会话 Cookie。
+4. 外网播放地址可留空，只用于生成跳转链接。
+
+> 通用：**容器内访问不要填 127.0.0.1**，那是容器自己。点「测试连接」看到服务器名、版本和媒体库列表再保存；保存后会自动跑一次探测任务，随后点「立即同步」。
+
+### 飞牛影视协议说明
+
+飞牛影视**不是** Emby 兼容服务，用的是自己的 TriMeMedia 协议，实现依据 MoviePilot v3 的 `app/modules/trimemedia`：
+
+- 服务根地址 `http://IP:5666`，业务接口在 `/v/api/v1`，登录在 `/v/api/v2`
+- 登录：`POST /v/api/v2/user/loginByPassword`，密码传 SHA-256 十六进制摘要；旧服务端回退 `/v/api/v1/login` 明文
+- 每个请求带 `Authorization: <token>`（不带 Bearer）与 `authx: nonce=..&timestamp=..&sign=md5(...)` 签名
+- 媒体库 `/mdb/list`（管理员）或 `/mediadb/list`；条目 `POST /item/list`；季 `/season/list/{guid}`；集 `/episode/list/{guid}`
+- 图片是 `/api/v1/sys/img/...` 相对路径，PanHub 通过 `/api/images/...?img=` 代理转发，浏览器不接触影视服务的登录态
+- 飞牛没有「按库批量拉季/集」的接口，因此同步是逐部剧查询（任务日志里能看到 `逐剧拉取季/集`）
+
+相关源码：`backend/src/adapters/fnos/FnosAdapter.js`；对应测试：`backend/test/mock-fnos.js` + `backend/test/fnos.test.js`（含访问码、签名、错误密码、非影视服务等用例）。
 
 ### 环境变量
 
@@ -311,7 +337,7 @@ docker compose start panhub
 
 ## 10. 已知风险与说明
 
-- **飞牛影视**：官方没有公开影视应用的 API 文档，`FnosAdapter` 只按 Emby 兼容接口探测，返回 `verified: false` 与探测明细。探测失败就明确报错，不会假装成功。
+- **飞牛影视**：官方没有公开 API 文档，协议来自 MoviePilot `trimemedia` 的反向实现，可能随影视应用版本变化。连接测试会真实登录并读取版本/媒体库，失败时明确报错；`compatibility` 字段会记录协议模式、登录协议（v1/v2）与账号是否管理员。若某天登录接口变更，只需改 `FnosAdapter.login()`。
 - **夸克网盘 / PanSou**：P2 才接入，且夸克没有稳定公开接口，届时会把风险写进适配器注释与界面提示。
 - **Docker 构建**：本机（macOS 无 Docker）未执行 `docker build`，镜像构建逻辑依赖标准多阶段流程；CI 会跑 `npm ci` + `npm test` + `npm run build`，镜像由 GitHub Actions 多架构构建。首次部署建议先 `docker compose build` 本地验证。
 - **无认证**：P0 为内网单用户模式，请勿直接暴露到公网；P4 会补认证与权限。

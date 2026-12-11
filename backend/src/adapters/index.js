@@ -19,9 +19,10 @@ export const ADAPTER_TYPES = [
   {
     value: 'fnos',
     label: '飞牛影视',
-    description: '飞牛 OS 内置影视应用，接口未公开，仅做 Emby 兼容性探测',
-    docs: null,
-    experimental: true,
+    description: '飞牛 OS 影视应用（TriMeMedia 协议），用飞牛影视账号密码登录，地址形如 http://IP:5666',
+    docs: 'https://club.fnnas.com/',
+    authMode: 'password',
+    experimental: false,
   },
 ];
 
@@ -34,12 +35,41 @@ const REGISTRY = {
 /**
  * 根据配置创建适配器（不依赖数据库，可用于「保存前测试连接」）
  */
-export function createAdapter({ type, baseUrl, apiKey, userId, apiBasePath, id = null, name = '', logger, timeoutMs, retries }) {
+export function createAdapter({
+  type,
+  baseUrl,
+  apiKey,
+  userId,
+  apiBasePath,
+  username,
+  password,
+  accessCode,
+  playHost,
+  id = null,
+  name = '',
+  logger,
+  timeoutMs,
+  retries,
+}) {
   const AdapterClass = REGISTRY[String(type || '').toLowerCase()];
   if (!AdapterClass) {
     throw new Error(`不支持的媒体服务器类型：${type}`);
   }
-  return new AdapterClass({ id, name, baseUrl, apiKey, userId, apiBasePath, logger, timeoutMs, retries });
+  return new AdapterClass({
+    id,
+    name,
+    baseUrl,
+    apiKey,
+    userId,
+    apiBasePath,
+    username,
+    password,
+    accessCode,
+    playHost,
+    logger,
+    timeoutMs,
+    retries,
+  });
 }
 
 /** 从数据库记录创建适配器（自动解密 API Key） */
@@ -51,6 +81,10 @@ export function adapterFromServer(server, options = {}) {
     apiKey: decryptSecret(server.api_key),
     userId: server.user_id,
     apiBasePath: server.api_base_path,
+    username: server.username || null,
+    password: decryptSecret(server.password),
+    accessCode: decryptSecret(server.access_code),
+    playHost: server.play_host || null,
     id: server.id,
     name: server.name,
     logger: options.logger,

@@ -1,12 +1,6 @@
 import { getDb } from '../../database/client.js';
 import { adapterFromServer } from '../../adapters/index.js';
-import {
-  isMediaCollection,
-  normalizeEpisode,
-  normalizeMovie,
-  normalizeSeason,
-  normalizeSeries,
-} from '../../adapters/normalize.js';
+import { isMediaCollection } from '../../adapters/normalize.js';
 import * as libraryRepo from '../library/library.repository.js';
 import * as mediaRepo from '../media/media.repository.js';
 import { Errors } from '../../utils/errors.js';
@@ -18,6 +12,9 @@ const PHASES = {
   seasons: [0.62, 0.72],
   episodes: [0.72, 0.97],
 };
+
+const PAGE_SIZE = 200;
+const MAX_PAGES = 5000;
 
 function subProgress(phase, fraction) {
   const [from, to] = PHASES[phase] || [0, 1];
@@ -37,14 +34,12 @@ function shouldSyncMovies(collectionType) {
   return ['movies', 'mixed', 'homevideos'].includes(type);
 }
 
-function pageFraction(page) {
-  if (page.total && page.total > 0) return Math.min(1, page.fetched / page.total);
-  return 0.5;
-}
-
 /**
- * 媒体库同步主流程（作为 library.sync 任务的处理器）
- * 真实拉取 Emby/Jellyfin 数据后写入 SQLite，不做任何模拟数据。
+ * 媒体库同步主流程（library.sync 任务处理器）
+ *
+ * 两种拉取策略由适配器能力决定：
+ * - Emby/Jellyfin：按库批量拉取电影/剧集/季/集
+ * - 飞牛影视：只能逐部剧查询季与集（协议没有按库批量接口）
  */
 export async function runLibrarySync(ctx) {
   const payload = ctx.task.payload || {};
@@ -94,6 +89,7 @@ export async function runLibrarySync(ctx) {
     apiBasePath: info.apiBasePath,
     latencyMs: info.latencyMs,
     userId: info.userId,
+    userName: info.userName,
     warnings: info.warnings,
   });
 
@@ -101,7 +97,7 @@ export async function runLibrarySync(ctx) {
   ctx.update({ progress: 6, step: '读取媒体库列表' });
   const libraries = await adapter.getLibraries();
   if (!libraries.length) {
-    ctx.log('warn', '该服务器未返回任何媒体库（Views），请确认媒体库已在服务器上创建');
+    ctx.log('warn', '该服务器未返回任何媒体库，请确认媒体库已在服务器上创建或账号有访问权限');
   }
   libraryRepo.upsertLibraries(serverId, libraries);
   const removed = libraryRepo.pruneLibraries(serverId, libraries.map((item) => item.externalId));
@@ -117,6 +113,7 @@ export async function runLibrarySync(ctx) {
   });
 
   ctx.log('info', `待同步媒体库 ${targets.length} 个`, {
+    strategy: adapter.capabilities.bulkChildSync ? '批量拉取季/集' : '逐剧拉取季/集',
     libraries: targets.map((item) => `${item.name}${item.collectionType ? `/${item.collectionType}` : ''}`),
   });
 
@@ -156,91 +153,17 @@ export async function runLibrarySync(ctx) {
       taskId,
     };
 
-    ctx.update({
-      progress: rangeStart,
-      step: `同步媒体库：${library.name}`,
-    });
+    ctx.update({ progress: rangeStart, step: `同步媒体库：${library.name}` });
 
     const libraryStat = { name: library.name, movies: 0, series: 0, seasons: 0, episodes: 0, files: 0 };
     let libraryFailed = null;
 
     try {
       if (shouldSyncMovies(library.collectionType)) {
-        const { total } = await adapter.fetchAllItems({
-          libraryExternalId: library.externalId,
-          includeItemTypes: 'Movie',
-          onPage: (page) => {
-            ctx.throwIfCancelled();
-            const result = persistMoviePage(page.items, libraryCtx);
-            libraryStat.movies += result.items;
-            libraryStat.files += result.files;
-            result.ids.forEach((id) => touchedItemIds.add(id));
-            ctx.update({
-              progress: rangeStart + rangeSize * subProgress('movies', pageFraction(page)),
-              step: `同步电影：${library.name}（${page.fetched}/${page.total ?? '?'}）`,
-            });
-          },
-        });
-        ctx.log('info', `电影同步完成：${library.name}，共 ${total} 条`);
+        await syncMovies({ adapter, library, libraryCtx, ctx, rangeStart, rangeSize, stat: libraryStat, touchedItemIds });
       }
-
       if (shouldSyncTv(library.collectionType)) {
-        const seriesMap = new Map();
-        await adapter.fetchAllItems({
-          libraryExternalId: library.externalId,
-          includeItemTypes: 'Series',
-          onPage: (page) => {
-            ctx.throwIfCancelled();
-            const result = persistSeriesPage(page.items, libraryCtx);
-            libraryStat.series += result.items;
-            result.sources.forEach((item) => seriesMap.set(item.externalId, item.mediaItemId));
-            result.ids.forEach((id) => touchedItemIds.add(id));
-            ctx.update({
-              progress: rangeStart + rangeSize * subProgress('series', pageFraction(page)),
-              step: `同步电视剧：${library.name}（${page.fetched}/${page.total ?? '?'}）`,
-            });
-          },
-        });
-
-        // 季/集需要剧集 ID 映射，未在本次分页中出现的剧集从数据库补查
-        const resolveSeries = (externalId) => {
-          if (!externalId) return null;
-          if (seriesMap.has(externalId)) return seriesMap.get(externalId);
-          const source = mediaRepo.findSource(db, serverId, externalId, 'series');
-          const mediaItemId = source ? source.media_item_id : null;
-          seriesMap.set(externalId, mediaItemId);
-          return mediaItemId;
-        };
-
-        await adapter.fetchAllItems({
-          libraryExternalId: library.externalId,
-          includeItemTypes: 'Season',
-          onPage: (page) => {
-            ctx.throwIfCancelled();
-            const count = persistSeasonPage(page.items, libraryCtx, resolveSeries);
-            libraryStat.seasons += count;
-            ctx.update({
-              progress: rangeStart + rangeSize * subProgress('seasons', pageFraction(page)),
-              step: `同步季信息：${library.name}`,
-            });
-          },
-        });
-
-        await adapter.fetchAllItems({
-          libraryExternalId: library.externalId,
-          includeItemTypes: 'Episode',
-          onPage: (page) => {
-            ctx.throwIfCancelled();
-            const result = persistEpisodePage(page.items, libraryCtx, resolveSeries);
-            libraryStat.episodes += result.items;
-            libraryStat.files += result.files;
-            result.ids.forEach((id) => touchedItemIds.add(id));
-            ctx.update({
-              progress: rangeStart + rangeSize * subProgress('episodes', pageFraction(page)),
-              step: `同步剧集：${library.name}（${page.fetched}/${page.total ?? '?'}）`,
-            });
-          },
-        });
+        await syncTv({ adapter, library, libraryCtx, ctx, rangeStart, rangeSize, stat: libraryStat, touchedItemIds });
       }
     } catch (error) {
       libraryFailed = error;
@@ -305,14 +228,169 @@ export async function runLibrarySync(ctx) {
   return summary;
 }
 
-/** 写入一页电影 */
-function persistMoviePage(rawItems, ctx) {
+/** 拉取并写入电影 */
+async function syncMovies({ adapter, library, libraryCtx, ctx, rangeStart, rangeSize, stat, touchedItemIds }) {
+  let cursor = null;
+  let fetched = 0;
+  let total = null;
+  let rounds = 0;
+
+  while (rounds < MAX_PAGES) {
+    rounds += 1;
+    ctx.throwIfCancelled();
+    const result = await adapter.fetchMoviePage({
+      libraryExternalId: library.externalId,
+      cursor,
+      pageSize: PAGE_SIZE,
+    });
+    if (result.total !== null && result.total !== undefined) total = result.total;
+    if (!result.items.length) break;
+
+    const persisted = persistMovieItems(result.items, libraryCtx);
+    stat.movies += persisted.items;
+    stat.files += persisted.files;
+    persisted.ids.forEach((id) => touchedItemIds.add(id));
+
+    fetched += result.items.length;
+    const fraction = total ? Math.min(1, fetched / total) : 0.5;
+    ctx.update({
+      progress: rangeStart + rangeSize * subProgress('movies', fraction),
+      step: `同步电影：${library.name}（${fetched}/${total ?? '?'}）`,
+    });
+
+    cursor = result.nextCursor;
+    if (!cursor) break;
+  }
+
+  ctx.log('info', `电影同步完成：${library.name}，共 ${fetched} 条`);
+}
+
+/** 拉取并写入电视剧及其季/集 */
+async function syncTv({ adapter, library, libraryCtx, ctx, rangeStart, rangeSize, stat, touchedItemIds }) {
+  const seriesMap = new Map();
+  const seriesRefs = [];
+  let cursor = null;
+  let fetched = 0;
+  let total = null;
+  let rounds = 0;
+
+  while (rounds < MAX_PAGES) {
+    rounds += 1;
+    ctx.throwIfCancelled();
+    const result = await adapter.fetchSeriesPage({
+      libraryExternalId: library.externalId,
+      cursor,
+      pageSize: PAGE_SIZE,
+    });
+    if (result.total !== null && result.total !== undefined) total = result.total;
+    if (!result.items.length) break;
+
+    const persisted = persistSeriesItems(result.items, libraryCtx);
+    stat.series += persisted.items;
+    persisted.ids.forEach((id) => touchedItemIds.add(id));
+    persisted.sources.forEach((source) => {
+      seriesMap.set(source.externalId, source.mediaItemId);
+      seriesRefs.push(source);
+    });
+
+    fetched += result.items.length;
+    const fraction = total ? Math.min(1, fetched / total) : 0.5;
+    ctx.update({
+      progress: rangeStart + rangeSize * subProgress('series', fraction),
+      step: `同步电视剧：${library.name}（${fetched}/${total ?? '?'}）`,
+    });
+
+    cursor = result.nextCursor;
+    if (!cursor) break;
+  }
+
   const db = getDb();
-  const run = db.transaction((items) => {
+  const resolveSeries = (externalId) => {
+    if (!externalId) return null;
+    if (seriesMap.has(externalId)) return seriesMap.get(externalId);
+    const source = mediaRepo.findSource(db, adapter.id, externalId, 'series');
+    const mediaItemId = source ? source.media_item_id : null;
+    seriesMap.set(externalId, mediaItemId);
+    return mediaItemId;
+  };
+
+  if (adapter.capabilities.bulkChildSync) {
+    await adapter.fetchAllSeasons({
+      libraryExternalId: library.externalId,
+      onPage: (pageData) => {
+        ctx.throwIfCancelled();
+        stat.seasons += persistSeasonItems(pageData.items, libraryCtx, resolveSeries);
+        ctx.update({
+          progress: rangeStart + rangeSize * subProgress('seasons', pageData.total ? pageData.fetched / pageData.total : 0.5),
+          step: `同步季信息：${library.name}`,
+        });
+      },
+    });
+
+    await adapter.fetchAllEpisodes({
+      libraryExternalId: library.externalId,
+      onPage: (pageData) => {
+        ctx.throwIfCancelled();
+        const persisted = persistEpisodeItems(pageData.items, libraryCtx, resolveSeries);
+        stat.episodes += persisted.items;
+        stat.files += persisted.files;
+        persisted.ids.forEach((id) => touchedItemIds.add(id));
+        ctx.update({
+          progress: rangeStart + rangeSize * subProgress('episodes', pageData.total ? pageData.fetched / pageData.total : 0.5),
+          step: `同步剧集：${library.name}（${pageData.fetched}/${pageData.total ?? '?'}）`,
+        });
+      },
+    });
+    return;
+  }
+
+  // 逐部剧拉取季/集（飞牛影视）
+  const count = seriesRefs.length;
+  if (!count) {
+    ctx.log('info', `电视剧库没有条目：${library.name}`);
+    return;
+  }
+
+  const resolveSelf = (ref) => () => ref.mediaItemId;
+  for (let index = 0; index < count; index += 1) {
+    const ref = seriesRefs[index];
+    ctx.throwIfCancelled();
+
+    let seasons = [];
+    try {
+      seasons = await adapter.fetchSeasons(ref.externalId);
+    } catch (error) {
+      ctx.log('warn', `读取季失败：${ref.title} —— ${error.message}`);
+      continue;
+    }
+    stat.seasons += persistSeasonItems(seasons, libraryCtx, resolveSelf(ref));
+
+    for (const season of seasons) {
+      try {
+        const episodes = await adapter.fetchEpisodes(season.externalId, season.seasonNumber);
+        const persisted = persistEpisodeItems(episodes, libraryCtx, resolveSelf(ref), season.seasonNumber);
+        stat.episodes += persisted.items;
+        stat.files += persisted.files;
+        persisted.ids.forEach((id) => touchedItemIds.add(id));
+      } catch (error) {
+        ctx.log('warn', `读取集失败：${ref.title} 第 ${season.seasonNumber} 季 —— ${error.message}`);
+      }
+    }
+
+    ctx.update({
+      progress: rangeStart + rangeSize * subProgress('episodes', (index + 1) / count),
+      step: `同步剧集：${library.name}（${index + 1}/${count}）`,
+    });
+  }
+}
+
+/** 写入一页电影 */
+function persistMovieItems(items, ctx) {
+  const db = getDb();
+  const run = db.transaction((list) => {
     const ids = [];
     let files = 0;
-    for (const raw of items) {
-      const movie = normalizeMovie(raw, ctx);
+    for (const movie of list) {
       const mediaItemId = mediaRepo.upsertMediaItem(db, {
         type: 'movie',
         title: movie.title,
@@ -352,19 +430,18 @@ function persistMoviePage(rawItems, ctx) {
       files += 1;
       ids.push(mediaItemId);
     }
-    return { ids, items: items.length, files };
+    return { ids, items: list.length, files };
   });
-  return run(rawItems);
+  return run(items);
 }
 
 /** 写入一页电视剧 */
-function persistSeriesPage(rawItems, ctx) {
+function persistSeriesItems(items, ctx) {
   const db = getDb();
-  const run = db.transaction((items) => {
+  const run = db.transaction((list) => {
     const ids = [];
     const sources = [];
-    for (const raw of items) {
-      const series = normalizeSeries(raw, ctx);
+    for (const series of list) {
       const mediaItemId = mediaRepo.upsertMediaItem(db, {
         type: 'series',
         title: series.title,
@@ -393,21 +470,20 @@ function persistSeriesPage(rawItems, ctx) {
         ctx.taskId,
       );
       ids.push(mediaItemId);
-      sources.push({ externalId: series.externalId, mediaItemId });
+      sources.push({ externalId: series.externalId, mediaItemId, title: series.title });
     }
-    return { ids, items: items.length, sources };
+    return { ids, items: list.length, sources };
   });
-  return run(rawItems);
+  return run(items);
 }
 
-/** 写入一页季 */
-function persistSeasonPage(rawItems, ctx, resolveSeries) {
+/** 写入一页季，resolveItemId 负责把季映射到影视作品 */
+function persistSeasonItems(items, ctx, resolveItemId) {
   const db = getDb();
-  const run = db.transaction((items) => {
+  const run = db.transaction((list) => {
     let count = 0;
-    for (const raw of items) {
-      const season = normalizeSeason(raw, ctx);
-      const mediaItemId = resolveSeries(season.seriesExternalId);
+    for (const season of list) {
+      const mediaItemId = resolveItemId(season.seriesExternalId);
       if (!mediaItemId) continue; // 对应剧集未同步到，跳过（下轮同步会补齐）
       mediaRepo.upsertSeason(
         db,
@@ -436,11 +512,11 @@ function persistSeasonPage(rawItems, ctx, resolveSeries) {
     }
     return count;
   });
-  return run(rawItems);
+  return run(items);
 }
 
 /** 写入一页集 */
-function persistEpisodePage(rawItems, ctx, resolveSeries) {
+function persistEpisodeItems(items, ctx, resolveItemId, fallbackSeasonNumber = null) {
   const db = getDb();
   const seasonIdCache = new Map();
   const getSeasonId = (mediaItemId, seasonNumber) => {
@@ -454,29 +530,29 @@ function persistEpisodePage(rawItems, ctx, resolveSeries) {
     return value;
   };
 
-  const run = db.transaction((items) => {
+  const run = db.transaction((list) => {
     const ids = [];
     let files = 0;
     let skipped = 0;
-    for (const raw of items) {
-      const episode = normalizeEpisode(raw, ctx);
-      const mediaItemId = resolveSeries(episode.seriesExternalId);
+    for (const episode of list) {
+      const mediaItemId = resolveItemId(episode.seriesExternalId);
       if (!mediaItemId) {
         skipped += 1;
         continue;
       }
-      // 季记录可能不存在（例如服务器未返回 Season 条目），此时按季号补建
-      let seasonId = getSeasonId(mediaItemId, episode.seasonNumber);
+      const seasonNumber = episode.seasonNumber ?? fallbackSeasonNumber ?? 0;
+      let seasonId = getSeasonId(mediaItemId, seasonNumber);
       if (!seasonId) {
         seasonId = mediaRepo.upsertSeason(
           db,
           mediaItemId,
-          { seasonNumber: episode.seasonNumber, title: `第 ${episode.seasonNumber} 季`, episodeCount: 0 },
+          { seasonNumber, title: `第 ${seasonNumber} 季`, episodeCount: 0 },
           ctx.taskId,
         );
-        seasonIdCache.set(`${mediaItemId}:${episode.seasonNumber}`, seasonId);
+        seasonIdCache.set(`${mediaItemId}:${seasonNumber}`, seasonId);
       }
-      const episodeId = mediaRepo.upsertEpisode(db, mediaItemId, seasonId, episode, ctx.taskId);
+      const normalizedEpisode = { ...episode, seasonNumber };
+      const episodeId = mediaRepo.upsertEpisode(db, mediaItemId, seasonId, normalizedEpisode, ctx.taskId);
       mediaRepo.upsertSource(
         db,
         {
@@ -494,7 +570,7 @@ function persistEpisodePage(rawItems, ctx, resolveSeries) {
         mediaItemId,
         episodeId,
         fileType: 'episode',
-        seasonNumber: episode.seasonNumber,
+        seasonNumber,
         episodeNumber: episode.episodeNumber,
         externalItemId: episode.externalId,
         lastSeenTaskId: ctx.taskId,
@@ -503,7 +579,7 @@ function persistEpisodePage(rawItems, ctx, resolveSeries) {
       files += 1;
       ids.push(mediaItemId);
     }
-    return { ids, items: items.length - skipped, files, skipped };
+    return { ids, items: list.length - skipped, files, skipped };
   });
-  return run(rawItems);
+  return run(items);
 }

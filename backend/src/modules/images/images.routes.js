@@ -49,7 +49,10 @@ router.get('/:serverId/:itemId', async (req, res) => {
   const type = ALLOWED_TYPES.has(String(req.query.type)) ? String(req.query.type) : 'Primary';
   const tag = req.query.tag ? String(req.query.tag).slice(0, 128) : undefined;
   const maxHeight = Math.min(Math.max(Number(req.query.maxHeight) || 480, 32), 1600);
-  const key = `${serverId}:${itemId}:${type}:${maxHeight}:${tag || ''}`;
+  // 飞牛影视的图片是相对路径，通过 img 参数传递
+  const imgPath = req.query.img ? String(req.query.img).slice(0, 1024) : undefined;
+  const width = Math.min(Math.max(Number(req.query.w) || maxHeight, 32), 1600);
+  const key = `${serverId}:${itemId}:${type}:${maxHeight}:${tag || ''}:${imgPath || ''}`;
 
   const cached = cacheGet(key);
   if (cached) {
@@ -62,13 +65,23 @@ router.get('/:serverId/:itemId', async (req, res) => {
 
   try {
     const adapter = adapterFromServer(server, { logger });
-    // 首次访问时可能还没探测出 API 前缀
-    if (!adapter.apiBasePath) await adapter.detectApiBase();
-    const url = adapter.buildImageUrl(itemId, { type, tag, maxHeight });
-    const response = await requestStream(url, {
-      headers: { ...adapter.authHeaders(), Accept: 'image/*' },
-      timeout: 20000,
-    });
+    let response;
+    if (server.type === 'fnos') {
+      // 飞牛影视：需要登录态 + 签名，交给适配器处理
+      if (!imgPath) {
+        res.status(404).end();
+        return;
+      }
+      response = await adapter.fetchImage(imgPath, { width });
+    } else {
+      // 首次访问时可能还没探测出 API 前缀
+      if (!adapter.apiBasePath) await adapter.detectApiBase();
+      const url = adapter.buildImageUrl(itemId, { type, tag, maxHeight });
+      response = await requestStream(url, {
+        headers: { ...adapter.authHeaders(), Accept: 'image/*' },
+        timeout: 20000,
+      });
+    }
     const contentType = response.headers.get('content-type') || 'image/jpeg';
     const buffer = Buffer.from(await response.arrayBuffer());
     if (!buffer.length) {

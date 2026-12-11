@@ -895,6 +895,8 @@ a {
 }
 .el-dialog__body {
   padding: 6px 22px 18px;
+  max-height: 66vh;
+  overflow-y: auto;
 }
 .el-drawer__header {
   margin-bottom: 12px;

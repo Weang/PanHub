@@ -37,8 +37,16 @@
             <div><dt>服务器名称</dt><dd>{{ server.serverName || '未获取' }}</dd></div>
             <div><dt>服务器版本</dt><dd>{{ server.serverVersion || '未知' }}</dd></div>
             <div><dt>API 路径</dt><dd class="ph-mono">{{ server.apiBasePath || '/' }}</dd></div>
-            <div><dt>用户</dt><dd>{{ server.userId || '自动（管理员）' }}</dd></div>
-            <div><dt>API Key</dt><dd class="ph-mono">{{ server.apiKeyMask || '未配置' }}</dd></div>
+            <template v-if="server.authMode === 'password'">
+              <div><dt>影视账号</dt><dd>{{ server.username || '未配置' }}</dd></div>
+              <div><dt>密码</dt><dd>{{ server.hasPassword ? '已保存（加密）' : '未配置' }}</dd></div>
+              <div><dt>设备访问码</dt><dd>{{ server.accessCodeEnabled ? server.accessCodeMask : '未启用' }}</dd></div>
+              <div><dt>外网播放地址</dt><dd>{{ server.playHost || '未配置' }}</dd></div>
+            </template>
+            <template v-else>
+              <div><dt>用户</dt><dd>{{ server.userId || '自动（管理员）' }}</dd></div>
+              <div><dt>API Key</dt><dd class="ph-mono">{{ server.apiKeyMask || '未配置' }}</dd></div>
+            </template>
             <div><dt>最后检测</dt><dd>{{ formatDateTime(server.lastCheckAt) }}</dd></div>
             <div><dt>最后同步</dt><dd>{{ formatDateTime(server.lastSyncAt) }}（{{ fromNow(server.lastSyncAt) }}）</dd></div>
           </dl>
@@ -155,7 +163,16 @@ function statusLabel(status) {
 }
 
 function collectionTypeLabel(type) {
-  const map = { movies: '电影', tvshows: '电视剧', music: '音乐', books: '图书', mixed: '混合', photos: '照片' };
+  const map = {
+    movies: '电影',
+    tvshows: '电视剧',
+    music: '音乐',
+    audio: '音频',
+    books: '图书',
+    mixed: '混合',
+    photos: '照片',
+    others: '其他',
+  };
   if (!type) return '未标注';
   return map[type] || type;
 }

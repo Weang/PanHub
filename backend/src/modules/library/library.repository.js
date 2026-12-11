@@ -33,13 +33,27 @@ export function getServerByTypeAndUrl(type, baseUrl) {
   return getDb().prepare('SELECT * FROM library_server WHERE type = ? AND base_url = ?').get(type, baseUrl) || null;
 }
 
-export function createServer({ name, type, baseUrl, apiKeyEnc, userId, syncEnabled, syncIntervalMinutes }) {
+export function createServer({
+  name,
+  type,
+  baseUrl,
+  apiKeyEnc = '',
+  userId,
+  username,
+  passwordEnc,
+  accessCodeEnc,
+  playHost,
+  syncEnabled,
+  syncIntervalMinutes,
+}) {
   const timestamp = now();
   const info = getDb()
     .prepare(
       `INSERT INTO library_server
-        (name, type, base_url, api_key, user_id, sync_enabled, sync_interval_minutes, created_at, updated_at)
-       VALUES (@name, @type, @baseUrl, @apiKeyEnc, @userId, @syncEnabled, @syncIntervalMinutes, @createdAt, @updatedAt)`,
+        (name, type, base_url, api_key, user_id, username, password, access_code, play_host,
+         sync_enabled, sync_interval_minutes, created_at, updated_at)
+       VALUES (@name, @type, @baseUrl, @apiKeyEnc, @userId, @username, @passwordEnc, @accessCodeEnc, @playHost,
+         @syncEnabled, @syncIntervalMinutes, @createdAt, @updatedAt)`,
     )
     .run({
       name,
@@ -47,6 +61,10 @@ export function createServer({ name, type, baseUrl, apiKeyEnc, userId, syncEnabl
       baseUrl,
       apiKeyEnc,
       userId: userId || null,
+      username: username || null,
+      passwordEnc: passwordEnc || null,
+      accessCodeEnc: accessCodeEnc || null,
+      playHost: playHost || null,
       syncEnabled: syncEnabled ? 1 : 0,
       syncIntervalMinutes: syncIntervalMinutes ?? 360,
       createdAt: timestamp,
@@ -64,6 +82,10 @@ export function updateServer(id, patch) {
     baseUrl: 'base_url',
     apiKeyEnc: 'api_key',
     userId: 'user_id',
+    username: 'username',
+    passwordEnc: 'password',
+    accessCodeEnc: 'access_code',
+    playHost: 'play_host',
     enabled: 'enabled',
     syncEnabled: 'sync_enabled',
     syncIntervalMinutes: 'sync_interval_minutes',

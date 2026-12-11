@@ -185,6 +185,18 @@ export function normalizeEpisode(raw, ctx) {
 export function isMediaCollection(collectionType) {
   const type = String(collectionType || '').toLowerCase();
   if (!type) return true; // 部分第三方实现不返回 CollectionType，按未知处理，尝试同步
-  const skip = ['music', 'books', 'photos', 'playlists', 'boxsets', 'livetv', 'podcasts', 'audiobooks'];
+  const skip = [
+    'music',
+    'audio',
+    'books',
+    'photos',
+    'playlists',
+    'boxsets',
+    'livetv',
+    'podcasts',
+    'audiobooks',
+    'others',
+    'other',
+  ];
   return !skip.includes(type);
 }

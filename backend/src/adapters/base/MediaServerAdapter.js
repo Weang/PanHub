@@ -73,6 +73,14 @@ export class MediaServerAdapter {
     return this.type;
   }
 
+  /**
+   * 适配器能力声明，同步引擎据此选择拉取策略：
+   * - bulkChildSync: 能否按媒体库批量拉取季/集（Emby/Jellyfin 可以，飞牛只能逐剧查）
+   */
+  get capabilities() {
+    return { bulkChildSync: true, perSeriesChildren: false };
+  }
+
   /** 子类覆盖：认证头 */
   authHeaders() {
     return {};

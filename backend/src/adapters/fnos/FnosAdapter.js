@@ -1,25 +1,99 @@
+import crypto from 'node:crypto';
 import { MediaServerAdapter } from '../base/MediaServerAdapter.js';
-import { requestJson } from '../http.js';
+import { request, requestStream } from '../http.js';
 import { Errors } from '../../utils/errors.js';
-
-const AUTH_STYLES = [
-  { id: 'x-emby-token', headers: (key) => ({ 'X-Emby-Token': key }) },
-  { id: 'bearer', headers: (key) => ({ Authorization: `Bearer ${key}` }) },
-  { id: 'media-browser', headers: (key) => ({ Authorization: `MediaBrowser Token="${key}"` }) },
-];
+import { buildMatchKey } from '../normalize.js';
 
 /**
- * 飞牛影视（fnOS 影视应用）
+ * 飞牛影视（fnOS 影视应用，协议名 TriMeMedia）
  *
- * 重要：飞牛影视的接口没有公开文档，不能假设其完全兼容 Emby。
- * 本适配器只做「兼容性探测」——逐个尝试 Emby 兼容路径与多种认证方式，
- * 把探测结果（哪些端点/认证可用）如实返回给前端，由用户判断是否可用。
- * 探测失败时明确报错，不做任何伪造成成功的降级。
+ * 协议来源：MoviePilot v3 `app/modules/trimemedia`（api.py / trimemedia.py）。
+ * 飞牛影视**不兼容 Emby**，它是自己的 HTTP 协议：
+ *   - 根地址形如 http://IP:5666，接口在 /v 下，业务前缀 /api/v1（登录在 /api/v2）
+ *   - 认证：账号密码登录换取 token，放在 Authorization 头（不带 Bearer）
+ *   - 每个请求额外需要 authx 签名头：nonce / timestamp / md5 摘要
+ *   - 开启设备访问码时，先 GET {root}/c/{code} 换取会话 Cookie
+ *   - 媒体库：/mdb/list（管理员）或 /mediadb/list
+ *   - 条目：POST /item/list（tags.type 过滤 + 分页），季 /season/list/{guid}，集 /episode/list/{guid}
+ *   - 图片：/api/v1/sys/img{path}
  */
+
+const API_V1 = '/api/v1';
+const API_V2 = '/api/v2';
+// 飞牛 Web 客户端内置的签名盐与客户端标识，来自 MoviePilot 的实现
+const CLIENT_SALT = 'NDzZTVxnRKP8Z0jXg1VAMonaG8akvh';
+const CLIENT_KEY = '16CCEB3D-AB42-077D-36A1-F355324E4237';
+const TOKEN_TTL_MS = 10 * 60 * 1000;
+const PAGE_SIZE = 200;
+
+const md5 = (text) => crypto.createHash('md5').update(text, 'utf8').digest('hex');
+const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+
+/** 进程内会话缓存，避免图片代理每次都登录一次 */
+const sessionCache = new Map();
+
+export function clearFnosSession(serverId) {
+  if (serverId === null || serverId === undefined) return;
+  sessionCache.delete(String(serverId));
+}
+
+function buildAuthx(apiPath, body) {
+  const signedPath = apiPath.startsWith('/v') ? apiPath : `/v${apiPath}`;
+  const nonce = String(Math.floor(Math.random() * 900000) + 100000);
+  const timestamp = String(Date.now());
+  const dataHash = md5(body || '');
+  const sign = md5([CLIENT_SALT, signedPath, nonce, timestamp, dataHash, CLIENT_KEY].join('_'));
+  return `nonce=${nonce}&timestamp=${timestamp}&sign=${sign}`;
+}
+
+function parseSetCookie(headers, jar) {
+  const raw = typeof headers?.getSetCookie === 'function' ? headers.getSetCookie() : [];
+  for (const line of raw) {
+    const pair = String(line).split(';')[0];
+    const index = pair.indexOf('=');
+    if (index <= 0) continue;
+    const name = pair.slice(0, index).trim();
+    const value = pair.slice(index + 1).trim();
+    if (name) jar.set(name, value);
+  }
+}
+
+function toYear(dateText) {
+  if (!dateText) return null;
+  const match = String(dateText).match(/^(\d{4})/);
+  return match ? Number(match[1]) : null;
+}
+
+function toNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/** trim_id 形如 tm12345 / tt12345，前缀用于区分电影/剧集，数字即 TMDB ID */
+function tmdbFromTrimId(trimId) {
+  if (!trimId) return null;
+  const match = String(trimId).match(/^(?:tt|tm)(\d+)$/);
+  return match ? match[1] : null;
+}
+
+function rating(value) {
+  const number = parseFloat(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 export class FnosAdapter extends MediaServerAdapter {
-  constructor(options) {
-    super(options);
-    this._authStyle = null;
+  constructor(options = {}) {
+    super({ ...options, apiKey: options.apiKey || CLIENT_KEY });
+    this.username = options.username || '';
+    this.password = options.password || '';
+    this.accessCode = options.accessCode || null;
+    this.playHost = options.playHost || null;
+    this.token = null;
+    this.cookieJar = new Map();
+    this.userInfo = null;
+    this._fnHost = null;
+    this._loginPromise = null;
+    this._loginProtocol = null;
     this.compatReport = null;
   }
 
@@ -27,114 +101,596 @@ export class FnosAdapter extends MediaServerAdapter {
     return 'fnos';
   }
 
+  get displayName() {
+    return '飞牛影视';
+  }
+
+  get capabilities() {
+    // 飞牛没有「按库批量拉季/集」的接口，只能逐剧查询
+    return { bulkChildSync: false, perSeriesChildren: true };
+  }
+
   authHeaders() {
-    if (!this.apiKey) return {};
-    const style = AUTH_STYLES.find((item) => item.id === this._authStyle);
-    if (style) return style.headers(this.apiKey);
-    return { 'X-Emby-Token': this.apiKey };
+    const headers = {};
+    if (this.token) headers.Authorization = this.token;
+    if (this.cookieJar.size) headers.Cookie = [...this.cookieJar].map(([key, value]) => `${key}=${value}`).join('; ');
+    return headers;
+  }
+
+  get cookies() {
+    return [...this.cookieJar].map(([key, value]) => `${key}=${value}`).join('; ') || null;
+  }
+
+  /** 探测 /v 前缀，返回可用的服务根地址 */
+  async resolveHost(force = false) {
+    if (this._fnHost && !force) return this._fnHost;
+
+    if (this.apiBasePath !== null && !force) {
+      // 复用上次探测结果：rootUrl 可能已带 /v，也可能需要补上保存的前缀
+      const base = this.rootUrl.replace(/\/+$/, '');
+      if (/\/v$/i.test(base)) this._fnHost = base;
+      else if (this.apiBasePath && this.apiBasePath !== '/') this._fnHost = `${base}${this.apiBasePath}`;
+      else this._fnHost = base;
+      return this._fnHost;
+    }
+
+    const url = new URL(this.rootUrl);
+    const rootPath = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '');
+    const candidates = [];
+    if (/\/v$/i.test(rootPath)) {
+      candidates.push(this.rootUrl);
+    } else {
+      candidates.push(`${this.rootUrl}/v`);
+      candidates.push(this.rootUrl);
+    }
+
+    const failures = [];
+    for (const host of candidates) {
+      try {
+        const version = await this.sysVersionAt(host);
+        if (version) {
+          this._fnHost = host;
+          this.apiBasePath = new URL(host).pathname || '';
+          this.logger.debug('飞牛影视服务地址探测成功', { host });
+          return host;
+        }
+      } catch (error) {
+        failures.push({ host, message: error.message, status: error.status });
+      }
+    }
+
+    throw Errors.upstream(
+      '无法连接飞牛影视。请确认地址与端口（影视应用通常是 http://飞牛IP:5666 或 http://飞牛IP:5666/v），并确认影视应用已启动。',
+      { failures },
+    );
+  }
+
+  async sysVersionAt(host) {
+    const data = await this.callApi('/sys/version', { host, token: null, retryAuth: false, timeout: 8000 });
+    if (!data) return null;
+    return {
+      frontend: data.version || null,
+      backend: data.mediasrvVersion || null,
+    };
   }
 
   /**
-   * 探测飞牛影视是否提供 Emby 兼容接口
-   * @returns {Promise<{ok:boolean, verified:boolean, mode:string, endpoints:Array, warnings:string[]}>}
+   * 统一请求：签名 + token + Cookie，业务码非 0 视为失败
+   * @returns {Promise<any>} 响应中的 data 字段
    */
-  async probeCompatibility() {
-    if (this.compatReport) return this.compatReport;
-    const url = new URL(this.rootUrl);
-    const origin = url.origin;
-    const bases = this.candidateBases();
-    const endpoints = [];
-    const warnings = [
-      '飞牛影视未公开 API 文档，本适配器按 Emby 兼容接口进行探测，结果未经验证。',
-      '若探测失败，请在「系统设置 → 日志」中查看探测细节，或在飞牛影视开启 API 后重试。',
-    ];
+  async callApi(api, options = {}) {
+    const {
+      method = 'get',
+      data,
+      basePath = API_V1,
+      token,
+      host,
+      retryAuth = true,
+      timeout,
+      redirect = 'follow',
+    } = options;
 
-    let workingBase = null;
-    let workingStyle = null;
+    const serviceHost = host || (await this.resolveHost());
+    const apiPath = `${basePath}${api}`;
+    const body = method === 'get' ? undefined : JSON.stringify(data ?? {});
+    const effectiveToken = token === undefined ? this.token : token;
 
-    outer: for (const candidate of bases) {
-      const base = `${origin}${candidate}`;
-      for (const style of AUTH_STYLES) {
-        try {
-          const { data, response } = await requestJson(`${base}/System/Info/Public`, {
-            timeout: Math.min(this.timeoutMs, 8000),
-            retries: 0,
-            headers: { Accept: 'application/json', ...style.headers(this.apiKey) },
-            logger: this.logger,
-          });
-          const looksValid = Boolean(data && (data.ServerName || data.Version || data.Id));
-          endpoints.push({
-            path: `${candidate || '/'}/System/Info/Public`,
-            authStyle: style.id,
-            status: response.status,
-            ok: looksValid,
-            note: looksValid ? '返回媒体服务器信息' : '响应不是媒体服务器信息',
-          });
-          if (looksValid) {
-            workingBase = base;
-            workingStyle = style.id;
-            this.apiBasePath = candidate || '';
-            this._apiBase = base;
-            break outer;
-          }
-        } catch (error) {
-          endpoints.push({
-            path: `${candidate || '/'}/System/Info/Public`,
-            authStyle: style.id,
-            status: error.status || null,
-            ok: false,
-            note: error.message,
-          });
-        }
-      }
-    }
-
-    const report = {
-      ok: Boolean(workingBase),
-      verified: false,
-      mode: 'emby-compatible',
-      apiBasePath: this.apiBasePath || '',
-      authStyle: workingStyle,
-      endpoints,
-      warnings,
-      checkedAt: new Date().toISOString(),
+    const headers = {
+      Accept: 'application/json',
+      Referer: serviceHost,
+      authx: buildAuthx(apiPath, body),
     };
+    if (effectiveToken) headers.Authorization = effectiveToken;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const cookie = this.cookies;
+    if (cookie) headers.Cookie = cookie;
 
-    if (workingBase) {
-      this._authStyle = workingStyle;
-      // 继续探测用户与媒体库，确认不只能读公开信息
-      try {
-        const users = await this.json('/Users');
-        report.endpoints.push({
-          path: '/Users',
-          authStyle: workingStyle,
-          ok: Array.isArray(users) && users.length > 0,
-          note: Array.isArray(users) ? `返回 ${users.length} 个用户` : '响应格式异常',
-        });
-        if (!Array.isArray(users) || !users.length) {
-          report.ok = false;
-          warnings.push('/Users 未返回可用用户，无法读取媒体库。');
-        }
-      } catch (error) {
-        report.ok = false;
-        report.endpoints.push({ path: '/Users', authStyle: workingStyle, ok: false, note: error.message });
-        warnings.push(`读取用户失败：${error.message}`);
+    let response;
+    try {
+      response = await request(`${serviceHost}${apiPath}`, {
+        method: method.toUpperCase(),
+        headers,
+        body,
+        timeout: timeout || this.timeoutMs,
+        retries: method === 'get' ? 1 : 0,
+        redirect,
+        logger: this.logger,
+      });
+    } catch (error) {
+      if (retryAuth && effectiveToken && (error.status === 401 || error.status === 403)) {
+        await this.relogin();
+        return this.callApi(api, { ...options, retryAuth: false });
       }
-    } else {
-      warnings.push('全部探测组合均失败：该地址/端口上没有发现 Emby 兼容接口。');
+      throw error;
     }
 
-    this.compatReport = report;
-    if (!report.ok) this._apiBase = null;
-    return report;
+    parseSetCookie(response.headers, this.cookieJar);
+    if (redirect === 'manual' && response.status >= 300 && response.status < 400) {
+      return response;
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(response.text || '{}');
+    } catch {
+      throw Errors.upstream('飞牛影视返回了非 JSON 内容，请确认该地址是影视服务而不是飞牛主界面');
+    }
+
+    const code = Number(payload.code);
+    if (code !== 0) {
+      if (retryAuth && effectiveToken && (code === 401 || code === 403)) {
+        await this.relogin();
+        return this.callApi(api, { ...options, retryAuth: false });
+      }
+      const error = Errors.upstream(`飞牛影视接口错误（${code}）：${payload.msg || '未知错误'}`, {
+        api,
+        code,
+      });
+      error.upstreamCode = code;
+      throw error;
+    }
+    return payload.data;
   }
 
-  async testConnection(options = {}) {
-    const report = await this.probeCompatibility();
-    if (!report.ok) {
-      throw Errors.upstream('飞牛影视兼容性探测失败，无法确认接口可用', { compatibility: report });
+  /** 开启设备访问码时先校验，成功后会话带上 Cookie */
+  async verifyAccessCode(host) {
+    if (!this.accessCode) return;
+    const root = host.replace(/\/v$/i, '');
+    let current = `${root}/c/${encodeURIComponent(this.accessCode)}`;
+    for (let hop = 0; hop < 5; hop += 1) {
+      let response;
+      try {
+        response = await request(current, {
+          method: 'GET',
+          headers: { Accept: 'text/html,application/json' },
+          redirect: 'manual',
+          retries: 0,
+          timeout: 10000,
+          logger: this.logger,
+        });
+      } catch (error) {
+        if (error.status === 404) {
+          throw Errors.upstreamAuth('飞牛影视访问码校验失败，请检查设备访问码是否正确');
+        }
+        throw error;
+      }
+      parseSetCookie(response.headers, this.cookieJar);
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location) break;
+        current = new URL(location, current).toString();
+        continue;
+      }
+      if (response.status === 404) {
+        throw Errors.upstreamAuth('飞牛影视访问码校验失败，请检查设备访问码是否正确');
+      }
+      break;
     }
-    const result = await super.testConnection(options);
-    return { ...result, compatibility: report, warnings: [...(result.warnings || []), ...report.warnings] };
+  }
+
+  async login() {
+    if (!this.username || !this.password) {
+      throw Errors.upstreamAuth('飞牛影视需要填写账号与密码');
+    }
+    const host = await this.resolveHost();
+    await this.verifyAccessCode(host);
+
+    const data = { username: this.username, password: sha256(this.password), app_name: 'trimemedia-web' };
+    let payload = null;
+    try {
+      payload = await this.callApi('/user/loginByPassword', {
+        method: 'post',
+        basePath: API_V2,
+        data,
+        host,
+        token: null,
+        retryAuth: false,
+      });
+      this._loginProtocol = 'v2';
+    } catch (error) {
+      const notSupported =
+        error.upstreamCode === 404 ||
+        error.upstreamCode === 405 ||
+        error.status === 404 ||
+        error.status === 405;
+      if (!notSupported) {
+        // 账号密码错误等业务失败：明确返回认证错误，避免被当成网络问题
+        const detail = String(error.message).replace(/^飞牛影视接口错误（\d+）：/, '');
+        throw Errors.upstreamAuth(`飞牛影视登录失败：${detail}`);
+      }
+      // 旧版服务端没有 v2 登录接口，回退到 v1 明文登录
+      payload = await this.callApi('/login', {
+        method: 'post',
+        data: { username: this.username, password: this.password, app_name: 'trimemedia-web' },
+        host,
+        token: null,
+        retryAuth: false,
+      });
+      this._loginProtocol = 'v1';
+    }
+
+    const token = payload?.token;
+    if (!token) throw Errors.upstreamAuth('飞牛影视登录失败：未返回登录令牌');
+    this.token = token;
+
+    if (this.id) {
+      sessionCache.set(String(this.id), {
+        token,
+        cookies: new Map(this.cookieJar),
+        host,
+        at: Date.now(),
+      });
+    }
+    return token;
+  }
+
+  async ensureSession() {
+    if (this.token) return this.token;
+    if (this.id) {
+      const cached = sessionCache.get(String(this.id));
+      if (cached && Date.now() - cached.at < TOKEN_TTL_MS) {
+        this.token = cached.token;
+        this._fnHost = cached.host;
+        this.cookieJar = new Map(cached.cookies || []);
+        return this.token;
+      }
+    }
+    if (!this._loginPromise) {
+      this._loginPromise = this.login().finally(() => {
+        this._loginPromise = null;
+      });
+    }
+    return this._loginPromise;
+  }
+
+  async relogin() {
+    this.logger.debug('飞牛影视会话失效，重新登录');
+    this.token = null;
+    this.userInfo = null;
+    if (this.id) sessionCache.delete(String(this.id));
+    return this.ensureSession();
+  }
+
+  async getUserInfo(force = false) {
+    if (this.userInfo && !force) return this.userInfo;
+    await this.ensureSession();
+    const data = await this.callApi('/user/info');
+    this.userInfo = data || null;
+    return this.userInfo;
+  }
+
+  async getLibraries() {
+    await this.ensureSession();
+    const user = await this.getUserInfo();
+    const isAdmin = Number(user?.is_admin) === 1;
+    const list = (await this.callApi(isAdmin ? '/mdb/list' : '/mediadb/list')) || [];
+
+    return list
+      .map((library) => {
+        const category = this.mapCategory(library.category);
+        return {
+          externalId: String(library.guid),
+          name: library.name || library.title || '未命名媒体库',
+          collectionType: category,
+          imageUrl: this.posterProxy(library.guid, (library.posters || []).find(Boolean), 200),
+          providerItemCount: null,
+          isAdminLibrary: isAdmin,
+        };
+      })
+      .filter((library) => Boolean(library.externalId));
+  }
+
+  /** 飞牛分类 → 统一 collectionType（Emby 风格），便于复用同一套同步逻辑 */
+  mapCategory(category) {
+    const value = String(category || '').toLowerCase();
+    if (value === 'movie' || value === 'movies') return 'movies';
+    if (value === 'tv' || value === 'tvshows') return 'tvshows';
+    if (value === 'mix' || value === 'mixed') return 'mixed';
+    if (!value) return 'mixed';
+    return value; // 音乐、其他等原样返回，由 isMediaCollection 决定是否跳过
+  }
+
+  async fetchItemsPage({ libraryExternalId, itemType, page, pageSize = PAGE_SIZE }) {
+    const data = await this.callApi('/item/list', {
+      method: 'post',
+      data: {
+        tags: { type: [itemType] },
+        sort_type: 'DESC',
+        sort_column: 'create_time',
+        page,
+        page_size: pageSize,
+        ancestor_guid: libraryExternalId,
+        exclude_grouped_video: 1,
+      },
+    });
+    const items = Array.isArray(data?.list) ? data.list : [];
+    const totalRaw = data?.total ?? data?.total_count ?? null;
+    return { items, total: toNumber(totalRaw) };
+  }
+
+  /** 飞牛按页码分页，游标同时记录页码与已拉取条数，以兼容服务端限制每页条数的情况 */
+  async fetchMoviePage({ libraryExternalId, cursor = null, pageSize = PAGE_SIZE }) {
+    const page = cursor?.page ?? 1;
+    const fetchedBefore = cursor?.fetched ?? 0;
+    const pageResult = await this.fetchItemsPage({ libraryExternalId, itemType: 'Movie', page, pageSize });
+    const items = pageResult.items.map((raw) => this.normalizeMovie(raw)).filter(Boolean);
+    const fetched = fetchedBefore + pageResult.items.length;
+    const hasMore =
+      pageResult.items.length > 0 && (pageResult.total === null || fetched < pageResult.total);
+    return {
+      total: pageResult.total,
+      items,
+      nextCursor: hasMore ? { page: page + 1, fetched } : null,
+    };
+  }
+
+  async fetchSeriesPage({ libraryExternalId, cursor = null, pageSize = PAGE_SIZE }) {
+    const page = cursor?.page ?? 1;
+    const fetchedBefore = cursor?.fetched ?? 0;
+    const pageResult = await this.fetchItemsPage({ libraryExternalId, itemType: 'TV', page, pageSize });
+    const items = pageResult.items.map((raw) => this.normalizeSeries(raw)).filter(Boolean);
+    const fetched = fetchedBefore + pageResult.items.length;
+    const hasMore =
+      pageResult.items.length > 0 && (pageResult.total === null || fetched < pageResult.total);
+    return {
+      total: pageResult.total,
+      items,
+      nextCursor: hasMore ? { page: page + 1, fetched } : null,
+    };
+  }
+
+  async fetchSeasons(seriesExternalId) {
+    const list = (await this.callApi(`/season/list/${encodeURIComponent(seriesExternalId)}`)) || [];
+    return list
+      .map((raw) => {
+        const seasonNumber = toNumber(raw.season_number);
+        if (seasonNumber === null) return null;
+        return {
+          kind: 'season',
+          externalId: String(raw.guid),
+          seriesExternalId: String(seriesExternalId),
+          seasonNumber,
+          title: raw.title || raw.parent_title || null,
+          episodeCount: null,
+          posterUrl: this.posterProxy(raw.guid, raw.poster || raw.posters, 400),
+          airDate: raw.air_date || null,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  async fetchEpisodes(seasonExternalId, seasonNumber) {
+    const list = (await this.callApi(`/episode/list/${encodeURIComponent(seasonExternalId)}`)) || [];
+    return list
+      .map((raw) => {
+        const episodeNumber = toNumber(raw.episode_number);
+        if (episodeNumber === null) return null;
+        const duration = toNumber(raw.duration);
+        return {
+          kind: 'episode',
+          externalId: String(raw.guid),
+          seriesExternalId: raw.ancestor_guid ? String(raw.ancestor_guid) : null,
+          seasonNumber: toNumber(raw.season_number) ?? seasonNumber,
+          episodeNumber,
+          title: raw.title || null,
+          overview: raw.overview || null,
+          airDate: raw.air_date || null,
+          runtimeMinutes: duration ? Math.round(duration / 60) : null,
+          file: {
+            path: null,
+            sizeBytes: null,
+            container: null,
+            videoCodec: null,
+            audioCodec: null,
+            width: null,
+            height: null,
+            resolution: null,
+            addedAt: null,
+          },
+        };
+      })
+      .filter(Boolean);
+  }
+
+  normalizeMovie(raw) {
+    if (!raw?.guid || !raw.title) return null;
+    const year = toYear(raw.release_date);
+    const duration = toNumber(raw.duration);
+    return {
+      kind: 'movie',
+      externalId: String(raw.guid),
+      title: raw.title,
+      originalTitle: raw.original_title || null,
+      year,
+      overview: raw.overview || null,
+      rating: rating(raw.vote_average),
+      genres: [],
+      tmdbId: tmdbFromTrimId(raw.trim_id),
+      imdbId: raw.imdb_id || null,
+      tvdbId: null,
+      matchKey: buildMatchKey(raw.title, year),
+      posterUrl: this.posterProxy(raw.guid, raw.poster || raw.posters, 480),
+      backdropUrl: this.posterProxy(raw.guid, raw.backdrops, 720, 'Backdrop'),
+      runtimeMinutes: duration ? Math.round(duration / 60) : null,
+      file: {
+        path: null,
+        sizeBytes: null,
+        container: null,
+        videoCodec: null,
+        audioCodec: null,
+        width: null,
+        height: null,
+        resolution: null,
+        addedAt: null,
+      },
+    };
+  }
+
+  normalizeSeries(raw) {
+    if (!raw?.guid || !raw.title) return null;
+    const year = toYear(raw.air_date);
+    return {
+      kind: 'series',
+      externalId: String(raw.guid),
+      title: raw.title,
+      originalTitle: raw.original_title || null,
+      year,
+      overview: raw.overview || null,
+      rating: rating(raw.vote_average),
+      genres: [],
+      tmdbId: tmdbFromTrimId(raw.trim_id),
+      imdbId: raw.imdb_id || null,
+      tvdbId: null,
+      matchKey: buildMatchKey(raw.title, year),
+      posterUrl: this.posterProxy(raw.guid, raw.poster || raw.posters, 480),
+      backdropUrl: this.posterProxy(raw.guid, raw.backdrops, 720, 'Backdrop'),
+      runtimeMinutes: null,
+    };
+  }
+
+  /**
+   * 飞牛图片是 /api/v1/sys/img 下的相对路径，交给后端图片代理转发，
+   * 路径通过 img 参数传递，避免浏览器直接访问影视服务并暴露登录态。
+   */
+  posterProxy(guid, path, width = 480, type = 'Primary') {
+    if (!path || !this.id) return null;
+    const params = new URLSearchParams({ type, img: String(path), w: String(width) });
+    return `/api/images/${this.id}/${encodeURIComponent(guid)}?${params.toString()}`;
+  }
+
+  /** 供图片代理使用：把相对路径拼成飞牛图片接口地址 */
+  buildImageUrl(itemId, { path, width } = {}) {
+    if (!path) return null;
+    const relative = String(path).startsWith('/') ? String(path) : `/${path}`;
+    const base = this._fnHost || this.rootUrl;
+    const suffix = width ? `?w=${encodeURIComponent(width)}` : '';
+    if (relative.startsWith('/api/v1/')) return `${base}${relative}${suffix}`;
+    return `${base}${API_V1}/sys/img${relative}${suffix}`;
+  }
+
+  /** 图片源地址归一化：飞牛条目里给的是 /api/v1/sys/img/... 形式的相对路径 */
+  normalizeImagePath(path) {
+    const value = String(path || '');
+    if (value.startsWith('/api/v1/')) return value;
+    const relative = value.startsWith('/') ? value : `/${value}`;
+    return `${API_V1}/sys/img${relative}`;
+  }
+
+  /**
+   * 拉取图片流（供后端图片代理使用）
+   * 图片请求同样需要 Cookie + authx 签名，token 失效时重新登录一次。
+   */
+  async fetchImage(path, { width } = {}, retried = false) {
+    await this.ensureSession();
+    const host = await this.resolveHost();
+    const relative = this.normalizeImagePath(path);
+    const url = `${host}${relative}${width ? `?w=${encodeURIComponent(width)}` : ''}`;
+    const headers = {
+      Accept: 'image/*',
+      Referer: host,
+      Authorization: this.token,
+      authx: buildAuthx(relative, ''),
+    };
+    if (this.cookies) headers.Cookie = this.cookies;
+    try {
+      return await requestStream(url, { headers, timeout: 20000 });
+    } catch (error) {
+      if (!retried && (error.status === 401 || error.status === 403)) {
+        await this.relogin();
+        return this.fetchImage(path, { width }, true);
+      }
+      throw error;
+    }
+  }
+
+  async notifyScan(libraryExternalId) {
+    await this.ensureSession();
+    const attempts = [];
+    if (libraryExternalId) {
+      try {
+        const ok = await this.callApi(`/mdb/scan/${encodeURIComponent(libraryExternalId)}`, {
+          method: 'post',
+          data: {},
+        });
+        if (ok) return { ok: true, method: 'mdb/scan' };
+      } catch (error) {
+        attempts.push({ path: 'mdb/scan', message: error.message, code: error.upstreamCode });
+      }
+    }
+    try {
+      const ok = await this.callApi('/mdb/scanall', { method: 'post', data: {} });
+      return { ok: Boolean(ok), method: 'mdb/scanall', attempts };
+    } catch (error) {
+      attempts.push({ path: 'mdb/scanall', message: error.message, code: error.upstreamCode });
+      return { ok: false, attempts };
+    }
+  }
+
+  async testConnection({ includeLibraries = true } = {}) {
+    const startedAt = Date.now();
+    const warnings = [];
+    const host = await this.resolveHost(true);
+    const version = await this.sysVersionAt(host);
+    const token = await this.ensureSession();
+    const user = await this.getUserInfo(true);
+
+    let libraries = [];
+    if (includeLibraries) {
+      libraries = await this.getLibraries();
+      if (!libraries.length) warnings.push('该账号可见的媒体库为空，请确认账号权限或媒体库已创建');
+    }
+
+    this.compatReport = {
+      verified: true,
+      mode: 'trimemedia',
+      protocol: API_V1,
+      loginProtocol: this._loginProtocol,
+      host,
+      accessCode: Boolean(this.accessCode),
+      endpoints: [
+        { path: '/sys/version', ok: Boolean(version) },
+        { path: '/user/loginByPassword', ok: Boolean(token), note: this._loginProtocol || undefined },
+        { path: '/user/info', ok: Boolean(user) },
+        { path: '/mdb/list', ok: Number(user?.is_admin) === 1 },
+      ],
+      notes: ['协议依据 MoviePilot v3 trimemedia 实现，已用真实账号登录验证'],
+    };
+
+    return {
+      ok: true,
+      adapter: 'fnos',
+      apiBasePath: new URL(host).pathname || '/v',
+      latencyMs: Date.now() - startedAt,
+      serverName: `飞牛影视${version?.frontend ? ` ${version.frontend}` : ''}`,
+      version: version?.backend || version?.frontend || null,
+      providerServerId: null,
+      operatingSystem: null,
+      userId: user?.guid ? String(user.guid) : null,
+      userName: user?.username || this.username || null,
+      isAdmin: Number(user?.is_admin) === 1,
+      libraries,
+      warnings,
+      compatibility: this.compatReport,
+    };
   }
 }

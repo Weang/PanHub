@@ -16,8 +16,10 @@ function tick() {
     for (const server of servers) {
       const interval = Number(server.sync_interval_minutes) || 0;
       if (interval <= 0) continue;
-      const last = server.last_sync_at ? Date.parse(server.last_sync_at) : 0;
-      if (Number.isFinite(last) && nowMs - last < interval * 60000) continue;
+      // 从未同步过时用「最后检测时间」作为起点：添加服务器后的第一次探测不应立刻再触发一次同步
+      const baseline = server.last_sync_at || server.last_check_at;
+      const last = baseline ? Date.parse(baseline) : 0;
+      if (Number.isFinite(last) && last > 0 && nowMs - last < interval * 60000) continue;
       const { task, deduplicated } = taskQueue.enqueue({
         type: 'library.sync',
         payload: { serverId: server.id },

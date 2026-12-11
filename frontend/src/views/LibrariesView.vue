@@ -64,7 +64,9 @@
               <el-icon><Refresh /></el-icon>
               {{ server.syncEnabled ? `每 ${server.syncIntervalMinutes} 分钟自动同步` : '仅手动同步' }}
             </span>
-            <span class="ph-chip">Key {{ server.apiKeyMask || '未配置' }}</span>
+            <span class="ph-chip">
+              {{ server.authMode === 'password' ? `账号 ${server.username || '未配置'}` : `Key ${server.apiKeyMask || '未配置'}` }}
+            </span>
           </div>
 
           <div class="server-stats">
@@ -225,6 +227,8 @@ function collectionTypeLabel(type) {
     boxsets: '合集',
     livetv: '电视直播',
     playlists: '播放列表',
+    others: '其他',
+    audio: '音频',
   };
   if (!type) return '未标注';
   return map[type] || type;

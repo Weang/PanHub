@@ -39,6 +39,7 @@ export async function request(url, options = {}) {
     timeout = config.httpTimeoutMs,
     retries = config.httpRetries,
     signal,
+    redirect = 'follow',
     logger = rootLogger,
   } = options;
 
@@ -64,11 +65,14 @@ export async function request(url, options = {}) {
         headers,
         body,
         signal: controller.signal,
-        redirect: 'follow',
+        redirect,
       });
       const text = await response.text();
 
-      if (!response.ok) {
+      // 手动跟随重定向时，3xx 由调用方处理（需要读取 Set-Cookie）
+      const isRedirect = redirect === 'manual' && response.status >= 300 && response.status < 400;
+
+      if (!response.ok && !isRedirect) {
         const retryable = response.status >= 500 || response.status === 429;
         const detail = text.length > 500 ? `${text.slice(0, 500)}…` : text;
         const error = new UpstreamError(`上游接口返回 ${response.status}`, {
