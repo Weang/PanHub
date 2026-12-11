@@ -92,14 +92,6 @@
             <div v-else-if="items.length" class="poster-grid">
               <div v-for="item in items" :key="item.id" class="missing-poster-card" @click="$router.push(`/media/${item.id}`)">
                 <MediaPoster :item="posterOf(item)" />
-                <div class="missing-cover-info">
-                  <span class="ph-chip danger">缺 {{ item.missingEpisodes }} 集</span>
-                  <span v-if="item.missingSeasons" class="ph-chip warn">
-                    {{ item.missingSeasonNumbers.map((n) => (n === 0 ? '特别篇' : `S${String(n).padStart(2, '0')}`)).join(' / ') }}
-                  </span>
-                  <span class="ph-spacer" />
-                  <el-button size="small" link type="primary" @click.stop="openDetail(item)">看缺失</el-button>
-                </div>
                 <el-progress
                   class="missing-cover-progress"
                   :percentage="Math.round((item.completeness || 0) * 100)"
@@ -549,13 +541,6 @@ onBeforeUnmount(() => {
 /* 缺失剧集：与影视库同一封面组件 + 缺集信息 */
 .missing-poster-card {
   cursor: pointer;
-}
-.missing-cover-info {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-  margin-top: 6px;
 }
 .missing-cover-progress {
   margin-top: 6px;
