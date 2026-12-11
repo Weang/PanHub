@@ -1,0 +1,65 @@
+export function formatBytes(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let index = 0;
+  let size = value;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
+  }
+  const digits = size >= 100 || index === 0 ? 0 : size >= 10 ? 1 : 2;
+  return `${size.toFixed(digits)} ${units[index]}`;
+}
+
+export function formatDuration(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (days > 0) return `${days} 天 ${hours} 小时`;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`;
+  if (minutes > 0) return `${minutes} 分钟`;
+  return `${total} 秒`;
+}
+
+export function formatDateTime(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function fromNow(iso) {
+  if (!iso) return '从未';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '从未';
+  const diff = Date.now() - date.getTime();
+  if (diff < 0) return formatDateTime(iso);
+  const minute = 60000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  if (diff < minute) return '刚刚';
+  if (diff < hour) return `${Math.floor(diff / minute)} 分钟前`;
+  if (diff < day) return `${Math.floor(diff / hour)} 小时前`;
+  if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`;
+  return formatDateTime(iso);
+}
+
+export function formatNumber(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '0';
+  return num.toLocaleString('zh-CN');
+}
+
+export function seasonLabel(seasonNumber) {
+  if (Number(seasonNumber) === 0) return '特别篇';
+  return `第 ${seasonNumber} 季`;
+}
+
+export function episodeCode(seasonNumber, episodeNumber) {
+  const s = String(seasonNumber ?? 0).padStart(2, '0');
+  const e = String(episodeNumber ?? 0).padStart(2, '0');
+  return `S${s}E${e}`;
+}

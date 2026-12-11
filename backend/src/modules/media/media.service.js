@@ -1,0 +1,191 @@
+import * as repo from './media.repository.js';
+import { Errors } from '../../utils/errors.js';
+
+function mediaDto(row) {
+  return {
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    originalTitle: row.original_title,
+    year: row.year,
+    posterUrl: row.poster_url,
+    backdropUrl: row.backdrop_url || null,
+    tmdbId: row.tmdb_id,
+    imdbId: row.imdb_id,
+    rating: row.rating,
+    genres: row.genres || [],
+    runtimeMinutes: row.runtime_minutes,
+    seasonCount: row.season_count,
+    episodeCount: row.episode_count,
+    serverCount: row.presence_count ?? row.server_count ?? 0,
+    fileCount: row.file_count ?? 0,
+    movieFileCount: row.movie_file_count ?? 0,
+    lastAddedAt: row.last_added_at || row.updated_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    /** P0 未接入 TMDB，缺失集数/完整度无法计算，明确返回 null 而不是编造 */
+    missingEpisodeCount: null,
+    completeness: null,
+  };
+}
+
+function fileDto(row) {
+  return {
+    id: row.id,
+    serverId: row.server_id,
+    serverName: row.server_name,
+    serverType: row.server_type,
+    libraryId: row.library_id,
+    libraryName: row.library_name,
+    externalItemId: row.external_item_id,
+    fileType: row.file_type,
+    seasonNumber: row.season_number,
+    episodeNumber: row.episode_number,
+    path: row.path,
+    sizeBytes: row.size_bytes,
+    resolution: row.resolution,
+    videoCodec: row.video_codec,
+    audioCodec: row.audio_codec,
+    container: row.container,
+    addedAt: row.added_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listMedia(query = {}) {
+  const type = ['movie', 'series'].includes(String(query.type)) ? String(query.type) : null;
+  const page = Math.max(Number(query.page) || 1, 1);
+  const pageSize = Math.min(Math.max(Number(query.pageSize) || 48, 1), 200);
+  const sort = ['added', 'title', 'year', 'rating', 'updated'].includes(String(query.sort)) ? String(query.sort) : 'added';
+  const result = repo.listMedia({
+    type,
+    q: query.q ? String(query.q).trim() : null,
+    year: query.year ? Number(query.year) : null,
+    serverId: query.serverId ? Number(query.serverId) : null,
+    libraryId: query.libraryId ? Number(query.libraryId) : null,
+    sort,
+    page,
+    pageSize,
+  });
+  return {
+    items: result.items.map(mediaDto),
+    total: result.total,
+    page: result.page,
+    pageSize: result.pageSize,
+    totalPages: Math.max(1, Math.ceil(result.total / result.pageSize)),
+  };
+}
+
+export function getMediaDetail(id) {
+  const mediaId = Number(id);
+  if (!Number.isFinite(mediaId)) throw Errors.validation('影视 ID 不合法');
+  const item = repo.getMediaItem(mediaId);
+  if (!item) throw Errors.notFound('影视条目不存在');
+
+  const files = repo.listMediaFiles(mediaId).map(fileDto);
+  const sources = repo.listSources(mediaId);
+  const seasons = item.type === 'series' ? repo.listSeasons(mediaId) : [];
+
+  const fileGroups = new Map();
+  for (const file of files) {
+    const key = `${file.serverId}`;
+    if (!fileGroups.has(key)) {
+      fileGroups.set(key, {
+        serverId: file.serverId,
+        serverName: file.serverName,
+        serverType: file.serverType,
+        libraryName: file.libraryName,
+        files: [],
+      });
+    }
+    fileGroups.get(key).files.push(file);
+  }
+
+  return {
+    item: mediaDto(item),
+    overview: item.overview || null,
+    seasons: seasons.map((season) => ({
+      id: season.id,
+      seasonNumber: season.season_number,
+      title: season.title || `第 ${season.season_number} 季`,
+      episodeCount: season.episode_count,
+      knownEpisodeCount: season.known_episode_count,
+      availableEpisodeCount: season.available_episode_count,
+      airDate: season.air_date,
+      posterUrl: season.poster_url,
+    })),
+    sources: sources.map((source) => ({
+      id: source.id,
+      serverId: source.server_id,
+      serverName: source.server_name,
+      serverType: source.server_type,
+      serverStatus: source.server_status,
+      libraryId: source.library_id,
+      libraryName: source.library_name,
+      externalId: source.external_id,
+      itemType: source.item_type,
+    })),
+    fileGroups: [...fileGroups.values()],
+    fileCount: files.length,
+  };
+}
+
+export function getEpisodes(id, seasonNumber = null) {
+  const mediaId = Number(id);
+  const item = repo.getMediaItem(mediaId);
+  if (!item) throw Errors.notFound('影视条目不存在');
+  if (item.type !== 'series') throw Errors.badRequest('该条目不是电视剧，没有集列表');
+
+  const seasons = repo.listSeasons(mediaId);
+  let targetSeason = null;
+  if (seasonNumber !== null && seasonNumber !== undefined && seasonNumber !== '') {
+    targetSeason = Number(seasonNumber);
+  } else if (seasons.length) {
+    targetSeason = seasons[0].season_number;
+  }
+
+  const episodes = repo.listEpisodes(mediaId, targetSeason).map((episode) => ({
+    id: episode.id,
+    seasonNumber: episode.season_number,
+    episodeNumber: episode.episode_number,
+    title: episode.title,
+    overview: episode.overview,
+    airDate: episode.air_date,
+    runtimeMinutes: episode.runtime_minutes,
+    available: episode.available,
+    availability: episode.availability.map((file) => ({
+      serverId: file.server_id,
+      serverName: file.server_name,
+      serverType: file.server_type,
+      libraryName: file.library_name,
+      externalItemId: file.external_item_id,
+      path: file.path,
+      sizeBytes: file.size_bytes,
+      resolution: file.resolution,
+      videoCodec: file.video_codec,
+      container: file.container,
+    })),
+    /** 是否已播出需 TMDB 播出日期（P1），P0 返回 null 表示未知 */
+    aired: null,
+    status: null,
+  }));
+
+  return {
+    seasonNumber: targetSeason,
+    seasons: seasons.map((season) => ({
+      id: season.id,
+      seasonNumber: season.season_number,
+      title: season.title || `第 ${season.season_number} 季`,
+      episodeCount: season.episode_count,
+      knownEpisodeCount: season.known_episode_count,
+      availableEpisodeCount: season.available_episode_count,
+    })),
+    episodes,
+    total: episodes.length,
+    availableCount: episodes.filter((episode) => episode.available).length,
+  };
+}
+
+export function listYears(type) {
+  return repo.distinctYears(type === 'movie' || type === 'series' ? type : null);
+}

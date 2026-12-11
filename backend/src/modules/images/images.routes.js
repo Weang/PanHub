@@ -1,0 +1,89 @@
+import { Router } from 'express';
+import { Readable } from 'node:stream';
+import { getServer } from '../library/library.repository.js';
+import { adapterFromServer } from '../../adapters/index.js';
+import { requestStream } from '../../adapters/http.js';
+import { config } from '../../config.js';
+import { logger } from '../../utils/logger.js';
+
+const router = Router();
+
+/**
+ * 图片代理：媒体服务器海报/背景图经后端转发，
+ * 避免把 API Key 拼进 img src 暴露给浏览器。
+ */
+const cache = new Map();
+
+function cacheGet(key) {
+  const hit = cache.get(key);
+  if (!hit) return null;
+  // 简单的 LRU：命中后移到末尾
+  cache.delete(key);
+  cache.set(key, hit);
+  return hit;
+}
+
+function cacheSet(key, value) {
+  cache.set(key, value);
+  while (cache.size > config.imageCacheEntries) {
+    const oldest = cache.keys().next().value;
+    cache.delete(oldest);
+  }
+}
+
+const ALLOWED_TYPES = new Set(['Primary', 'Backdrop', 'Thumb', 'Logo', 'Banner', 'Art']);
+
+router.get('/:serverId/:itemId', async (req, res) => {
+  const serverId = Number(req.params.serverId);
+  const itemId = String(req.params.itemId || '');
+  if (!Number.isFinite(serverId) || !itemId) {
+    res.status(400).end();
+    return;
+  }
+  const server = getServer(serverId);
+  if (!server) {
+    res.status(404).end();
+    return;
+  }
+
+  const type = ALLOWED_TYPES.has(String(req.query.type)) ? String(req.query.type) : 'Primary';
+  const tag = req.query.tag ? String(req.query.tag).slice(0, 128) : undefined;
+  const maxHeight = Math.min(Math.max(Number(req.query.maxHeight) || 480, 32), 1600);
+  const key = `${serverId}:${itemId}:${type}:${maxHeight}:${tag || ''}`;
+
+  const cached = cacheGet(key);
+  if (cached) {
+    res.set('Content-Type', cached.contentType);
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.set('X-Image-Cache', 'hit');
+    res.end(cached.body);
+    return;
+  }
+
+  try {
+    const adapter = adapterFromServer(server, { logger });
+    // 首次访问时可能还没探测出 API 前缀
+    if (!adapter.apiBasePath) await adapter.detectApiBase();
+    const url = adapter.buildImageUrl(itemId, { type, tag, maxHeight });
+    const response = await requestStream(url, {
+      headers: { ...adapter.authHeaders(), Accept: 'image/*' },
+      timeout: 20000,
+    });
+    const contentType = response.headers.get('content-type') || 'image/jpeg';
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (!buffer.length) {
+      res.status(404).end();
+      return;
+    }
+    cacheSet(key, { contentType, body: buffer });
+    res.set('Content-Type', contentType);
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.set('X-Image-Cache', 'miss');
+    res.end(buffer);
+  } catch (error) {
+    logger.debug('图片代理失败', { serverId, itemId, type, message: error.message });
+    res.status(404).end();
+  }
+});
+
+export default router;

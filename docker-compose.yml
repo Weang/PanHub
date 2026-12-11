@@ -1,0 +1,45 @@
+# PanHub —— NAS 媒体库智能管理系统
+# 用法：
+#   1) 修改下面的 image 为你自己的 GHCR 地址，或直接 build
+#   2) docker compose up -d
+#   3) 浏览器访问 http://NAS_IP:18080
+#
+# 数据全部在 ./data 目录：panhub.db / secrets.json / logs / backups
+# 升级镜像时只需 docker compose pull && docker compose up -d，数据不会丢失。
+
+services:
+  panhub:
+    image: ghcr.io/your-github-name/panhub:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: panhub
+    restart: unless-stopped
+    init: true
+    ports:
+      - "18080:3000"
+    environment:
+      TZ: Asia/Shanghai
+      PANHUB_DATA_DIR: /app/data
+      PANHUB_LOG_LEVEL: info
+      # 指定固定密钥后，迁移到新机器也能解密已保存的 API Key / Cookie
+      # PANHUB_SECRET: "请替换为随机长字符串"
+    volumes:
+      # 持久化目录：数据库、密钥、日志、备份
+      - ./data:/app/data
+      # 只有在需要「本地存储 / STRM」工作流时才挂载媒体目录，按需取消注释并改成自己的路径。
+      # 不要挂载整个 NAS 根目录，也不要挂载 docker.sock。
+      # - /vol00/ST12000NM0127/影音库:/media:rw
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # 若宿主机是 root 运行的 Docker 且数据目录出现权限问题，可指定与 NAS 用户一致的 UID/GID：
+    # user: "1000:1000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

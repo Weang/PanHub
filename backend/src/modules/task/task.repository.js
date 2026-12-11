@@ -1,0 +1,295 @@
+import crypto from 'node:crypto';
+import { getDb } from '../../database/client.js';
+
+export const ACTIVE_STATUSES = ['pending', 'running', 'searching', 'filtering', 'transferring', 'organizing', 'syncing'];
+export const FINAL_STATUSES = ['completed', 'failed', 'cancelled'];
+
+export const TASK_TYPE_LABELS = {
+  'library.sync': '媒体库同步',
+  'library.test': '连接测试',
+  'library.scan': '媒体库扫描',
+  'missing.scan': '缺失剧集检测（P1）',
+  'resource.search': '资源搜索（P2）',
+  'transfer.create': '资源转存（P2）',
+  'follow.run': '自动追更（P3）',
+};
+
+const EDITABLE_COLUMNS = {
+  status: 'status',
+  progress: 'progress',
+  currentStep: 'current_step',
+  result: 'result',
+  error: 'error',
+  cancelled: 'cancelled',
+  availableAt: 'available_at',
+  payload: 'payload',
+  maxAttempts: 'max_attempts',
+};
+
+const now = () => new Date().toISOString();
+
+export function createTask({ type, payload = null, priority = 5, dedupeKey = null, maxAttempts = 3, id = null }) {
+  const timestamp = now();
+  const taskId = id || crypto.randomUUID();
+  getDb()
+    .prepare(
+      `INSERT INTO task (id, type, status, priority, payload, max_attempts, dedupe_key, created_at, updated_at)
+       VALUES (@id, @type, 'pending', @priority, @payload, @maxAttempts, @dedupeKey, @createdAt, @updatedAt)`,
+    )
+    .run({
+      id: taskId,
+      type,
+      priority,
+      payload: payload ? JSON.stringify(payload) : null,
+      maxAttempts,
+      dedupeKey,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+  return getTask(taskId);
+}
+
+export function findActiveByDedupe(dedupeKey) {
+  if (!dedupeKey) return null;
+  return (
+    getDb()
+      .prepare(
+        `SELECT * FROM task WHERE dedupe_key = ? AND status IN (${ACTIVE_STATUSES.map(() => '?').join(',')}) LIMIT 1`,
+      )
+      .get(dedupeKey, ...ACTIVE_STATUSES) || null
+  );
+}
+
+export function getTask(id) {
+  const row = getDb().prepare('SELECT * FROM task WHERE id = ?').get(id);
+  return row ? hydrate(row) : null;
+}
+
+function hydrate(row) {
+  return {
+    id: row.id,
+    type: row.type,
+    typeLabel: TASK_TYPE_LABELS[row.type] || row.type,
+    status: row.status,
+    priority: row.priority,
+    progress: row.progress,
+    currentStep: row.current_step,
+    payload: row.payload ? safeParse(row.payload) : null,
+    result: row.result ? safeParse(row.result) : null,
+    error: row.error,
+    attempts: row.attempts,
+    maxAttempts: row.max_attempts,
+    dedupeKey: row.dedupe_key,
+    cancelled: Number(row.cancelled) === 1,
+    availableAt: row.available_at,
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    updatedAt: row.updated_at,
+    isActive: ACTIVE_STATUSES.includes(row.status),
+  };
+}
+
+function safeParse(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** 原子领取一个待执行任务 */
+export function claimNextTask() {
+  const db = getDb();
+  const timestamp = now();
+  const row = db
+    .prepare(
+      `SELECT * FROM task
+       WHERE status = 'pending' AND (available_at IS NULL OR available_at <= @now)
+       ORDER BY priority ASC, created_at ASC LIMIT 1`,
+    )
+    .get({ now: timestamp });
+  if (!row) return null;
+  const info = db
+    .prepare(
+      `UPDATE task SET status = 'running', started_at = COALESCE(started_at, @now),
+        attempts = attempts + 1, updated_at = @now, current_step = '开始执行'
+       WHERE id = @id AND status = 'pending'`,
+    )
+    .run({ id: row.id, now: timestamp });
+  if (info.changes === 0) return null;
+  return getTask(row.id);
+}
+
+export function updateTask(id, patch) {
+  const fields = [];
+  const params = { id, updatedAt: now() };
+  for (const [key, column] of Object.entries(EDITABLE_COLUMNS)) {
+    if (patch[key] !== undefined) {
+      fields.push(`${column} = @${key}`);
+      params[key] = patch[key];
+    }
+  }
+  if (!fields.length) return getTask(id);
+  getDb()
+    .prepare(`UPDATE task SET ${fields.join(', ')}, updated_at = @updatedAt WHERE id = @id`)
+    .run(params);
+  return getTask(id);
+}
+
+export function finishTask(id, { status, result = null, error = null }) {
+  const timestamp = now();
+  getDb()
+    .prepare(
+      `UPDATE task SET status = @status,
+        progress = CASE WHEN @status = 'completed' THEN 100 ELSE progress END,
+        result = @result, error = @error, current_step = @step,
+        finished_at = @finishedAt, updated_at = @finishedAt
+       WHERE id = @id`,
+    )
+    .run({
+      id,
+      status,
+      result: result ? JSON.stringify(result) : null,
+      error,
+      step: status === 'completed' ? '已完成' : status === 'cancelled' ? '已取消' : '执行失败',
+      finishedAt: timestamp,
+    });
+  return getTask(id);
+}
+
+export function requestCancel(id) {
+  const task = getTask(id);
+  if (!task) return null;
+  if (FINAL_STATUSES.includes(task.status)) return task;
+  getDb()
+    .prepare('UPDATE task SET cancelled = 1, updated_at = @now WHERE id = @id')
+    .run({ id, now: now() });
+  if (task.status === 'pending') {
+    getDb()
+      .prepare(
+        `UPDATE task SET status = 'cancelled', current_step = '已取消', error = '用户取消', finished_at = @now, updated_at = @now WHERE id = @id`,
+      )
+      .run({ id, now: now() });
+  }
+  return getTask(id);
+}
+
+export function isCancelled(id) {
+  const row = getDb().prepare('SELECT cancelled, status FROM task WHERE id = ?').get(id);
+  if (!row) return true;
+  return Number(row.cancelled) === 1 || row.status === 'cancelled';
+}
+
+export function addLog(taskId, level, message, data = null) {
+  getDb()
+    .prepare('INSERT INTO task_log (task_id, level, message, data, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(taskId, level, String(message), data ? JSON.stringify(data) : null, now());
+}
+
+export function listLogs(taskId, { afterId = 0, limit = 300 } = {}) {
+  return getDb()
+    .prepare('SELECT * FROM task_log WHERE task_id = ? AND id > ? ORDER BY id ASC LIMIT ?')
+    .all(taskId, Number(afterId) || 0, Math.min(Number(limit) || 300, 1000));
+}
+
+export function listTasks({ status, type, page = 1, pageSize = 20 } = {}) {
+  const where = [];
+  const params = {};
+  if (status === 'active') {
+    where.push(`status IN (${ACTIVE_STATUSES.map((_, index) => `@s${index}`).join(',')})`);
+    ACTIVE_STATUSES.forEach((value, index) => {
+      params[`s${index}`] = value;
+    });
+  } else if (status && status !== 'all') {
+    where.push('status = @status');
+    params.status = status;
+  }
+  if (type) {
+    where.push('type = @type');
+    params.type = type;
+  }
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 200);
+  const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
+  const db = getDb();
+  const total = db.prepare(`SELECT COUNT(*) AS count FROM task ${clause}`).get(params).count;
+  const rows = db
+    .prepare(`SELECT * FROM task ${clause} ORDER BY created_at DESC LIMIT @limit OFFSET @offset`)
+    .all({ ...params, limit, offset });
+  return { items: rows.map(hydrate), total, page: Number(page) || 1, pageSize: limit };
+}
+
+export function recentTasks(limit = 8) {
+  return getDb()
+    .prepare('SELECT * FROM task ORDER BY created_at DESC LIMIT ?')
+    .all(limit)
+    .map(hydrate);
+}
+
+export function taskCounts() {
+  const rows = getDb().prepare('SELECT status, COUNT(*) AS count FROM task GROUP BY status').all();
+  const counts = Object.fromEntries(rows.map((row) => [row.status, row.count]));
+  return {
+    pending: counts.pending || 0,
+    running: ACTIVE_STATUSES.filter((status) => status !== 'pending').reduce((sum, status) => sum + (counts[status] || 0), 0),
+    completed: counts.completed || 0,
+    failed: counts.failed || 0,
+    cancelled: counts.cancelled || 0,
+    byStatus: counts,
+  };
+}
+
+/** 应用重启后：把中断的任务重新排队，保证任务不丢失 */
+export function recoverInterruptedTasks() {
+  const db = getDb();
+  const timestamp = now();
+  const active = ACTIVE_STATUSES.filter((status) => status !== 'pending');
+  const placeholders = active.map((_, index) => `@s${index}`).join(', ');
+  const statusParams = Object.fromEntries(active.map((status, index) => [`s${index}`, status]));
+
+  const cancelled = db
+    .prepare(
+      `UPDATE task SET status = 'cancelled', current_step = '已取消',
+        error = '应用重启前已请求取消', finished_at = @now, updated_at = @now
+       WHERE status IN (${placeholders}) AND cancelled = 1`,
+    )
+    .run({ ...statusParams, now: timestamp });
+
+  const requeued = db
+    .prepare(
+      `UPDATE task SET status = 'pending', current_step = '等待执行（应用重启后恢复）',
+        error = '应用重启，任务已自动重新排队', available_at = NULL, started_at = NULL, updated_at = @now
+       WHERE status IN (${placeholders})`,
+    )
+    .run({ ...statusParams, now: timestamp });
+
+  return { requeued: requeued.changes, cancelled: cancelled.changes };
+}
+
+export function retryTask(id) {
+  const task = getTask(id);
+  if (!task) return null;
+  if (ACTIVE_STATUSES.includes(task.status)) return task;
+  getDb()
+    .prepare(
+      `UPDATE task SET status = 'pending', progress = 0, error = NULL, result = NULL, cancelled = 0,
+        attempts = 0, finished_at = NULL, available_at = NULL, started_at = NULL,
+        current_step = '等待重新执行', updated_at = @now
+       WHERE id = @id`,
+    )
+    .run({ id, now: now() });
+  return getTask(id);
+}
+
+export function cleanupTasks({ statuses = ['completed', 'failed', 'cancelled'], beforeIso }) {
+  const list = Array.isArray(statuses) && statuses.length ? statuses : ['completed', 'failed', 'cancelled'];
+  const db = getDb();
+  const info = db
+    .prepare(
+      `DELETE FROM task WHERE status IN (${list.map(() => '?').join(',')})
+        AND created_at < ?`,
+    )
+    .run(...list, beforeIso || new Date(Date.now() - 7 * 86400000).toISOString());
+  return info.changes;
+}

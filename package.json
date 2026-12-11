@@ -1,0 +1,15 @@
+{
+  "name": "panhub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PanHub - NAS 媒体库智能管理系统",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "start": "npm --prefix backend start",
+    "test": "npm --prefix backend test",
+    "docker:build": "docker build -t panhub:local ."
+  }
+}

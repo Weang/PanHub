@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+frontend/dist
+backend/data
+data
+logs
+.git
+.github
+.workbuddy
+*.log
+.DS_Store
+coverage

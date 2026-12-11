@@ -1,0 +1,436 @@
+<template>
+  <div>
+    <PageHeader title="任务中心" description="所有耗时操作都在任务队列中执行，任务持久化保存，应用重启后会自动恢复。">
+      <template #actions>
+        <el-button :loading="loading" @click="load">
+          <el-icon><Refresh /></el-icon>
+          <span>刷新</span>
+        </el-button>
+        <el-button @click="cleanup">
+          <el-icon><Delete /></el-icon>
+          <span>清理历史任务</span>
+        </el-button>
+      </template>
+    </PageHeader>
+
+    <div class="ph-card pad" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+      <div class="status-tabs">
+        <button
+          v-for="tab in statusTabs"
+          :key="tab.key"
+          type="button"
+          class="status-tab"
+          :class="{ 'is-active': status === tab.key }"
+          @click="switchStatus(tab.key)"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+      <div class="ph-spacer" />
+      <el-select v-model="type" placeholder="任务类型" clearable style="width: 170px" @change="reload">
+        <el-option v-for="item in types" :key="item.value" :label="item.label" :value="item.value" />
+      </el-select>
+      <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
+    </div>
+
+    <div class="ph-card" style="margin-top: 14px">
+      <el-table v-loading="loading" :data="tasks" size="small" @row-click="openDetail">
+        <el-table-column label="任务" min-width="200">
+          <template #default="{ row }">
+            <div style="font-weight: 600">{{ row.typeLabel }}</div>
+            <div class="ph-muted" style="font-size: 11.5px">{{ row.currentStep || '—' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }"><TaskStatusTag :status="row.status" /></template>
+        </el-table-column>
+        <el-table-column label="进度" width="170">
+          <template #default="{ row }">
+            <el-progress
+              :percentage="row.progress"
+              :status="row.status === 'failed' ? 'exception' : row.status === 'completed' ? 'success' : undefined"
+              :stroke-width="6"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="创建时间" width="150">
+          <template #default="{ row }"><span class="ph-muted">{{ formatDateTime(row.createdAt) }}</span></template>
+        </el-table-column>
+        <el-table-column label="耗时" width="90">
+          <template #default="{ row }">{{ duration(row) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="170" align="right">
+          <template #default="{ row }">
+            <el-button size="small" text type="primary" @click.stop="openDetail(row)">详情</el-button>
+            <el-button
+              v-if="['failed', 'cancelled'].includes(row.status)"
+              size="small"
+              text
+              type="primary"
+              @click.stop="retry(row)"
+            >
+              重试
+            </el-button>
+            <el-button
+              v-if="['pending', 'running', 'searching', 'filtering', 'transferring', 'organizing', 'syncing'].includes(row.status)"
+              size="small"
+              text
+              type="danger"
+              @click.stop="cancel(row)"
+            >
+              取消
+            </el-button>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <EmptyState :icon="Tickets" title="暂无任务" description="同步媒体库、搜索资源等操作都会生成任务记录。" />
+        </template>
+      </el-table>
+
+      <div v-if="total > pageSize" class="pager">
+        <el-pagination
+          v-model:current-page="page"
+          :page-size="pageSize"
+          :total="total"
+          layout="prev, pager, next"
+          background
+          @current-change="load"
+        />
+      </div>
+    </div>
+
+    <el-drawer v-model="drawerVisible" :title="activeTask ? activeTask.typeLabel : '任务详情'" size="min(620px, 94vw)">
+      <template v-if="activeTask">
+        <div class="ph-row wrap" style="gap: 8px">
+          <TaskStatusTag :status="activeTask.status" />
+          <span class="ph-chip">{{ activeTask.id.slice(0, 8) }}</span>
+          <span class="ph-chip">尝试 {{ activeTask.attempts }}/{{ activeTask.maxAttempts }}</span>
+          <span v-if="activeTask.dedupeKey" class="ph-chip">{{ activeTask.dedupeKey }}</span>
+        </div>
+
+        <div style="margin: 16px 0 6px">
+          <el-progress
+            :percentage="activeTask.progress"
+            :status="activeTask.status === 'failed' ? 'exception' : activeTask.status === 'completed' ? 'success' : undefined"
+          />
+        </div>
+        <div class="ph-muted" style="font-size: 12.5px">{{ activeTask.currentStep || '—' }}</div>
+
+        <div v-if="activeTask.error" class="error-box">{{ activeTask.error }}</div>
+
+        <div class="ph-divider" />
+        <div class="kv">
+          <div><span>创建</span><b>{{ formatDateTime(activeTask.createdAt) }}</b></div>
+          <div><span>开始</span><b>{{ formatDateTime(activeTask.startedAt) }}</b></div>
+          <div><span>结束</span><b>{{ formatDateTime(activeTask.finishedAt) }}</b></div>
+          <div><span>耗时</span><b>{{ duration(activeTask) }}</b></div>
+        </div>
+
+        <div v-if="activeTask.payload" class="ph-divider" />
+        <div v-if="activeTask.payload">
+          <strong style="font-size: 13px">任务参数</strong>
+          <pre class="code-block">{{ JSON.stringify(activeTask.payload, null, 2) }}</pre>
+        </div>
+
+        <div v-if="activeTask.result" style="margin-top: 16px">
+          <strong style="font-size: 13px">执行结果</strong>
+          <pre class="code-block">{{ JSON.stringify(activeTask.result, null, 2) }}</pre>
+        </div>
+
+        <div class="ph-divider" />
+        <div class="ph-row" style="margin-bottom: 8px">
+          <strong style="font-size: 13px">执行日志</strong>
+          <span class="ph-spacer" />
+          <span class="ph-muted" style="font-size: 11.5px">实时更新</span>
+        </div>
+        <div class="log-box">
+          <div v-if="!logs.length" class="ph-muted" style="font-size: 12px">暂无日志</div>
+          <div v-for="log in logs" :key="log.id" class="log-line" :class="log.level">
+            <span class="log-time">{{ log.created_at?.slice(11, 19) }}</span>
+            <span class="log-msg">{{ log.message }}</span>
+          </div>
+        </div>
+
+        <div class="ph-row" style="margin-top: 16px; gap: 8px">
+          <el-button
+            v-if="['failed', 'cancelled'].includes(activeTask.status)"
+            type="primary"
+            @click="retry(activeTask)"
+          >
+            重新执行
+          </el-button>
+          <el-button
+            v-if="['pending', 'running', 'searching', 'filtering', 'transferring', 'organizing', 'syncing'].includes(activeTask.status)"
+            type="danger"
+            plain
+            @click="cancel(activeTask)"
+          >
+            取消任务
+          </el-button>
+        </div>
+      </template>
+    </el-drawer>
+  </div>
+</template>
+
+<script setup>
+import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { Delete, Refresh, Tickets } from '@element-plus/icons-vue';
+import PageHeader from '../components/PageHeader.vue';
+import TaskStatusTag from '../components/TaskStatusTag.vue';
+import EmptyState from '../components/EmptyState.vue';
+import { api } from '../api/index.js';
+import { onServerEvent } from '../stores/app.js';
+import { formatDateTime } from '../utils/format.js';
+
+const statusTabs = [
+  { key: 'all', label: '全部' },
+  { key: 'active', label: '执行中' },
+  { key: 'pending', label: '待处理' },
+  { key: 'completed', label: '已完成' },
+  { key: 'failed', label: '失败' },
+  { key: 'cancelled', label: '已取消' },
+];
+
+const status = ref('all');
+const type = ref('');
+const tasks = ref([]);
+const total = ref(0);
+const page = ref(1);
+const pageSize = ref(20);
+const loading = ref(true);
+const types = ref([]);
+const drawerVisible = ref(false);
+const activeTask = ref(null);
+const logs = ref([]);
+
+function duration(task) {
+  if (!task?.startedAt) return '—';
+  const end = task.finishedAt ? new Date(task.finishedAt).getTime() : Date.now();
+  const start = new Date(task.startedAt).getTime();
+  const seconds = Math.max(0, Math.round((end - start) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+async function load(silent = false) {
+  if (!silent) loading.value = true;
+  try {
+    const document = await api.tasks.list({
+      status: status.value,
+      type: type.value || undefined,
+      page: page.value,
+      pageSize: pageSize.value,
+    });
+    tasks.value = document.items;
+    total.value = document.total;
+  } catch (error) {
+    if (!silent) ElMessage.error(error.message);
+  } finally {
+    loading.value = false;
+  }
+}
+
+function switchStatus(key) {
+  status.value = key;
+  page.value = 1;
+  load();
+}
+
+function reload() {
+  page.value = 1;
+  load();
+}
+
+async function openDetail(row) {
+  drawerVisible.value = true;
+  await refreshDetail(row.id);
+}
+
+async function refreshDetail(id) {
+  try {
+    const detail = await api.tasks.detail(id);
+    activeTask.value = detail.task;
+    logs.value = detail.logs;
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+}
+
+async function retry(task) {
+  try {
+    await api.tasks.retry(task.id);
+    ElMessage.success('任务已重新排队');
+    await load(true);
+    if (activeTask.value?.id === task.id) await refreshDetail(task.id);
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+}
+
+async function cancel(task) {
+  try {
+    await ElMessageBox.confirm('取消后任务会立即停止后续步骤，已完成的写入会保留。是否继续？', '取消任务', {
+      type: 'warning',
+      confirmButtonText: '取消任务',
+      cancelButtonText: '继续执行',
+    });
+  } catch {
+    return;
+  }
+  try {
+    await api.tasks.cancel(task.id);
+    ElMessage.success('已请求取消');
+    await load(true);
+    if (activeTask.value?.id === task.id) await refreshDetail(task.id);
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+}
+
+async function cleanup() {
+  try {
+    await ElMessageBox.confirm('将删除 7 天前已完成、失败和已取消的任务记录（不影响业务数据）。', '清理历史任务', {
+      type: 'warning',
+      confirmButtonText: '清理',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return;
+  }
+  try {
+    const result = await api.tasks.cleanup({ days: 7 });
+    ElMessage.success(`已清理 ${result.removed} 条任务`);
+    load();
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+}
+
+let unsubscribe = null;
+let timer = null;
+function scheduleRefresh() {
+  if (timer) return;
+  timer = setTimeout(() => {
+    timer = null;
+    load(true);
+    if (drawerVisible.value && activeTask.value) refreshDetail(activeTask.value.id);
+  }, 500);
+}
+
+onMounted(async () => {
+  load();
+  try {
+    types.value = await api.tasks.types();
+  } catch {
+    types.value = [];
+  }
+  unsubscribe = onServerEvent((eventType) => {
+    if (eventType === 'task.created' || eventType === 'task.updated') scheduleRefresh();
+  });
+});
+
+onBeforeUnmount(() => {
+  if (unsubscribe) unsubscribe();
+  if (timer) clearTimeout(timer);
+});
+</script>
+
+<style scoped>
+.status-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ph-panel-3);
+  flex-wrap: wrap;
+}
+.status-tab {
+  border: none;
+  background: transparent;
+  color: var(--ph-text-2);
+  font-size: 12.5px;
+  padding: 6px 13px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.status-tab:hover {
+  color: var(--ph-text);
+}
+.status-tab.is-active {
+  background: var(--ph-panel);
+  color: var(--ph-accent);
+  font-weight: 600;
+  box-shadow: var(--ph-shadow-sm);
+}
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  padding: 14px 16px;
+}
+.kv {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 16px;
+  font-size: 12.5px;
+}
+.kv span {
+  color: var(--ph-text-3);
+  margin-right: 8px;
+}
+.error-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--ph-danger-soft);
+  color: var(--ph-danger);
+  font-size: 12.5px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+.code-block {
+  margin: 8px 0 0;
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--ph-panel-2);
+  border: 1px solid var(--ph-border);
+  font-family: var(--ph-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.log-box {
+  background: var(--ph-panel-2);
+  border: 1px solid var(--ph-border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  max-height: 280px;
+  overflow: auto;
+  font-family: var(--ph-mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+.log-line {
+  display: flex;
+  gap: 8px;
+  color: var(--ph-text-2);
+}
+.log-line.error {
+  color: var(--ph-danger);
+}
+.log-line.warn {
+  color: var(--ph-warn);
+}
+.log-time {
+  color: var(--ph-text-3);
+  flex: none;
+}
+.log-msg {
+  word-break: break-word;
+}
+</style>

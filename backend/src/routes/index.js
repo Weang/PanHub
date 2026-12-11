@@ -1,0 +1,33 @@
+import { Router } from 'express';
+import libraryRoutes from '../modules/library/library.routes.js';
+import mediaRoutes from '../modules/media/media.routes.js';
+import dashboardRoutes from '../modules/dashboard/dashboard.routes.js';
+import taskRoutes from '../modules/task/task.routes.js';
+import settingsRoutes from '../modules/settings/settings.routes.js';
+import systemRoutes from '../modules/system/system.routes.js';
+import imagesRoutes from '../modules/images/images.routes.js';
+import eventsRoutes from '../modules/task/events.routes.js';
+import { getLibraryDetail, listLibraries } from '../modules/library/library.service.js';
+import { ok } from '../utils/respond.js';
+
+const router = Router();
+
+router.use('/dashboard', dashboardRoutes);
+router.use('/libraries', libraryRoutes);
+router.use('/media', mediaRoutes);
+router.use('/tasks', taskRoutes);
+router.use('/settings', settingsRoutes);
+router.use('/system', systemRoutes);
+router.use('/images', imagesRoutes);
+router.use('/', eventsRoutes);
+
+// 扁平媒体库列表（跨服务器）
+router.get('/collections', (req, res) => {
+  ok(res, listLibraries(req.query.serverId || null));
+});
+
+router.get('/collections/:id', (req, res) => {
+  ok(res, getLibraryDetail(Number(req.params.id)));
+});
+
+export default router;
