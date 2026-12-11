@@ -433,6 +433,10 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | POST | `/api/cloud/browse-credential` | 用临时 Cookie 浏览指定目录（`credential,pdirFid,page,pageSize`） |
 | POST | `/api/cloud/mkdir-credential` | 用临时 Cookie 新建文件夹（`credential,parentFid,name`），同名复用 |
 | POST | `/api/cloud/mkdir` | 按路径创建目录（已存在则复用） |
+| POST | `/api/cloud/qr/token` | 夸克扫码登录：创建会话返回 token（二维码内容只在服务端） |
+| GET | `/api/cloud/qr/image?token=` | 渲染二维码 PNG（不落盘，`no-store`） |
+| GET | `/api/cloud/qr/status?token=` | 轮询扫码状态：`waiting/confirmed/expired`，confirmed 带一次性 `serviceTicket` |
+| POST | `/api/cloud/qr/confirm` | 用 serviceTicket 换取 Cookie 并保存账号；重定向只允许夸克域名 |
 | POST | `/api/transfers` | 创建转存（`items[{resourceId\|shareUrl, sharePath}]`、`targetPath`、`mode`） |
 | GET | `/api/movie-collections` | 电影合集列表：`q,page,pageSize,onlyMissing` |
 | GET | `/api/movie-collections/stats` | 合集/成员/已入库/缺失统计 |
@@ -604,7 +608,8 @@ docker compose start panhub
 - 侧边栏「榜单」（`/online`）：TMDB / 豆瓣切换置顶加重展示，从两站拉取热门影视，采用「类型 / 排序 / 风格 / 地区 / 年代」多行标签筛选。
   - TMDB：风格 → `with_genres`（剧集 genre id 与电影不同）、地区 → `with_origin_country`（`CN|HK|TW` 这类聚合值用 `|` 表示 OR）、年代 → `primary_release_date` / `first_air_date` 区间、排序 → `sort_by`，「近期热度」走 `/trending/{type}/week`；所有筛选都真实落到 TMDB 请求，不做前端假筛选。
   - 豆瓣：非官方 JSON 接口**只支持单个 tag**，因此风格 / 地区 / 年代三个维度共用一个 tag（显式 tag 优先，否则按年代 > 地区 > 风格取最具体的），不拼豆瓣不存在的组合标签。
-- 顶部搜索框直接搜 TMDB（电影 / 剧集），结果标注「已入库 / TMDB」，点进详情即可添加。
+- 榜单只做浏览，搜索已独立到侧边栏「搜索」页（支持搜影视 / 搜 PanSou 资源）。
+- 榜单支持触底分页：TMDB 用真实页码；豆瓣非官方接口不返回总数，按「本页满则可能有下一页」推算 `totalPages`，最后一页不满时停止，不伪造总数。
 - TMDB / 豆瓣榜单条目**点击都跳影视详情**：TMDB 条目直接按 TMDB ID 跳；豆瓣条目没有 TMDB ID，先按标题在 TMDB 匹配后跳详情，匹配不到会明确提示，不伪造详情页。
 - 影视详情（含榜单进入的详情页）的「已入库 / 未入库」状态以影视库详情为准：本地有条目但文件数为 0 时，标签仍显示「已入库」（条目存在），但操作区给出「添加入库」按钮（无文件不算真正入库）。
 - 豆瓣封面有防盗链，后端提供白名单图片代理 `/api/discover/douban-image`（仅允许 `img*.doubanio.com` / `img*.douban.com`，其它域名直接拒绝，避免被当 SSRF 跳板）。
@@ -640,6 +645,7 @@ docker compose start panhub
 
 - **同一网盘可添加多个账号**（迁移 010/011）：`cloud_account` 新增 `is_default` / `movie_path` / `tv_path`。原表 `name` 有唯一约束且被 `transfer` 外键引用，无法直接重建，因此 `name` 自动追加序号（`UC测试`、`UC测试 #2`），界面展示 `nickname`。
 - **引导式添加**：点「添加网盘账号」→ 第一步选网盘类型（标注「可转存 / 仅保存凭据」）→ 第二步先填 Cookie，点「链接」读取网盘目录，再从目录里选择已有文件夹或直接新建文件夹，分别设为电影 / 剧集转存路径。每个网盘第一个账号自动成为默认，可随时「设为默认」。
+- **夸克扫码登录**：添加账号第二步点「扫码登录（夸克 App）」，用夸克 App 扫码并在手机确认，登录成功后 Cookie 加密入库并自动创建账号、刷新列表。协议参考 mediary-scout（`uop.quark.cn/cas/ajax` 取 token → 轮询 service_ticket → `pan.quark.cn/account/info?st=` 换 Cookie）；二维码只在服务端渲染（`no-store`、不落盘），service_ticket 一次性，兑换重定向仅限夸克自有域名，失败可回退到粘贴 Cookie。
 - **连接前凭据不落库**：`/api/cloud/connect`、`/api/cloud/browse-credential`、`/api/cloud/mkdir-credential` 的 Cookie 只走 POST 请求体，不进 URL、不写日志、不写数据库；账号保存时才加密入库。目录层级由前端维护面包屑栈（夸克不返回父路径回溯），新建同名文件夹会复用已有 fid。
 - **电影 / 剧集可分别设置转存路径**：`movie_path` / `tv_path`，留空回退到全局 `quark.targetPath`（默认 `/PanHub`）。添加入库时按媒体类型取对应路径（`resolveAccountPath`），预览与实际执行使用同一份解析结果。
 - 支持 UC / 115 / 123 / 光鸭 / 天翼 的凭据管理（加密存储）。

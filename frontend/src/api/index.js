@@ -93,6 +93,10 @@ export const api = {
     refreshAccount: (id) => http.post(`/cloud/accounts/${id}/refresh`, {}),
     sync: (payload = {}) => http.post('/cloud/accounts/sync', payload),
     test: (payload = {}) => http.post('/cloud/accounts/test', payload),
+    qrToken: () => http.post('/cloud/qr/token'),
+    qrStatus: (token) => http.get('/cloud/qr/status', { params: { token } }),
+    qrConfirm: (payload) => http.post('/cloud/qr/confirm', payload),
+    qrImageUrl: (token) => `/api/cloud/qr/image?token=${encodeURIComponent(token)}`,
     browse: (params) => http.get('/cloud/browse', { params }),
     mkdir: (path) => http.post('/cloud/mkdir', { path }),
     /** 添加账号流程：用未保存的临时 Cookie 连接/列目录/新建文件夹 */

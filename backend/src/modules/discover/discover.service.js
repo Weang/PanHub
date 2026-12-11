@@ -336,7 +336,18 @@ async function fetchDouban({ type = 'movie', tag = '热门', page = 1, pageSize 
     episodesInfo: raw.episodes_info || null,
   }));
 
-  const result = { items, page: Number(page) || 1, pageSize, hasMore: items.length >= pageSize };
+  // 豆瓣非官方接口不返回总数：用「本页满则可能有下一页」推算 totalPages，
+  // 让前端触底加载能继续翻页；最后一页不满时停止。
+  const currentPage = Number(page) || 1;
+  const hasMore = items.length >= pageSize;
+  const result = {
+    items,
+    page: currentPage,
+    pageSize,
+    total: hasMore ? currentPage * pageSize + 1 : (currentPage - 1) * pageSize + items.length,
+    totalPages: hasMore ? currentPage + 1 : currentPage,
+    hasMore,
+  };
   doubanCache.set(key, { at: Date.now(), data: result });
   return result;
 }

@@ -18,6 +18,13 @@ import {
   updateCloudAccount,
 } from './cloud.service.js';
 import { getCloudProviderMeta } from '../../adapters/cloud/index.js';
+import {
+  createQrSession,
+  renderQrImageForToken,
+  pollQrStatus,
+  exchangeTicket,
+  consumeSession,
+} from './quarkQr.service.js';
 import { ok } from '../../utils/respond.js';
 import { Errors } from '../../utils/errors.js';
 
@@ -134,6 +141,42 @@ router.post('/mkdir', async (req, res) => {
   if (!raw || typeof raw !== 'string') throw Errors.validation('请提供目录路径，如 /PanHub/剧集');
   const segments = raw.split('/').filter(Boolean);
   ok(res, await ensureDirPath(segments));
+});
+
+/* ---------------- 夸克扫码登录 ---------------- */
+
+/** 创建扫码会话，返回 token（二维码内容不回传，图像走 /qr/image） */
+router.post('/qr/token', async (req, res) => {
+  ok(res, await createQrSession());
+});
+
+/** 渲染二维码 PNG：?content=（由 token 接口内部生成，前端不构造） */
+router.get('/qr/image', async (req, res) => {
+  const token = String(req.query.token || '').trim();
+  if (!token) throw Errors.validation('缺少扫码 token');
+  const qr = await renderQrImageForToken(token);
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(qr);
+});
+
+/** 轮询扫码状态 */
+router.get('/qr/status', async (req, res) => {
+  ok(res, await pollQrStatus(String(req.query.token || '').trim()));
+});
+
+/** 用一次性 serviceTicket 换取 Cookie 并保存账号 */
+router.post('/qr/confirm', async (req, res) => {
+  const ticket = String(req.body?.serviceTicket || '').trim();
+  const token = String(req.body?.token || '').trim();
+  if (!ticket) throw Errors.validation('缺少 serviceTicket');
+  const cookie = await exchangeTicket(ticket);
+  const name = String(req.body?.name || '').trim() || null;
+  const moviePath = req.body?.moviePath ? String(req.body.moviePath) : undefined;
+  const tvPath = req.body?.tvPath ? String(req.body.tvPath) : undefined;
+  const account = await syncQuarkAccount({ cookie, name, moviePath, tvPath });
+  consumeSession(token);
+  ok(res, { account });
 });
 
 export default router;

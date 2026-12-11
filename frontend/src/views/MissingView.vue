@@ -92,13 +92,6 @@
             <div v-else-if="items.length" class="poster-grid">
               <div v-for="item in items" :key="item.id" class="missing-poster-card" @click="$router.push(`/media/${item.id}`)">
                 <MediaPoster :item="posterOf(item)" />
-                <el-progress
-                  class="missing-cover-progress"
-                  :percentage="Math.round((item.completeness || 0) * 100)"
-                  :stroke-width="5"
-                  :show-text="false"
-                  :status="item.missingEpisodes ? 'warning' : 'success'"
-                />
               </div>
             </div>
             <EmptyState
@@ -538,12 +531,9 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   padding: 14px 16px;
 }
-/* 缺失剧集：与影视库同一封面组件 + 缺集信息 */
+/* 缺失剧集：与影视库同一封面组件 */
 .missing-poster-card {
   cursor: pointer;
-}
-.missing-cover-progress {
-  margin-top: 6px;
 }
 
 /* 缺失合集：一个合集一张封面 */

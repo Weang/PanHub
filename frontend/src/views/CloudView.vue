@@ -103,6 +103,10 @@
             @input="onCredentialChange"
           />
           <div class="form-hint">凭据使用本地密钥加密存储，日志中不会出现原文。</div>
+          <div v-if="selectedProvider.value === 'quark'" class="qr-entry">
+            <el-button size="small" :icon="Camera" @click="openQrLogin">扫码登录（夸克 App）</el-button>
+            <span class="form-hint">不想粘贴 Cookie？用夸克 App 扫码自动获取登录凭据。</span>
+          </div>
         </div>
 
         <div class="link-row">
@@ -212,6 +216,34 @@
       <template #footer>
         <el-button @click="pickerVisible = false">取消</el-button>
         <el-button type="primary" :disabled="!connect.linked" @click="setPath(pickerTarget)">选为当前目录</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 夸克扫码登录：App 扫码 → 轮询确认 → 自动获取 Cookie -->
+    <el-dialog v-model="qrVisible" title="夸克扫码登录" width="min(440px, 94vw)" append-to-body @closed="stopQrPolling">
+      <div class="qr-body">
+        <div v-if="qrLoading" class="ph-muted" style="padding: 20px 0; text-align: center">正在获取二维码…</div>
+        <template v-else-if="qrToken">
+          <div class="qr-image-wrap">
+            <img :src="api.cloud.qrImageUrl(qrToken)" alt="夸克登录二维码" />
+            <div v-if="qrExpired" class="qr-expired">
+              <p>二维码已过期</p>
+              <el-button size="small" type="primary" @click="startQrLogin">刷新二维码</el-button>
+            </div>
+          </div>
+          <div class="qr-status">
+            <el-icon><Camera /></el-icon>
+            {{ qrStatusText }}
+          </div>
+          <div class="ph-muted" style="font-size: 12px; line-height: 1.6; margin-top: 6px">
+            请用<strong>夸克 App</strong> 扫码并在手机上确认登录；成功后会自动创建账号并刷新列表。
+          </div>
+        </template>
+        <EmptyState v-else title="二维码获取失败" description="请稍后重试，或改用粘贴 Cookie 的方式。" />
+      </div>
+      <template #footer>
+        <el-button @click="qrVisible = false">取消</el-button>
+        <el-button size="small" @click="startQrLogin">刷新二维码</el-button>
       </template>
     </el-dialog>
 
@@ -345,9 +377,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
+  Camera,
   CircleCheck,
   Cloudy,
   Folder,
@@ -359,6 +392,7 @@ import {
   Warning,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
+import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import { api } from '../api/index.js';
 import { formatBytes, fromNow } from '../utils/format.js';
@@ -379,6 +413,14 @@ const pickerVisible = ref(false);
 const pickerTarget = ref('moviePath');
 const pickerMode = ref('add');       // add=临时 Cookie；edit=用已保存账号凭据
 const pickerAccount = ref(null);     // 编辑模式下的账号对象
+
+// 夸克扫码登录
+const qrVisible = ref(false);
+const qrLoading = ref(false);
+const qrToken = ref('');
+const qrStatus = ref('waiting');
+const qrExpired = ref(false);
+let qrTimer = null;
 const connect = reactive({
   linked: false,
   account: {},
@@ -410,6 +452,70 @@ function resetConnect() {
   connect.loadingDir = false;
   connect.creating = false;
   pickerVisible.value = false;
+}
+
+const qrStatusText = computed(() => ({
+  waiting: '等待扫码…',
+  scanned: '已扫码，请在手机上确认',
+  confirmed: '登录成功，正在保存…',
+  expired: '二维码已过期',
+}[qrStatus.value] || '等待扫码…'));
+
+function stopQrPolling() {
+  if (qrTimer) {
+    clearInterval(qrTimer);
+    qrTimer = null;
+  }
+}
+
+async function openQrLogin() {
+  qrVisible.value = true;
+  await startQrLogin();
+}
+
+async function startQrLogin() {
+  stopQrPolling();
+  qrLoading.value = true;
+  qrExpired.value = false;
+  qrStatus.value = 'waiting';
+  try {
+    const result = await api.cloud.qrToken();
+    qrToken.value = result.token;
+    qrTimer = setInterval(pollQr, 2000);
+  } catch (error) {
+    qrToken.value = '';
+    ElMessage.error(error.message);
+  } finally {
+    qrLoading.value = false;
+  }
+}
+
+async function pollQr() {
+  if (!qrToken.value) return;
+  try {
+    const result = await api.cloud.qrStatus(qrToken.value);
+    qrStatus.value = result.status;
+    if (result.status === 'confirmed') {
+      stopQrPolling();
+      const saved = await api.cloud.qrConfirm({
+        token: qrToken.value,
+        serviceTicket: result.serviceTicket,
+        name: form.name || undefined,
+        moviePath: form.moviePath || undefined,
+        tvPath: form.tvPath || undefined,
+      });
+      ElMessage.success(`扫码登录成功：${saved.account?.nickname || '夸克账号'} 已添加`);
+      qrVisible.value = false;
+      addDialog.value = false;
+      resetConnect();
+      await loadAccounts();
+    } else if (result.status === 'expired') {
+      stopQrPolling();
+      qrExpired.value = true;
+    }
+  } catch (error) {
+    // 轮询中的网络波动不打断，继续下一次
+  }
 }
 
 /** 点击输入框右侧「选择」：add 需先链接；edit 用该账号已保存凭据直接浏览 */
@@ -790,6 +896,8 @@ async function retry(row) {
     ElMessage.error(error.message);
   }
 }
+
+onBeforeUnmount(stopQrPolling);
 
 onMounted(async () => {
   await loadProviders();
@@ -1316,5 +1424,49 @@ onMounted(async () => {
   flex: none;
   font-size: 11px;
   color: var(--ph-text-3);
+}
+.qr-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.qr-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.qr-image-wrap {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  border: 1px solid var(--ph-border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+.qr-image-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.qr-expired {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ph-text);
+}
+.qr-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--ph-accent);
 }
 </style>
