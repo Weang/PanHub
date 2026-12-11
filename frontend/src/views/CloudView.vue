@@ -128,64 +128,33 @@
           </span>
         </div>
 
-        <!-- 目录浏览器：可选已有文件夹，或新建文件夹 -->
-        <div v-if="connect.linked" class="dir-picker">
-          <div class="picker-head">
-            <span class="picker-title">选择转存目录</span>
-            <span class="ph-spacer" />
-            <el-input
-              v-model="connect.newFolderName"
-              size="small"
-              placeholder="新建文件夹名称"
-              style="width: 150px"
-              @keyup.enter="createFolder"
-            />
-            <el-button size="small" :loading="connect.creating" @click="createFolder">新建</el-button>
-          </div>
-          <div class="picker-crumb">
-            <button type="button" class="crumb" @click="goToCrumb(-1)">根目录</button>
-            <template v-for="(node, index) in connect.crumbs" :key="node.fid">
-              <span class="sep">/</span>
-              <button type="button" class="crumb" @click="goToCrumb(index)">{{ node.name }}</button>
-            </template>
-          </div>
-          <div v-if="connect.loadingDir" class="ph-muted picker-empty">加载中…</div>
-          <div v-else-if="!connect.items.length" class="ph-muted picker-empty">该目录下没有子文件夹，可直接「设为路径」或新建一个。</div>
-          <div v-else class="picker-list">
-            <div v-for="item in connect.items" :key="item.fid" class="picker-item">
-              <button type="button" class="dir-name" @click="enterDir(item)">
-                <el-icon><Folder /></el-icon>
-                <span>{{ item.name }}</span>
-              </button>
-              <el-button size="small" link type="primary" @click="setPath('moviePath', item.name)">选为电影</el-button>
-              <el-button size="small" link type="primary" @click="setPath('tvPath', item.name)">选为剧集</el-button>
-            </div>
-          </div>
-          <div class="picker-current">
-            <span>当前目录：<code>{{ currentPickerPath }}</code></span>
-            <span class="ph-spacer" />
-            <el-button size="small" link @click="setPath('moviePath')">设为电影路径</el-button>
-            <el-button size="small" link @click="setPath('tvPath')">设为剧集路径</el-button>
-          </div>
-        </div>
-
         <div class="form-row">
           <div class="form-item">
             <div class="form-label">
               电影转存路径
               <el-button v-if="form.moviePath" link size="small" @click="form.moviePath = ''">清空</el-button>
             </div>
-            <el-input v-model="form.moviePath" placeholder="/PanHub/电影" />
+            <el-input v-model="form.moviePath" placeholder="/PanHub/电影">
+              <template #append>
+                <el-button :icon="Folder" :disabled="!canBrowse" @click="openPicker('moviePath')">选择</el-button>
+              </template>
+            </el-input>
           </div>
           <div class="form-item">
             <div class="form-label">
               剧集转存路径
               <el-button v-if="form.tvPath" link size="small" @click="form.tvPath = ''">清空</el-button>
             </div>
-            <el-input v-model="form.tvPath" placeholder="/PanHub/剧集" />
+            <el-input v-model="form.tvPath" placeholder="/PanHub/剧集">
+              <template #append>
+                <el-button :icon="Folder" :disabled="!canBrowse" @click="openPicker('tvPath')">选择</el-button>
+              </template>
+            </el-input>
           </div>
         </div>
-        <div class="form-hint">留空则使用全局默认目录 {{ defaultPath }}；路径不存在会在转存时自动创建。</div>
+        <div class="form-hint">
+          可直接输入路径，或点右侧「选择」浏览网盘文件夹（支持新建）。留空则使用全局默认目录 {{ defaultPath }}；路径不存在会在转存时自动创建。
+        </div>
         <div v-if="!selectedProvider.capabilities.transfer" class="credential-warn">
           <el-icon><Warning /></el-icon>
           <span>{{ selectedProvider.label }} 的文件接口尚未接入：保存后只能管理凭据，浏览与转存会明确报错。</span>
@@ -196,6 +165,53 @@
         <el-button v-if="addStep === 2" @click="addStep = 1">上一步</el-button>
         <el-button @click="addDialog = false">取消</el-button>
         <el-button v-if="addStep === 2" type="primary" :loading="savingAccount" @click="saveAccount">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 转存路径目录选择器：浏览已有文件夹 / 新建，选中后回填输入框 -->
+    <el-dialog v-model="pickerVisible" :title="`选择${pickerTarget === 'moviePath' ? '电影' : '剧集'}转存目录`" width="min(560px, 94vw)" append-to-body>
+      <div v-if="!connect.linked" class="picker-unlinked">
+        <el-icon :size="24"><Link /></el-icon>
+        <p>请先在添加账号弹窗中填写 Cookie 并点「链接」，再选择目录。</p>
+      </div>
+      <template v-else>
+        <div class="picker-head">
+          <span class="picker-title">浏览文件夹并新建一个作为转存目录</span>
+          <span class="ph-spacer" />
+          <el-input
+            v-model="connect.newFolderName"
+            size="small"
+            placeholder="新建文件夹名称"
+            style="width: 150px"
+            @keyup.enter="createFolder"
+          />
+          <el-button size="small" :loading="connect.creating" @click="createFolder">新建</el-button>
+        </div>
+        <div class="picker-crumb">
+          <button type="button" class="crumb" @click="goToCrumb(-1)">根目录</button>
+          <template v-for="(node, index) in connect.crumbs" :key="node.fid">
+            <span class="sep">/</span>
+            <button type="button" class="crumb" @click="goToCrumb(index)">{{ node.name }}</button>
+          </template>
+        </div>
+        <div v-if="connect.loadingDir" class="ph-muted picker-empty">加载中…</div>
+        <div v-else-if="!connect.items.length" class="ph-muted picker-empty">该目录下没有子文件夹，可新建一个，或直接用当前目录。</div>
+        <div v-else class="picker-list">
+          <div v-for="item in connect.items" :key="item.fid" class="picker-item">
+            <button type="button" class="dir-name" @click="enterDir(item)">
+              <el-icon><Folder /></el-icon>
+              <span>{{ item.name }}</span>
+            </button>
+            <el-button size="small" link type="primary" @click="chooseFolder(item.name)">选此文件夹</el-button>
+          </div>
+        </div>
+        <div class="picker-current">
+          <span>当前目录：<code>{{ currentPickerPath }}</code></span>
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="pickerVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!connect.linked" @click="setPath(pickerTarget)">选为当前目录</el-button>
       </template>
     </el-dialog>
 
@@ -392,6 +408,8 @@ const form = reactive({ name: '', credential: '', moviePath: '', tvPath: '' });
 
 // 添加流程：填 Cookie → 链接 → 用临时凭据浏览/新建目录 → 选出电影/剧集路径
 const connecting = ref(false);
+const pickerVisible = ref(false);
+const pickerTarget = ref('moviePath');
 const connect = reactive({
   linked: false,
   account: {},
@@ -401,6 +419,8 @@ const connect = reactive({
   newFolderName: '',
   creating: false,
 });
+
+const canBrowse = computed(() => Boolean(selectedProvider.value.capabilities?.listDir));
 
 const currentPickerPath = computed(() =>
   connect.crumbs.length ? `/${connect.crumbs.map((item) => item.name).join('/')}` : '/',
@@ -418,6 +438,27 @@ function resetConnect() {
   connect.newFolderName = '';
   connect.loadingDir = false;
   connect.creating = false;
+  pickerVisible.value = false;
+}
+
+/** 点击输入框右侧「选择」：未连接时先提示链接，已连接则打开目录弹窗 */
+function openPicker(field) {
+  if (!canBrowse.value) {
+    ElMessage.info(`${selectedProvider.value.label} 的目录接口尚未接入，请直接手填路径`);
+    return;
+  }
+  if (!connect.linked) {
+    ElMessage.warning('请先填写 Cookie 并点「链接」读取网盘目录');
+    return;
+  }
+  pickerTarget.value = field;
+  connect.newFolderName = '';
+  pickerVisible.value = true;
+}
+
+/** 在弹窗里选中某个子文件夹：进入并把它设为当前目标路径 */
+function chooseFolder(name) {
+  setPath(pickerTarget.value, name);
 }
 
 // Cookie 变了就必须重新链接，避免用旧凭据的路径误导用户
@@ -540,6 +581,7 @@ function buildPickerPath(extraName) {
 
 function setPath(field, extraName) {
   form[field] = buildPickerPath(extraName);
+  pickerVisible.value = false;
   ElMessage.success(`已设为${field === 'moviePath' ? '电影' : '剧集'}转存路径：${form[field]}`);
 }
 
@@ -970,11 +1012,19 @@ onMounted(async () => {
   color: var(--ph-success);
   font-weight: 600;
 }
-.dir-picker {
-  border: 1px solid var(--ph-border);
-  border-radius: 9px;
-  background: var(--ph-panel-2);
-  padding: 10px 12px;
+.picker-unlinked {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 16px;
+  color: var(--ph-text-3);
+  text-align: center;
+}
+.picker-unlinked p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 .picker-head {
   display: flex;
