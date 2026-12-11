@@ -131,12 +131,12 @@ export function registerTaskHandlers(queue = taskQueue) {
   // 电影合集：扫描本地电影补齐归属，再拉取完整成员（修复存量合集不显示）
   queue.register('collection.sync', async (ctx) => {
     ctx.update({ progress: 1, step: '读取本地电影' });
-    const summary = await syncCollectionsFromLibrary(ctx, { force: Boolean(ctx.payload?.force) });
+    const summary = await syncCollectionsFromLibrary(ctx, { force: Boolean(ctx.task.payload?.force) });
     return summary;
   });
 
   // 添加入库：搜索 → 自动选优 → 转存临时目录 → 整理重命名 → 移动到正式目录
-  queue.register('ingest.run', async (ctx) => runIngest(ctx, ctx.payload || {}));
+  queue.register('ingest.run', async (ctx) => runIngest(ctx, ctx.task.payload || {}));
 
   return queue;
 }

@@ -91,13 +91,23 @@ export function listRuns({ tmdbId = null, type = null, status = null, page = 1, 
   return { items: rows.map(hydrate), total, page: Number(page) || 1, pageSize: limit };
 }
 
-/** 同一 TMDB 条目是否有正在进行的添加任务（防重复点击） */
+/**
+ * 同一 TMDB 条目是否有正在进行的添加任务（防重复点击）。
+ * 必须同时存在活跃的 ingest.run 任务才算「在执行」——历史上 run 创建成功但任务
+ * payload 读取失败时，run 会永久停留在 pending 且没有任务，不能让它阻塞重新添加。
+ */
 export function hasActiveRun(tmdbId, type) {
   const row = getDb()
     .prepare(
-      `SELECT id FROM ingest_run
-       WHERE tmdb_id = ? AND type = ? AND status IN ('pending','running')
-       ORDER BY id DESC LIMIT 1`,
+      `SELECT i.id FROM ingest_run i
+       WHERE i.tmdb_id = ? AND i.type = ? AND i.status IN ('pending','running')
+         AND EXISTS (
+           SELECT 1 FROM task t
+           WHERE t.type = 'ingest.run'
+             AND t.status IN ('pending','running','searching','filtering','transferring','organizing','syncing')
+             AND json_extract(t.payload, '$.runId') = i.id
+         )
+       ORDER BY i.id DESC LIMIT 1`,
     )
     .get(String(tmdbId), type === 'series' ? 'series' : 'movie');
   return Boolean(row);
