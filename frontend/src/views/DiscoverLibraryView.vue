@@ -443,7 +443,7 @@ function resetFilters() {
 
 async function openItem(item) {
   if (item.source === 'tmdb') {
-    router.push(`/discover/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
+    router.push(`/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
     return;
   }
   // 豆瓣条目没有 TMDB ID：按标题在 TMDB 匹配，匹配到就跳影视详情
@@ -458,7 +458,7 @@ async function openItem(item) {
     const result = await api.discover.search({ q: title, type: filters.type === 'tv' ? 'tv' : 'movie' });
     const match = (result.items || []).find((candidate) => candidate.tmdbId);
     if (match) {
-      router.push(`/discover/${match.type === 'series' ? 'series' : 'movie'}/${match.tmdbId}`);
+      router.push(`/media/tmdb/${match.type === 'series' ? 'series' : 'movie'}/${match.tmdbId}`);
     } else {
       ElMessage.warning(`TMDB 未匹配到「${title}」，暂时无法打开影视详情`);
     }

@@ -168,7 +168,7 @@ function openTitle(item) {
     router.push(`/media/${item.local.mediaItemId}`);
     return;
   }
-  router.push(`/discover/${item.type}/${item.tmdbId}`);
+  router.push(`/media/tmdb/${item.type}/${item.tmdbId}`);
 }
 
 onMounted(async () => {

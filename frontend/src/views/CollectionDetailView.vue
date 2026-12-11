@@ -171,7 +171,7 @@ function openItem(item) {
   }
   // 缺失影片：带上 TMDB ID 直达在线详情，便于直接添加入库
   if (item.tmdbMovieId) {
-    router.push(`/discover/movie/${item.tmdbMovieId}`);
+    router.push(`/media/tmdb/movie/${item.tmdbMovieId}`);
     return;
   }
   router.push({ path: '/online', query: { q: item.title || '' } });

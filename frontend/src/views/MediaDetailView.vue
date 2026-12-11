@@ -44,7 +44,7 @@
             <div class="hero-actions">
               <!-- 「在库」以服务器上是否有文件为准：有条目但 0 个文件时同样给出添加入库 -->
               <template v-if="!inLibrary">
-                <el-button type="primary" size="large" @click="goAdd">
+                <el-button type="primary" size="large" :loading="previewing" @click="openIngest">
                   <el-icon><Plus /></el-icon>
                   <span>添加入库</span>
                 </el-button>
@@ -301,11 +301,79 @@
         </div>
       </template>
     </el-drawer>
+
+    <!-- 添加入库弹窗：TMDB 条目或本地 0 文件条目使用 -->
+    <el-dialog v-model="ingestDialog" title="添加入库" width="min(600px, 94vw)">
+      <div class="ingest-body">
+        <div class="section-label">1. 选择网盘</div>
+        <div class="provider-list">
+          <div
+            v-for="item in providers"
+            :key="item.value"
+            class="provider-item"
+            :class="{ active: form.provider === item.value, disabled: !item.capabilities.transfer }"
+            @click="selectProvider(item)"
+          >
+            <div class="provider-main">
+              <span class="provider-name">{{ item.label }}</span>
+              <span class="ph-chip" :class="item.capabilities.transfer ? 'success' : ''">
+                {{ item.capabilities.transfer ? '支持转存' : '接口未接入' }}
+              </span>
+            </div>
+            <div class="provider-hint">{{ item.capabilities.transfer ? item.note : '无法选择：该网盘文件接口尚未接入' }}</div>
+          </div>
+        </div>
+
+        <div class="section-label" style="margin-top: 14px">2. 自动筛选结果</div>
+        <div v-if="previewing" class="ph-muted" style="font-size: 12.5px">正在搜索并筛选资源…</div>
+        <template v-else-if="preview">
+          <div v-if="preview.best" class="picked-card">
+            <div class="picked-title">{{ preview.best.title }}</div>
+            <div class="ph-row wrap" style="gap: 6px; margin-top: 6px">
+              <span v-if="preview.best.resolution" class="ph-chip accent">{{ preview.best.resolution }}</span>
+              <span v-if="preview.best.codec" class="ph-chip">{{ preview.best.codec }}</span>
+              <span v-if="preview.best.isSeasonPack" class="ph-chip">整季包</span>
+              <span v-if="preview.best.sizeBytes" class="ph-chip">{{ formatBytes(preview.best.sizeBytes) }}</span>
+              <span class="ph-chip">匹配度 {{ Math.round((preview.best.score || 0) * 100) }}</span>
+            </div>
+            <div class="ph-muted" style="font-size: 11.5px; margin-top: 8px">
+              共搜索到 {{ preview.searched }} 条，可用候选 {{ preview.candidates }} 条
+            </div>
+          </div>
+          <div v-else class="pick-failed">
+            <el-icon><Warning /></el-icon>
+            <div>
+              <b>{{ preview.reason || '没有可用资源' }}</b>
+              <p>为避免拼错集号或下到错版本，PanHub 不会自动选择低质量或零散资源。可以换一部更热门的条目，或稍后重试。</p>
+            </div>
+          </div>
+        </template>
+
+        <div class="flow-note">
+          <div class="section-label">执行流程</div>
+          <ol>
+            <li>转存到临时目录 <code>{{ preview?.settings?.tempRoot || '/PanHub/_inbox' }}</code></li>
+            <li>整理重命名：电影 → <code>标题 (年份).ext</code>；剧集 → <code>Season 01/标题 - S01E01.ext</code></li>
+            <li>移动到正式目录 <code>{{ preview?.settings?.targetRoot || '/PanHub' }}</code></li>
+            <li>通知媒体服务器扫描；入库结果以媒体库同步为准</li>
+          </ol>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="ingestDialog = false">取消</el-button>
+        <el-button
+          type="primary"
+          :disabled="!preview?.best || !form.provider"
+          :loading="submitting"
+          @click="confirmIngest"
+        >开始添加</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Back, Link, Plus, Search, Star, Warning } from '@element-plus/icons-vue';
@@ -326,7 +394,24 @@ const episodesLoading = ref(false);
 const episodeDrawer = ref(false);
 const activeEpisode = ref(null);
 
-const isSeries = computed(() => detail.value?.item?.type === 'series');
+// 添加入库（TMDB 条目或本地 0 文件条目）
+const ingestDialog = ref(false);
+const previewing = ref(false);
+const preview = ref(null);
+const submitting = ref(false);
+const providers = ref([]);
+const form = reactive({ provider: 'quark' });
+const activeTask = ref(null);
+let pollTimer = null;
+
+const isTmdbMode = computed(() => route.name === 'media-tmdb' || Boolean(route.params.tmdbId));
+const tmdbId = computed(() => route.params.tmdbId || detail.value?.item?.tmdbId || null);
+
+const isSeries = computed(() =>
+  isTmdbMode.value
+    ? route.params.type === 'series' || detail.value?.item?.type === 'series'
+    : detail.value?.item?.type === 'series',
+);
 const local = computed(() => (detail.value?.item ? detail.value.item : null));
 /** 是否真的在库：条目存在且服务器上有文件（0 文件视为未入库） */
 const inLibrary = computed(() => Boolean(local.value) && Number(detail.value?.fileCount || 0) > 0);
@@ -441,9 +526,6 @@ const drawerTitle = computed(() => {
   return `${activeEpisode.value.title || '未命名'} · ${episodeCode(activeEpisode.value.seasonNumber, activeEpisode.value.episodeNumber)}`;
 });
 
-function goAdd() {
-  router.push(`/discover/${isSeries.value ? 'series' : 'movie'}/${detail.value.item.tmdbId}`);
-}
 function subscribe() {
   router.push({ path: '/follow', query: { mediaItemId: String(detail.value.item.id) } });
 }
@@ -454,7 +536,92 @@ function goMissing() {
   router.push('/missing');
 }
 function openTmdb(item) {
-  router.push(`/discover/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
+  router.push(`/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
+}
+
+/* ---------------- 添加入库（合并自原 DiscoverView） ---------------- */
+
+async function loadProviders() {
+  try {
+    providers.value = (await api.cloud.providers()) || [];
+    const transferable = providers.value.find((item) => item.capabilities.transfer);
+    if (transferable) form.provider = transferable.value;
+  } catch {
+    providers.value = [];
+  }
+}
+
+function selectProvider(item) {
+  if (!item.capabilities.transfer) {
+    ElMessage.info(`${item.label} 的文件接口尚未接入，无法用于添加`);
+    return;
+  }
+  form.provider = item.value;
+}
+
+async function openIngest() {
+  const id = String(tmdbId.value || '').trim();
+  if (!/^\d+$/.test(id)) {
+    ElMessage.warning('该条目没有 TMDB ID，无法自动添加入库');
+    return;
+  }
+  ingestDialog.value = true;
+  preview.value = null;
+  activeTask.value = null;
+  stopPolling();
+  previewing.value = true;
+  try {
+    preview.value = await api.ingest.preview({ tmdbId: id, type: isSeries.value ? 'series' : 'movie' });
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    previewing.value = false;
+  }
+}
+
+async function confirmIngest() {
+  submitting.value = true;
+  try {
+    const result = await api.ingest.run({
+      tmdbId: String(tmdbId.value),
+      type: isSeries.value ? 'series' : 'movie',
+      provider: form.provider,
+    });
+    ingestDialog.value = false;
+    ElMessage.success(result.deduplicated ? '已有添加任务在排队' : '已开始添加，可在下方查看进度');
+    if (result.task?.id) startPolling(result.task.id);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    submitting.value = false;
+  }
+}
+
+function startPolling(taskId) {
+  stopPolling();
+  const tick = async () => {
+    try {
+      activeTask.value = await api.tasks.detail(taskId);
+      if (['completed', 'failed', 'cancelled'].includes(activeTask.value?.status)) {
+        stopPolling();
+        if (activeTask.value.status === 'completed') {
+          ElMessage.success('添加任务完成，媒体库扫描已通知');
+          setTimeout(load, 1500);
+        }
+      }
+    } catch {
+      stopPolling();
+    }
+  };
+  tick();
+  pollTimer = setInterval(tick, 2500);
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
 }
 
 async function loadEpisodes(seasonNumber) {
@@ -485,22 +652,44 @@ async function load() {
   loading.value = true;
   posterFailed.value = false;
   tmdb.value = null;
+  detail.value = null;
+  selectedSeason.value = null;
+  episodes.value = [];
   try {
-    const result = await api.media.detail(route.params.id);
-    detail.value = result;
-    if (result.item.type === 'series' && result.seasons.length) {
-      selectedSeason.value = result.seasons[0].seasonNumber;
-      loadEpisodes(result.seasons[0].seasonNumber);
-    }
-    // TMDB 详情是增强信息，失败不影响本地数据展示
-    if (result.item.tmdbId) {
-      try {
-        tmdb.value = await api.discover.tmdbDetail({
-          tmdbId: result.item.tmdbId,
-          type: result.item.type === 'series' ? 'tv' : 'movie',
-        });
-      } catch {
-        tmdb.value = null;
+    if (isTmdbMode.value) {
+      // TMDB 条目：本地可能没有记录，用 tmdb-title 的数据组装成同一份 detail
+      const info = await api.resources.tmdbTitle({
+        tmdbId: route.params.tmdbId,
+        type: route.params.type === 'series' ? 'series' : 'movie',
+      });
+      const kind = route.params.type === 'series' ? 'series' : 'movie';
+      detail.value = {
+        item: info.local
+          ? { ...info.local, id: info.local.mediaItemId, type: info.local.type || kind, tmdbId: String(route.params.tmdbId) }
+          : { id: null, type: kind, tmdbId: String(route.params.tmdbId), title: info.title, year: info.year, rating: info.rating, posterUrl: info.posterUrl, backdropUrl: info.backdropUrl },
+        fileCount: info.local?.fileCount || 0,
+        fileGroups: [],
+        seasons: [],
+        overview: info.overview,
+      };
+      tmdb.value = info;
+    } else {
+      const result = await api.media.detail(route.params.id);
+      detail.value = result;
+      if (result.item.type === 'series' && result.seasons.length) {
+        selectedSeason.value = result.seasons[0].seasonNumber;
+        loadEpisodes(result.seasons[0].seasonNumber);
+      }
+      // TMDB 详情是增强信息，失败不影响本地数据展示
+      if (result.item.tmdbId) {
+        try {
+          tmdb.value = await api.discover.tmdbDetail({
+            tmdbId: result.item.tmdbId,
+            type: result.item.type === 'series' ? 'tv' : 'movie',
+          });
+        } catch {
+          tmdb.value = null;
+        }
       }
     }
   } catch (error) {
@@ -511,8 +700,12 @@ async function load() {
   }
 }
 
-onMounted(load);
-watch(() => route.params.id, load);
+onMounted(async () => {
+  await load();
+  loadProviders();
+});
+watch(() => [route.params.id, route.params.tmdbId, route.params.type], load);
+onBeforeUnmount(stopPolling);
 </script>
 
 <style scoped>
@@ -1018,5 +1211,102 @@ watch(() => route.params.id, load);
   .body-grid {
     padding: 14px;
   }
+}
+
+/* 添加入库弹窗 */
+.ingest-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.section-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ph-text-2);
+  margin-bottom: 6px;
+}
+.provider-list {
+  display: grid;
+  gap: 8px;
+}
+.provider-item {
+  border: 1px solid var(--ph-border);
+  border-radius: 9px;
+  padding: 9px 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.provider-item:hover {
+  border-color: var(--ph-accent);
+}
+.provider-item.active {
+  border-color: var(--ph-accent);
+  background: var(--ph-accent-soft);
+}
+.provider-item.disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+.provider-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.provider-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.provider-hint {
+  font-size: 11.5px;
+  color: var(--ph-text-3);
+  margin-top: 3px;
+  line-height: 1.6;
+}
+.picked-card {
+  border: 1px solid var(--ph-border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: var(--ph-panel-2);
+}
+.picked-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  word-break: break-all;
+}
+.pick-failed {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ph-warn);
+  background: var(--ph-panel-2);
+  border: 1px dashed var(--ph-warn);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+.pick-failed p {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--ph-text-3);
+}
+.flow-note {
+  margin-top: 6px;
+}
+.flow-note ol {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--ph-text-2);
+}
+.flow-note code {
+  font-family: var(--ph-mono);
+  background: var(--ph-panel-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 </style>

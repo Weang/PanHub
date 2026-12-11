@@ -37,17 +37,22 @@ const routes = [
         meta: { title: '榜单', crumb: ['影视库', '榜单'] },
       },
       {
+        // TMDB 条目详情：与本地详情共用 MediaDetailView（静态段在前，避免被 media/:id 吞掉）
+        path: 'media/tmdb/:type(movie|series)/:tmdbId',
+        name: 'media-tmdb',
+        component: () => import('../views/MediaDetailView.vue'),
+        meta: { title: '影视详情', crumb: ['影视库', '详情'] },
+      },
+      {
         path: 'media/:id',
         name: 'media-detail',
         component: () => import('../views/MediaDetailView.vue'),
         meta: { title: '影视详情', crumb: ['影视库', '详情'] },
       },
       {
-        // TMDB 影视详情：本地未入库时使用，提供「添加入库」
+        // 旧 TMDB 详情链接重定向到统一的 media 页面
         path: 'discover/:type(movie|series)/:tmdbId',
-        name: 'discover',
-        component: () => import('../views/DiscoverView.vue'),
-        meta: { title: '影视详情', crumb: ['影视库', 'TMDB 详情'] },
+        redirect: (to) => ({ name: 'media-tmdb', params: { type: to.params.type, tmdbId: to.params.tmdbId } }),
       },
       {
         path: 'missing',
