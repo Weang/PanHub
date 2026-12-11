@@ -10,3 +10,5 @@ backend/data/
 frontend/dist/
 coverage/
 .tmp/
+.workbuddy/
+.github/
