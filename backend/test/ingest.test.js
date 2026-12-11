@@ -131,6 +131,38 @@ test('添加入库：TMDB ID 非法直接拒绝', async () => {
   assert.match(result.body.error.message, /TMDB ID/);
 });
 
+test('添加入库：任务能读到 runId，不再误报「添加记录不存在」', async () => {
+  // 回归：handler 曾误用 ctx.payload（应为 ctx.task.payload），导致 runId 为 undefined
+  // 修复后任务应能找到 run，继续执行到 TMDB 步骤（未配置时报 TMDB 相关错误）
+  const created = await h.api('/api/ingest/run', {
+    method: 'POST',
+    body: { tmdbId: '438631', type: 'movie' },
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const task = await h.waitForTask(created.body.data.task.id);
+  assert.equal(task.status, 'failed');
+  assert.doesNotMatch(task.error || '', /添加记录不存在/);
+  assert.match(task.error || '', /TMDB|Key|配置/);
+});
+
+test('添加入库：孤立的 pending 记录（无活跃任务）不阻塞重新添加', async () => {
+  // 回归：历史 bug 产生 pending 但没有对应任务的 run，曾导致后续添加报「已有任务在执行」
+  const { getDb } = await import('../src/database/client.js');
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO ingest_run (tmdb_id, type, status, created_at) VALUES ('999001', 'movie', 'pending', ?)`,
+  ).run(new Date().toISOString());
+
+  const created = await h.api('/api/ingest/run', {
+    method: 'POST',
+    body: { tmdbId: '999001', type: 'movie' },
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  assert.ok(created.body.data.run.id, '应能重新创建 run，不应被孤立 pending 记录挡住');
+  const task = await h.waitForTask(created.body.data.task.id);
+  assert.doesNotMatch(task.error || '', /已有添加任务在执行/);
+});
+
 test('添加入库：未配置 TMDB 时预览明确报错，不返回假候选', async () => {
   const result = await h.api('/api/ingest/preview', {
     method: 'POST',
