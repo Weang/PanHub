@@ -52,6 +52,67 @@
     <section class="ph-card" style="margin-top: 18px">
       <div class="ph-card-head">
         <span class="ph-card-title">
+          <el-icon><Cloudy /></el-icon>
+          已添加的网盘
+        </span>
+        <div class="ph-row" style="gap: 8px">
+          <span v-if="data.cloudAccounts.length" class="ph-muted" style="font-size: 12px">
+            共 {{ data.cloudAccounts.length }} 个账号
+          </span>
+          <router-link to="/cloud" class="ph-chip accent">管理网盘</router-link>
+        </div>
+      </div>
+      <div class="ph-card-body">
+        <div v-if="loading" class="ph-muted">加载中…</div>
+        <div v-else-if="data.cloudAccounts.length" class="cloud-grid">
+          <div
+            v-for="account in data.cloudAccounts"
+            :key="account.id"
+            class="cloud-card"
+            @click="$router.push('/cloud')"
+          >
+            <div class="cloud-head">
+              <span
+                class="cloud-icon"
+                :style="{ color: providerIcon(account.provider).color, background: providerIcon(account.provider).bg }"
+              >{{ providerIcon(account.provider).mark }}</span>
+              <div class="cloud-ident">
+                <div class="cloud-name" :title="account.name">{{ account.name }}</div>
+                <div class="cloud-sub">{{ providerLabel(account.provider) }}<template v-if="account.isDefault"> · 默认</template></div>
+              </div>
+              <span class="cloud-status" :class="account.status">{{ statusText(account.status) }}</span>
+            </div>
+            <template v-if="account.quotaTotal">
+              <el-progress
+                :percentage="quotaPercent(account)"
+                :stroke-width="7"
+                :show-text="false"
+                :status="quotaPercent(account) >= 90 ? 'exception' : ''"
+              />
+              <div class="cloud-quota">
+                <span>已用 {{ formatBytes(account.quotaUsed || 0) }}</span>
+                <span>共 {{ formatBytes(account.quotaTotal) }} · {{ quotaPercent(account) }}%</span>
+              </div>
+            </template>
+            <div v-else class="cloud-noquota">容量未获取 · 到网盘管理刷新</div>
+          </div>
+        </div>
+        <EmptyState
+          v-else
+          :icon="Cloudy"
+          title="还没有添加网盘"
+          description="添加夸克等网盘账号后，这里会显示账号名称与容量使用情况。"
+        >
+          <template #actions>
+            <el-button type="primary" @click="$router.push('/cloud')">去添加网盘</el-button>
+          </template>
+        </EmptyState>
+      </div>
+    </section>
+
+    <section class="ph-card" style="margin-top: 18px">
+      <div class="ph-card-head">
+        <span class="ph-card-title">
           <el-icon><Refresh /></el-icon>
           正在追更的剧集
         </span>
@@ -191,6 +252,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
+  Cloudy,
   Download,
   Film,
   Monitor,
@@ -221,6 +283,7 @@ const emptyState = {
   transfer: { total: 0, completed: 0, failed: 0, active: 0, totalBytes: 0 },
   resource: { saved: 0, favorited: 0 },
   follow: { available: true, active: [], watching: [], ruleCount: 0, enabledRuleCount: 0, note: null },
+  cloudAccounts: [],
 };
 
 const data = reactive(JSON.parse(JSON.stringify(emptyState)));
@@ -251,6 +314,33 @@ function statusTone(status) {
   return STATUS_TONE[status] || '';
 }
 
+const PROVIDER_LABELS = { quark: '夸克网盘', uc: 'UC 网盘', 115: '115 网盘', 123: '123 网盘', guangya: '光鸭云盘', tianyi: '天翼云盘' };
+const PROVIDER_ICONS = {
+  quark: { mark: '夸', color: '#5b6cff', bg: 'rgba(91, 108, 255, 0.14)' },
+  uc: { mark: 'UC', color: '#e8622c', bg: 'rgba(232, 98, 44, 0.14)' },
+  '115': { mark: '115', color: '#1e9e6a', bg: 'rgba(30, 158, 106, 0.14)' },
+  '123': { mark: '123', color: '#0d8ecf', bg: 'rgba(13, 142, 207, 0.14)' },
+  guangya: { mark: '鸭', color: '#d4a017', bg: 'rgba(212, 160, 23, 0.14)' },
+  tianyi: { mark: '翼', color: '#2f7de1', bg: 'rgba(47, 125, 225, 0.14)' },
+};
+const CLOUD_STATUS_TEXT = { online: '正常', offline: '异常', unknown: '未验证' };
+
+function providerLabel(provider) {
+  return PROVIDER_LABELS[provider] || provider;
+}
+function providerIcon(provider) {
+  return PROVIDER_ICONS[provider] || { mark: '云', color: 'var(--ph-accent)', bg: 'var(--ph-accent-soft)' };
+}
+function statusText(status) {
+  return CLOUD_STATUS_TEXT[status] || status || '未知';
+}
+function quotaPercent(account) {
+  const total = Number(account.quotaTotal) || 0;
+  const used = Number(account.quotaUsed) || 0;
+  if (!total) return 0;
+  return Math.min(100, Math.max(0, Math.round((used / total) * 100)));
+}
+
 function completenessOf(item) {
   if (item.completeness !== null && item.completeness !== undefined) {
     return Math.round(Number(item.completeness) * 100);
@@ -265,6 +355,7 @@ function applyResult(result) {
   if (!data.follow) data.follow = { available: true, active: [], watching: [], ruleCount: 0, enabledRuleCount: 0 };
   if (!Array.isArray(data.follow.active)) data.follow.active = [];
   if (!Array.isArray(data.follow.watching)) data.follow.watching = [];
+  if (!Array.isArray(data.cloudAccounts)) data.cloudAccounts = [];
 }
 
 async function load(silent = false) {
@@ -484,6 +575,84 @@ onBeforeUnmount(() => {
 }
 .link {
   color: var(--ph-accent);
+}
+.cloud-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+.cloud-card {
+  border: 1px solid var(--ph-border);
+  border-radius: 10px;
+  padding: 11px 12px;
+  background: var(--ph-panel);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.cloud-card:hover {
+  border-color: var(--ph-accent);
+  transform: translateY(-1px);
+}
+.cloud-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 9px;
+}
+.cloud-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+.cloud-ident {
+  flex: 1;
+  min-width: 0;
+}
+.cloud-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-sub {
+  font-size: 11px;
+  color: var(--ph-text-3);
+  margin-top: 1px;
+}
+.cloud-status {
+  flex: none;
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 20px;
+  background: var(--ph-panel-3);
+  color: var(--ph-text-3);
+}
+.cloud-status.online {
+  background: var(--ph-success-soft, rgba(46, 125, 50, 0.14));
+  color: var(--ph-success, #2e7d32);
+}
+.cloud-status.offline {
+  background: var(--ph-danger-soft);
+  color: var(--ph-danger);
+}
+.cloud-quota {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--ph-text-3);
+}
+.cloud-noquota {
+  font-size: 11px;
+  color: var(--ph-text-3);
 }
 @media (max-width: 1100px) {
   .dash-row {

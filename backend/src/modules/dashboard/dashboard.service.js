@@ -1,5 +1,6 @@
 import * as mediaRepo from '../media/media.repository.js';
 import * as libraryService from '../library/library.service.js';
+import * as cloudRepo from '../cloud/cloud.repository.js';
 import { getDb } from '../../database/client.js';
 import { getTmdbSettings } from '../settings/settings.service.js';
 
@@ -118,5 +119,14 @@ export function getDashboard() {
       const row = db.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN favorited = 1 THEN 1 ELSE 0 END) AS favorited FROM resource').get();
       return { saved: row.total || 0, favorited: row.favorited || 0 };
     })(),
+    cloudAccounts: cloudRepo.listAccounts().map((account) => ({
+      id: account.id,
+      provider: account.provider,
+      name: account.nickname || account.name,
+      status: account.status,
+      quotaUsed: account.quotaUsed ?? null,
+      quotaTotal: account.quotaTotal ?? null,
+      isDefault: Boolean(account.isDefault),
+    })),
   };
 }
