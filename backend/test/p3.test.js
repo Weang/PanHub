@@ -211,6 +211,41 @@ test('追更规则：校验、创建、重复冲突、编辑、删除', async ()
   assert.equal(missing.status, 404);
 });
 
+test('追更规则：只传 mediaItemId 时继承全局偏好设置', async () => {
+  // 设置全局偏好
+  const updated = await h.api('/api/settings', {
+    method: 'PUT',
+    body: { values: {
+      'follow.minResolution': '720p',
+      'follow.preferredCodec': 'H264',
+      'follow.allowCollection': true,
+      'follow.autoTransfer': false,
+      'follow.autoScan': false,
+    } },
+  });
+  assert.equal(updated.status, 200);
+
+  const mediaItemId = insertSeries('继承偏好测试剧');
+  const create = await h.api('/api/follow/rules', { method: 'POST', body: { mediaItemId } });
+  assert.equal(create.status, 201, JSON.stringify(create.body));
+  const rule = create.body.data;
+  assert.equal(rule.minResolution, '720p');
+  assert.equal(rule.preferredCodec, 'H264');
+  assert.equal(rule.allowCollection, true);
+  assert.equal(rule.autoTransfer, false);
+  assert.equal(rule.autoScan, false);
+
+  await h.api(`/api/follow/rules/${rule.id}`, { method: 'DELETE' });
+  // 恢复默认，避免影响后续测试
+  await h.api('/api/settings', { method: 'PUT', body: { values: {
+    'follow.minResolution': '1080p',
+    'follow.preferredCodec': '',
+    'follow.allowCollection': false,
+    'follow.autoTransfer': true,
+    'follow.autoScan': true,
+  } } });
+});
+
 /* ============================ 预览（只读） ============================ */
 
 test('补集预览：返回候选与覆盖率，但不写资源库、不建转存', async () => {

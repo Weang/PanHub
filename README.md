@@ -29,7 +29,7 @@ NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统
 | 分享转存 | ✅ | 解析分享 → 检查目标目录同名去重 → 转存 → 轮询任务 → 递归落库真实文件清单 |
 | 只转子目录 | ✅ | 支持 `分享内路径`（如 `某剧 S01/1080P`），不必整包转存 |
 | 自动补集 | ✅ | 缺失集 → 搜索 → 按覆盖率/分辨率/编码/合集规则选优 → 真实转存 → 通知媒体库扫描并重新同步，以缺失集是否减少确认入库 |
-| 自动追更规则 | ✅ | 每部剧一条规则（关键词、分辨率下限、编码偏好、是否接受合集、自动转存/确认），定时检查并自动补集，运行记录可审计 |
+| 自动追更规则 | ✅ | 每部剧一条规则（关键词 + 继承全局偏好），详情页点「添加追更」一键加入，定时检查并自动补集；偏好在系统设置或自动追更页统一配置 |
 | 电影合集 | ✅ | 按 TMDB `belongs_to_collection` 归类，合集页显示已入库/缺失，独立「合集中缺失的电影」清单，详情页可直达合集 |
 | TMDB 影视搜索 | ✅ | 先搜 TMDB 定片，再用条目标题找 PanSou 资源，避免同名不同片混淆；结果标注本地是否已有 |
 | 一键添加（替换/新增） | ✅ | 按 `tmdb_id` 判断本地是否已有：已存在则询问「替换 / 新增」，不存在直接转存；PanHub 从不删除网盘文件 |
@@ -109,7 +109,7 @@ PanHub/
 │   │   ├── scheduler/             # 定时同步
 │   │   ├── middleware/            # 请求日志、统一错误处理
 │   │   └── utils/                 # logger(脱敏)、crypto、errors、validate
-│   └── test/                      # 116 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
+│   └── test/                      # 117 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
 └── frontend/
     └── src/
         ├── layouts/MainLayout.vue # 侧边导航 + 顶部工具栏 + 主题
@@ -139,7 +139,7 @@ PanHub/
 | `cloud_account` | 网盘账号：昵称、容量、状态、`is_default`、`movie_path` / `tv_path`（分类型转存路径）。**同一网盘可多条**，`name` 唯一约束靠自动追加序号满足；凭据加密后存在 `credential_enc`，旧版本数据回退读 `system_setting.quark.cookie` |
 | `resource` | 搜索结果，`dedupe_hash = hash(网盘类型|归一化链接)` 唯一，重复搜索只更新不新增，收藏标记不被覆盖 |
 | `transfer` / `transfer_file` | 转存记录与**真实文件清单**（`transfer_file` 来自转存后扫描网盘，不是根据资源名推测） |
-| `follow_rule` | 自动追更规则。`UNIQUE(media_item_id)`；含关键词、分辨率/编码偏好、合集策略、自动转存/确认开关、检查时间与最近匹配集 |
+| `follow_rule` | 自动追更规则。`UNIQUE(media_item_id)`；含关键词 + 分辨率/编码/合集/转存/确认偏好（新建时继承全局设置），检查时间与最近匹配集 |
 | `follow_run` | 每次补集/追更的运行记录，含候选资源、转存 ID、同步任务、补集前后缺失集数与结果；只把「同步后缺失减少」标记为已确认 |
 | `collection` / `collection_item` | 电影合集与成员。成员唯一来源是 TMDB `/collection/{id}`，`media_item_id` 为空且已上映才算「合集中缺失」（未上映不计） |
 | `ingest_run` | 添加入库运行记录：候选资源、转存 ID、临时/正式路径、整理与跳过文件数、状态与错误 |
@@ -263,7 +263,7 @@ cd ../backend && npm start   # 打开 http://127.0.0.1:3000
 cd backend && npm test
 ```
 
-116 个用例，分十类：
+117 个用例，分十类：
 
 - `test/core.test.js`：纯函数与安全相关 —— 地址归一化、标题去重键、分辨率换算、条目字段映射、凭据加解密、日志脱敏。
 - `test/e2e.test.js`：真实 HTTP 链路。用 `test/mock-emby.js` 起一个按 Emby 4.x 结构实现的模拟服务器（并故意把每页条数限制为 2 来验证分页），完整跑：
@@ -278,7 +278,7 @@ cd backend && npm test
 - `test/cloud-providers.test.js`：多网盘骨架。类型清单只声明夸克可转存、未接入网盘的凭据以「未验证」落库且加密、测试/浏览/建目录都返回 `NOT_IMPLEMENTED`、缺凭据与未知类型直接拒绝。
 - `test/v050-additions.test.js`：在线影音库分类与新增能力。校验风格/地区/年代/排序确实落到 TMDB `/discover` 请求参数（而非前端假筛选）、剧集用 `first_air_date`、近期热度走 `/trending`、本地条目 `local` 标记；复现「普通元数据扫描跳过已同步存量电影不回填合集」并验证 `collection.sync` 补齐；验证临时 Cookie 连接/下钻目录/新建文件夹（重名复用、拒绝斜杠）且凭据不落库。
 
-当前结果：**116 passed / 0 failed**。
+当前结果：**117 passed / 0 failed**。
 
 ### 7.2 手工联调（推荐用假服务器先跑通链路）
 
@@ -441,7 +441,7 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | POST | `/api/movie-collections/sync` | 从本地电影补齐合集归属并拉取成员（`force`，任务 `collection.sync`） |
 | GET | `/api/transfers` · `/stats` · `/:id` | 转存列表 / 统计 / 详情（含真实文件清单） |
 | POST | `/api/transfers/:id/retry` | 重试失败的转存 |
-| GET/POST | `/api/follow/rules` | 追更规则列表 / 新建（`mediaItemId,keyword,minResolution,preferredCodec,allowCollection,autoTransfer,autoScan,targetPath,maxRetries`） |
+| GET/POST | `/api/follow/rules` | 追更规则列表 / 新建（只传 `mediaItemId` 即可，偏好继承 `follow.*` 全局设置；也支持显式覆盖） |
 | GET/PUT/DELETE | `/api/follow/rules/:id` | 规则详情 / 修改 / 删除 |
 | POST | `/api/follow/rules/:id/run` | 手动运行某条规则（`force`） |
 | GET | `/api/follow/runs` | 补集/追更运行记录（`mediaItemId,ruleId,page,pageSize`） |
@@ -593,7 +593,7 @@ docker compose start panhub
 - **移除**「已用 TMDB 的完整剧集与播出日期做对比：已播出 X 集，入库 Y 集，缺失 Z 集」这一行（缺失口径统一看「缺失媒体」页）。
 - **移除**「文件信息」表格（文件路径 / 大小 / 编码）。飞牛影视接口不返回这些字段，全空表格没有意义；只在右侧信息卡保留「媒体文件 N 个 / 所在服务器 N 台」这类可信汇总。
 - 「在库」判定改为**服务器上确有文件**：`fileCount === 0` 的条目同样显示「添加入库」按钮，而不是「订阅追更」。
-- 操作按钮按在库与完结状态切换：未入库时，已完结显示「添加入库」、未完结（TMDB status 为 Returning/In Production/Planned，或 inProduction/有下一集播出日期）显示「入库并添加追更」（入库完成后按 TMDB ID 轮询本地条目，自动建追更规则）；已入库显示「播放」（新窗口打开媒体服务器网页版条目页，用 playHost/baseUrl + 服务器类型拼 URL，飞牛影视因路径随版本变化只跳服务器首页），其中未完结剧集另显示「添加追更」。
+- 操作按钮按在库与完结状态切换：未入库时，已完结显示「添加入库」、未完结（TMDB status 为 Returning/In Production/Planned，或 inProduction/有下一集播出日期）显示「入库并添加追更」（入库完成后按 TMDB ID 轮询本地条目，自动建追更规则）；已入库显示「播放」（新窗口打开媒体服务器网页版条目页，用 playHost/baseUrl + 服务器类型拼 URL，飞牛影视因路径随版本变化只跳服务器首页），其中未完结剧集另显示「添加追更」——点一下直接加入自动追更列表，不跳页、不需逐条配置；偏好统一在「自动追更」页或「系统设置 → 自动追更」配置，新建规则自动继承。
 - 外链为 TheMovieDB 与豆瓣（按标题打开豆瓣搜索，TMDB 不提供豆瓣条目 ID，不伪造具体链接）；属于合集时显示合集入口。
 - **只有一个影视详情页**（`MediaDetailView`），本地条目走 `/media/:id`，TMDB 条目走 `/media/tmdb/:type/:tmdbId`，共用同一套沉浸式布局与「已入库 / 未入库」状态口径；从榜单进入的 TMDB 条目同样补齐演员阵容、季与集（TMDB 预期集，标记为未入库）、推荐与类似，页面与本地详情一致。原来的 `/discover/:type/:tmdbId` 仅作重定向兼容。添加入库弹窗（选网盘 → 自动筛选 → 转存整理）也合并进该页面，0 文件条目与 TMDB 条目都可就地添加，不再跳另一页。
 

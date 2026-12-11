@@ -92,7 +92,16 @@ export function getRule(id) {
 }
 
 export function createRule(input = {}) {
-  const data = validateRuleInput(input);
+  // 未显式传入的偏好继承全局设置（详情页「添加追更」只传 mediaItemId 即可）
+  const defaults = {
+    minResolution: getSetting('follow.minResolution') || null,
+    preferredCodec: getSetting('follow.preferredCodec') || null,
+    allowCollection: getSetting('follow.allowCollection') !== false,
+    autoTransfer: getSetting('follow.autoTransfer') !== false,
+    autoScan: getSetting('follow.autoScan') !== false,
+    maxRetries: Number(getSetting('follow.maxRetries')) || 3,
+  };
+  const data = validateRuleInput({ ...defaults, ...input });
   const mediaItem = mediaRepo.getMediaItem(data.mediaItemId);
   if (!mediaItem) throw Errors.notFound('影视条目不存在');
   if (mediaItem.type !== 'series') throw Errors.badRequest('只有电视剧可以配置追更规则');

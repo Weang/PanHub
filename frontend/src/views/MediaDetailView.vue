@@ -59,7 +59,7 @@
                   <el-icon><VideoPlay /></el-icon>
                   <span>播放</span>
                 </el-button>
-                <el-button v-if="isSeries && isOngoing" size="large" @click="subscribe">
+                <el-button v-if="isSeries && isOngoing" size="large" :loading="subscribing" @click="subscribe">
                   <el-icon><Star /></el-icon>
                   <span>添加追更</span>
                 </el-button>
@@ -407,6 +407,7 @@ const submitting = ref(false);
 const providers = ref([]);
 const form = reactive({ provider: 'quark' });
 const activeTask = ref(null);
+const subscribing = ref(false);
 const pendingFollow = ref(false);   // 入库完成后自动建追更规则
 let pollTimer = null;
 let followTimer = null;
@@ -553,8 +554,27 @@ const drawerTitle = computed(() => {
   return `${activeEpisode.value.title || '未命名'} · ${episodeCode(activeEpisode.value.seasonNumber, activeEpisode.value.episodeNumber)}`;
 });
 
-function subscribe() {
-  router.push({ path: '/follow', query: { mediaItemId: String(detail.value.item.id) } });
+async function subscribe() {
+  const mediaItemId = detail.value?.item?.id;
+  if (!mediaItemId) {
+    ElMessage.warning('该条目尚未入库，请先添加入库');
+    return;
+  }
+  if (subscribing.value) return;
+  subscribing.value = true;
+  try {
+    await api.follow.createRule({ mediaItemId: Number(mediaItemId) });
+    ElMessage.success('已加入自动追更列表，偏好可在「自动追更」页或「系统设置」中修改');
+  } catch (error) {
+    if (String(error.message).includes('已经存在')) {
+      ElMessage.info('这部剧已在追更列表中');
+      router.push('/follow');
+    } else {
+      ElMessage.error(error.message);
+    }
+  } finally {
+    subscribing.value = false;
+  }
 }
 function searchResources() {
   router.push({ path: '/online', query: { q: title.value } });

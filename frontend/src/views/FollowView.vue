@@ -14,23 +14,70 @@
       </template>
     </PageHeader>
 
-    <div class="ph-card pad" style="margin-bottom: 14px">
-      <div class="ph-row wrap" style="gap: 8px">
-        <span class="ph-chip" :class="globalEnabled ? 'accent' : ''">
-          自动追更总开关：{{ globalEnabled ? '已开启' : '已关闭' }}
-        </span>
-        <span class="ph-chip">{{ settings.follow.checkIntervalMinutes }} 分钟检查一次</span>
-        <span class="ph-chip">每次最多转存 {{ settings.follow.maxTransfersPerRun }} 个资源</span>
-        <span class="ph-chip" :class="settings.follow.confirmSync ? 'accent' : 'warn'">
-          {{ settings.follow.confirmSync ? '转存后会重新同步确认入库' : '仅转存，不做入库确认' }}
-        </span>
-        <div class="ph-spacer" />
-        <el-button link type="primary" @click="$router.push('/settings')">修改设置</el-button>
-      </div>
-      <div class="ph-muted" style="font-size: 12px; margin-top: 8px">
-        前置条件：TMDB（计算已播出集）、PanSou（搜索资源）、夸克 Cookie（转存）、媒体服务器（同步确认）。缺一项都不会伪造成功。
-      </div>
-    </div>
+    <el-collapse v-model="prefsOpen" class="ph-card" style="margin-bottom: 14px">
+      <el-collapse-item name="prefs">
+        <template #title>
+          <span class="ph-row" style="gap: 8px; width: 100%">
+            <span class="ph-card-title"><el-icon><Setting /></el-icon>追更偏好设置</span>
+            <span class="ph-chip" :class="globalEnabled ? 'accent' : ''">
+              总开关：{{ globalEnabled ? '已开启' : '已关闭' }}
+            </span>
+            <span class="ph-chip">{{ settings.follow.checkIntervalMinutes }} 分钟检查一次</span>
+            <span class="ph-spacer" />
+            <span class="ph-muted" style="font-size: 12px">新建规则默认继承这些偏好，也可到「系统设置」修改</span>
+          </span>
+        </template>
+        <div class="pref-grid">
+          <div class="pref-item">
+            <span>启用自动追更</span>
+            <el-switch v-model="settings.follow.enabled" />
+          </div>
+          <div class="pref-item">
+            <span>检查间隔（分钟）</span>
+            <el-input-number v-model="settings.follow.checkIntervalMinutes" :min="30" :max="10080" />
+          </div>
+          <div class="pref-item">
+            <span>每次最多转存</span>
+            <el-input-number v-model="settings.follow.maxTransfersPerRun" :min="1" :max="20" />
+          </div>
+          <div class="pref-item">
+            <span>最低分辨率</span>
+            <el-select v-model="settings.follow.minResolution" clearable placeholder="不限">
+              <el-option label="720p 及以上" value="720p" />
+              <el-option label="1080p 及以上" value="1080p" />
+              <el-option label="2160p（4K）" value="2160p" />
+            </el-select>
+          </div>
+          <div class="pref-item">
+            <span>编码偏好</span>
+            <el-select v-model="settings.follow.preferredCodec" clearable placeholder="不限">
+              <el-option label="H265 / HEVC" value="H265" />
+              <el-option label="H264" value="H264" />
+            </el-select>
+          </div>
+          <div class="pref-item">
+            <span>允许整季合集</span>
+            <el-switch v-model="settings.follow.allowCollection" />
+          </div>
+          <div class="pref-item">
+            <span>自动转存</span>
+            <el-switch v-model="settings.follow.autoTransfer" />
+          </div>
+          <div class="pref-item">
+            <span>转存后同步确认</span>
+            <el-switch v-model="settings.follow.autoScan" />
+          </div>
+          <div class="pref-item">
+            <span>转存后重新同步媒体库</span>
+            <el-switch v-model="settings.follow.confirmSync" />
+          </div>
+        </div>
+        <div class="ph-row" style="justify-content: flex-end; margin-top: 12px; gap: 8px">
+          <el-button link type="primary" @click="$router.push('/settings')">更多设置</el-button>
+          <el-button type="primary" :loading="savingPrefs" @click="savePreferences">保存偏好</el-button>
+        </div>
+      </el-collapse-item>
+    </el-collapse>
 
     <div class="ph-grid cols-4">
       <StatCard label="规则总数" :value="rules.length" :icon="List" format />
@@ -58,13 +105,8 @@
               </div>
               <div class="rule-sub">
                 关键词：{{ rule.keyword || '自动使用剧名' }} ·
-                最低分辨率：{{ rule.minResolution || '不限' }} ·
-                编码偏好：{{ rule.preferredCodec || '不限' }} ·
-                {{ rule.allowCollection ? '允许合集' : '不接受合集' }}
-              </div>
-              <div class="rule-sub">
-                转存：{{ rule.autoTransfer ? '自动' : '仅记录候选' }} ·
-                入库确认：{{ rule.autoScan ? '转存后重新同步' : '不重新同步' }} ·
+                {{ rule.minResolution ? `最低 ${rule.minResolution}` : '分辨率不限' }} ·
+                {{ rule.preferredCodec || '编码不限' }} ·
                 上次检查：{{ rule.lastCheckedAt ? fromNow(rule.lastCheckedAt) : '从未检查' }}
               </div>
               <div class="rule-sub">
@@ -97,8 +139,8 @@
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="editing ? '编辑追更规则' : '新建追更规则'" width="min(620px, 94vw)">
-      <el-form :model="form" label-width="140px">
+    <el-dialog v-model="dialogVisible" :title="editing ? '编辑追更规则' : '添加追更剧集'" width="min(480px, 94vw)">
+      <el-form :model="form" label-width="120px">
         <el-form-item label="剧集" required>
           <el-select
             v-model="form.mediaItemId"
@@ -111,41 +153,16 @@
             <el-option v-for="item in seriesOptions" :key="item.id" :label="item.title + (item.year ? ` (${item.year})` : '')" :value="item.id" />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="editing" label="启用">
+          <el-switch v-model="form.enabled" />
+        </el-form-item>
         <el-form-item label="搜索关键词">
           <el-input v-model="form.keyword" placeholder="留空则自动使用剧名" maxlength="200" />
         </el-form-item>
-        <el-form-item label="最低分辨率">
-          <el-select v-model="form.minResolution" clearable placeholder="不限" style="width: 100%">
-            <el-option label="720p 及以上" value="720p" />
-            <el-option label="1080p 及以上" value="1080p" />
-            <el-option label="2160p（4K）" value="2160p" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="编码偏好">
-          <el-select v-model="form.preferredCodec" clearable placeholder="不限" style="width: 100%">
-            <el-option label="H265 / HEVC" value="H265" />
-            <el-option label="H264" value="H264" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="允许合集资源">
-          <el-switch v-model="form.allowCollection" />
-          <span class="ph-muted" style="font-size: 12px; margin-left: 10px">关闭后整季打包资源不会被自动采用</span>
-        </el-form-item>
-        <el-form-item label="自动转存">
-          <el-switch v-model="form.autoTransfer" />
-          <span class="ph-muted" style="font-size: 12px; margin-left: 10px">关闭后只记录候选资源，不创建转存任务</span>
-        </el-form-item>
-        <el-form-item label="转存后确认入库">
-          <el-switch v-model="form.autoScan" />
-          <span class="ph-muted" style="font-size: 12px; margin-left: 10px">开启后通知媒体库扫描并重新同步，确认缺失集减少</span>
-        </el-form-item>
-        <el-form-item label="网盘目标目录">
-          <el-input v-model="form.targetPath" placeholder="留空使用系统设置中的默认目录" maxlength="500" />
-        </el-form-item>
-        <el-form-item label="失败重试次数">
-          <el-input-number v-model="form.maxRetries" :min="1" :max="10" />
-        </el-form-item>
       </el-form>
+      <div class="ph-muted" style="font-size: 12px">
+        分辨率、编码、合集等偏好统一在上方「追更偏好设置」中配置，新建规则自动继承。
+      </div>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveRule">保存</el-button>
@@ -225,6 +242,7 @@ import {
   Plus,
   Refresh,
   Search,
+  Setting,
   Timer,
   Warning,
 } from '@element-plus/icons-vue';
@@ -243,8 +261,20 @@ const rules = ref([]);
 const seriesOptions = ref([]);
 const globalEnabled = ref(false);
 const settings = reactive({
-  follow: { checkIntervalMinutes: 360, maxTransfersPerRun: 3, confirmSync: true },
+  follow: {
+    enabled: false,
+    checkIntervalMinutes: 360,
+    maxTransfersPerRun: 3,
+    confirmSync: true,
+    minResolution: '1080p',
+    preferredCodec: '',
+    allowCollection: false,
+    autoTransfer: true,
+    autoScan: true,
+  },
 });
+const prefsOpen = ref([]);
+const savingPrefs = ref(false);
 
 const dialogVisible = ref(false);
 const editing = ref(null);
@@ -262,13 +292,7 @@ function emptyForm() {
   return {
     mediaItemId: null,
     keyword: '',
-    minResolution: null,
-    preferredCodec: null,
-    allowCollection: true,
-    autoTransfer: true,
-    autoScan: true,
-    targetPath: '',
-    maxRetries: 3,
+    enabled: true,
   };
 }
 
@@ -320,6 +344,21 @@ async function load() {
   }
 }
 
+async function savePreferences() {
+  savingPrefs.value = true;
+  try {
+    const values = {};
+    for (const [field, value] of Object.entries(settings.follow)) values[`follow.${field}`] = value;
+    await api.settings.update(values);
+    globalEnabled.value = Boolean(settings.follow.enabled);
+    ElMessage.success('追更偏好已保存，新建规则会自动继承');
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    savingPrefs.value = false;
+  }
+}
+
 async function checkNow() {
   checking.value = true;
   try {
@@ -334,10 +373,7 @@ async function checkNow() {
 
 function openCreate() {
   editing.value = null;
-  Object.assign(form, emptyForm(), {
-    minResolution: null,
-    preferredCodec: null,
-  });
+  Object.assign(form, emptyForm());
   dialogVisible.value = true;
 }
 
@@ -346,13 +382,7 @@ function openEdit(rule) {
   Object.assign(form, {
     mediaItemId: rule.mediaItemId,
     keyword: rule.keyword || '',
-    minResolution: rule.minResolution,
-    preferredCodec: rule.preferredCodec,
-    allowCollection: rule.allowCollection,
-    autoTransfer: rule.autoTransfer,
-    autoScan: rule.autoScan,
-    targetPath: rule.targetPath || '',
-    maxRetries: rule.maxRetries,
+    enabled: rule.enabled,
   });
   dialogVisible.value = true;
 }
@@ -366,14 +396,8 @@ async function saveRule() {
   try {
     const payload = {
       keyword: form.keyword || null,
-      minResolution: form.minResolution || null,
-      preferredCodec: form.preferredCodec || null,
-      allowCollection: form.allowCollection,
-      autoTransfer: form.autoTransfer,
-      autoScan: form.autoScan,
-      targetPath: form.targetPath || null,
-      maxRetries: form.maxRetries,
     };
+    if (editing.value) payload.enabled = form.enabled;
     if (editing.value) {
       await api.follow.updateRule(editing.value.id, payload);
       ElMessage.success('规则已更新');
@@ -577,5 +601,23 @@ onBeforeUnmount(() => {
   .rule-actions {
     justify-content: flex-start;
   }
+}
+.pref-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px 18px;
+  padding: 14px 4px 4px;
+}
+.pref-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ph-text-2);
+}
+.pref-item .el-select,
+.pref-item .el-input-number {
+  width: 130px;
 }
 </style>
