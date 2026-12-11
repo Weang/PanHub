@@ -10,8 +10,11 @@ export const TASK_TYPE_LABELS = {
   'library.scan': '媒体库扫描',
   'metadata.scan': 'TMDB 元数据扫描',
   'missing.scan': '缺失剧集检测',
-  'resource.search': '资源搜索（P2）',
-  'transfer.create': '资源转存（P2）',
+  'resource.search': '资源搜索',
+  'transfer.run': '资源转存',
+  'transfer.create': '资源转存',
+  'organize.strm': 'STRM 文件整理',
+  'organize.scan': '整理网盘目录',
   'follow.run': '自动追更（P3）',
 };
 

@@ -2,7 +2,7 @@
 
 NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统一管理多台 Emby / Jellyfin / 飞牛影视，把电影、电视剧、季、集和「每台服务器上的实际入库情况」收进同一个数据库。
 
-> 当前版本：`0.2.0` · **已完成 P0（媒体库接入与同步）+ P1（TMDB 元数据与缺失剧集检测）**，P2–P4 尚未实现，界面中已明确标注，不会用假数据填充。
+> 当前版本：`0.3.0` · **已完成 P0（媒体库接入与同步）+ P1（TMDB 元数据与缺失剧集检测）+ P2（PanSou 搜索、夸克转存、STRM 整理）**，P3–P4 尚未实现，界面中已明确标注，不会用假数据填充。
 
 ---
 
@@ -23,16 +23,23 @@ NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统
 | TMDB 元数据 | ✅ | 搜索匹配（标题+年份/原始标题兜底）、电影与剧集详情、季集与播出日期、海报/评分/类型、手动刷新 |
 | 缺失剧集检测 | ✅ | 用 TMDB 完整剧集对比实际入库；区分已入库/已播出缺失/未播出/特别篇/未匹配；完整度与缺失集统计 |
 | 缺失可视化 | ✅ | 缺失清单、按剧聚合、单剧缺失明细抽屉、集数网格缺失高亮、列表完整度筛选、首页最近缺失 |
-| 系统设置 | ✅ | 分类配置项持久化、运行环境信息、功能阶段矩阵、TMDB 连通性测试 |
+| PanSou 搜索 | ✅ | 调用你自己的 PanSou：关键词搜索、网盘/分辨率/季集/大小筛选、同链接去重、收藏、分享有效性校验 |
+| 资源解析 | ✅ | 从资源名解析季集范围/分辨率/编码/来源/字幕/大小；解析不到显示「未知」，不猜 |
+| 夸克网盘 | ✅ | Cookie 账号（加密存储）、容量、目录浏览、建目录、重命名、移动、删除、下载链接 |
+| 分享转存 | ✅ | 解析分享 → 检查目标目录同名去重 → 转存 → 轮询任务 → 递归落库真实文件清单 |
+| 只转子目录 | ✅ | 支持 `分享内路径`（如 `某剧 S01/1080P`），不必整包转存 |
+| STRM 整理 | ✅ | 按 TMDB 元数据生成 `剧名 (年份)/Season 01/剧名 - S01E01.strm`，同集多清晰度自动优选 |
+| 整理已有目录 | ✅ | 直接扫描网盘里已存在的目录生成 STRM，不需要先转存 |
+| 媒体库扫描 | ✅ | STRM 生成后通知 Emby / Jellyfin / 飞牛影视全库扫描 |
+| 系统设置 | ✅ | 分类配置项持久化、运行环境信息、功能阶段矩阵、TMDB / PanSou 连通性测试 |
 | 深/浅色主题 | ✅ | 跟随系统或手动切换，移动端适配 |
 
 **还没做（不会假装做了）**
 
 | 能力 | 阶段 | 现状 |
 | --- | --- | --- |
-| PanSou 资源搜索 | P2 | 需要 PanSou 地址；当前搜索页明确显示未实现 |
-| 夸克网盘、转存、文件整理 | P2 | 设置项已预留，页面明确显示「未实现」 |
-| 自动补集、自动追更、STRM | P3 | 依赖 P2 的搜索与转存 |
+| 本地存储模式（下载到 NAS） | P2 | ⚠️ 受夸克账号权益限制：非会员下载会被拒（`code 23018`）。当前只实现 STRM 模式，页面明确说明原因 |
+| 自动补集、自动追更 | P3 | 搜索/转存/整理已就绪，补集策略与 Follow Engine 未实现 |
 | 用户认证、权限、备份恢复界面、自动更新 | P4 | 当前为内网单用户模式 |
 
 ---
@@ -71,11 +78,20 @@ PanHub/
 │   │   │   ├── http.js            # 超时 + 重试 + 错误归一化
 │   │   │   ├── normalize.js       # Emby 原始数据 → 统一影视结构
 │   │   │   ├── base/MediaServerAdapter.js
-│   │   │   ├── emby/ jellyfin/ fnos/
+│   │   │   ├── base/CloudStorageAdapter.js   # 网盘统一接口 + 逐级建目录
+│   │   │   ├── emby/ jellyfin/ fnos/ tmdb/
+│   │   │   ├── pansou/PansouAdapter.js
+│   │   │   ├── quark/QuarkAdapter.js         # 账号/目录/分享/转存/任务/下载
 │   │   │   └── index.js           # 适配器工厂 + 解密
 │   │   ├── modules/
-│   │   │   ├── library/           # 服务器 CRUD、连接测试、同步引擎
+│   │   │   ├── library/           # 服务器 CRUD、连接测试、同步引擎、扫描通知
 │   │   │   ├── media/             # 影视列表/详情/季集
+│   │   │   ├── metadata/          # TMDB 匹配与季集补齐
+│   │   │   ├── missing/           # 缺失集检测
+│   │   │   ├── resource/          # PanSou 搜索、解析、去重、筛选
+│   │   │   ├── cloud/             # 网盘账号与目录
+│   │   │   ├── transfer/          # 转存任务与真实文件清单
+│   │   │   ├── organizer/         # STRM 命名、生成、幂等
 │   │   │   ├── task/              # 任务队列、日志、SSE
 │   │   │   ├── dashboard/
 │   │   │   ├── settings/
@@ -85,7 +101,7 @@ PanHub/
 │   │   ├── scheduler/             # 定时同步
 │   │   ├── middleware/            # 请求日志、统一错误处理
 │   │   └── utils/                 # logger(脱敏)、crypto、errors、validate
-│   └── test/                      # 27 个测试：核心函数 + 端到端（Mock Emby）
+│   └── test/                      # 65 个测试：核心函数 + 端到端（Mock Emby/TMDB/PanSou/夸克）
 └── frontend/
     └── src/
         ├── layouts/MainLayout.vue # 侧边导航 + 顶部工具栏 + 主题
@@ -112,7 +128,11 @@ PanHub/
 | `media_file` | 实际文件，`UNIQUE(server_id, external_item_id)`，含路径/大小/分辨率/编码 |
 | `task` / `task_log` | 任务与日志，任务全量落库，重启后自动重新排队 |
 | `system_setting` | 配置项，敏感值加密后入库 |
-| `cloud_account` / `resource` / `transfer` / `follow_rule` | P2/P3 预留结构，当前不写入 |
+| `cloud_account` | 网盘账号画像：昵称、容量、状态。凭据唯一来源是 `system_setting.quark.cookie`（加密），这里只存状态与配额 |
+| `resource` | 搜索结果，`dedupe_hash = hash(网盘类型|归一化链接)` 唯一，重复搜索只更新不新增，收藏标记不被覆盖 |
+| `transfer` / `transfer_file` | 转存记录与**真实文件清单**（`transfer_file` 来自转存后扫描网盘，不是根据资源名推测） |
+| `strm_record` | STRM 生成记录（`strm_path` 唯一），避免重复生成与静默覆盖 |
+| `follow_rule` | P3 预留结构，当前不写入 |
 
 **去重与合并规则**：先按 `type + tmdb_id` 查，再按 `type + match_key`（标题归一化 + 年份）查，命中则合并更新（空值不覆盖已有值）。因此「家里 Emby 有 TMDB ID、备用 Emby 没有」也能合并成一条。
 
@@ -233,15 +253,16 @@ cd ../backend && npm start   # 打开 http://127.0.0.1:3000
 cd backend && npm test
 ```
 
-47 个用例，分三类：
+65 个用例，分四类：
 
 - `test/core.test.js`：纯函数与安全相关 —— 地址归一化、标题去重键、分辨率换算、条目字段映射、凭据加解密、日志脱敏。
 - `test/e2e.test.js`：真实 HTTP 链路。用 `test/mock-emby.js` 起一个按 Emby 4.x 结构实现的模拟服务器（并故意把每页条数限制为 2 来验证分页），完整跑：
   添加服务器 → 后台探测 → 同步 → 影视列表 → 季集 → 图片代理 → 多服务器合并 → 删除服务器保留元数据 → 任务失败与重试 → SSE。
 - `test/p1.test.js` + `test/mock-tmdb.js`：TMDB 匹配与缺失检测。Mock TMDB 里第 1 季有 4 集而媒体库只有 3 集，用来验证「S01E04 缺失」；第 2 季第 2 集是未来播出，验证「未播出不算缺失」。
 - `test/fnos.test.js` + `test/mock-fnos.js`：飞牛影视 TriMeMedia 协议（登录、authx 签名、访问码、季集与图片）。
+- `test/p2.test.js` + `test/mock-pansou.js` + `test/mock-quark.js`：P2 全链路。解析器边界（4K 不能当 KB、超大值置空）、搜索去重与收藏保留、空关键词拦截、夸克账号/目录/子目录转存/去重/提取码错误、STRM 命名与幂等。
 
-当前结果：**47 passed / 0 failed**。
+当前结果：**65 passed / 0 failed**。
 
 ### 7.2 手工联调（推荐用假服务器先跑通链路）
 
@@ -316,6 +337,14 @@ curl -N localhost:3000/api/events
 | 海报不显示 | 服务器没有 Primary 图片，或图片地址不可达。TMDB 海报走 `image.tmdb.org`，国内可把「TMDB 图片地址」改成反代。界面已有文字占位，不会破版 |
 | 缺失检测提示需要 TMDB | 未配置 API Key。缺失判断必须依赖 TMDB 的完整剧集与播出日期 |
 | 「未匹配 TMDB」很多 | 片名与 TMDB 差异过大，或年份缺失。可手动改片名/年份后对该剧强制刷新元数据 |
+| 搜索提示「尚未配置 PanSou」 | 系统设置 → 资源搜索填地址。PanHub 不内置资源站，只调用你自己的 PanSou |
+| 搜索一直没结果 | 先用 `curl -X POST http://PanSou地址/api/search -H 'Content-Type: application/json' -d '{"kw":"测试","res":"merge","src":"all"}'` 确认 PanSou 本身可用 |
+| 转存提示「登录态已失效」 | 夸克 Cookie 过期。重新登录 `pan.quark.cn` 复制完整 Cookie，到设置里覆盖后点「重新检测账号」 |
+| 转存提示「目标目录已存在同名内容，跳过转存」 | 这是真实去重：同一分享已转过，避免在网盘产生重复副本。想重转请先删掉网盘里的旧目录 |
+| 转存失败 `code 23018` | 夸克账号权益限制（非会员下载/转存受限）。这不是 PanHub 的 bug，界面与日志都会如实提示 |
+| STRM 生成 0 个，全是 `unmatched` | 网盘里的文件名/目录名匹配不到媒体库作品。可指定 `mediaItemId` 直接整理，或先让媒体库同步该剧 |
+| STRM 提示「未配置输出目录/播放地址模板」 | 系统设置 → 存储与 STRM 必须都填。地址模板例：`http://192.168.1.10:5244/d/quark{path}` |
+| STRM 播放 404 | 模板前缀与你的挂载/AList 路径不一致，或网盘文件被移动。检查 `.strm` 内容里的地址能否直接在浏览器打开 |
 | 任务一直 pending | 检查是否有任务卡在 running（并发占满）；重启容器会把中断任务重新排队 |
 | 页面实时进度不动 | 反向代理需关闭 SSE 缓冲（已发送 `X-Accel-Buffering: no`）；直连端口测试 |
 | 升级后数据丢了 | 说明 `./data` 没挂对。数据全在 `/app/data`：`panhub.db`、`secrets.json`、`logs/` |
@@ -358,6 +387,22 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | GET | `/api/missing/overview` | 缺失统计概览 |
 | GET | `/api/missing/media/:id` | 单剧缺失明细（按季） |
 | POST | `/api/missing/scan` | 缺失检测任务 |
+| POST | `/api/resources/search` | 搜索资源（`keyword`、`cloudTypes`、`filters`、`target`） |
+| GET | `/api/resources` | 已入库资源列表（收藏、历史结果） |
+| GET | `/api/resources/facets` | 网盘类型 / 分辨率候选 |
+| POST | `/api/resources/:id/favorite` · `/check` | 收藏切换 / 分享链接有效性检查（仅夸克） |
+| POST | `/api/resources/test` | 测试 PanSou 连通性（可传 baseUrl） |
+| GET | `/api/cloud/accounts` | 网盘账号列表 |
+| POST | `/api/cloud/accounts/sync` · `/test` | 校验并同步夸克账号 / 测试 Cookie |
+| GET | `/api/cloud/browse` | 浏览网盘目录（`pdirFid`） |
+| POST | `/api/cloud/mkdir` | 按路径创建目录（已存在则复用） |
+| POST | `/api/transfers` | 创建转存（`items[{resourceId\|shareUrl, sharePath}]`、`targetPath`） |
+| GET | `/api/transfers` · `/stats` · `/:id` | 转存列表 / 统计 / 详情（含真实文件清单） |
+| POST | `/api/transfers/:id/retry` | 重试失败的转存 |
+| POST | `/api/organizer/strm` | 为已转存文件生成 STRM |
+| POST | `/api/organizer/scan` | 整理网盘里已存在的目录（`dirPath`、`mediaItemId`） |
+| GET | `/api/organizer/strm` · `/strm/stats` | STRM 记录 / 统计 |
+| GET | `/api/organizer/preview` | 某剧缺失集 vs 已转存文件覆盖情况（只读） |
 | GET | `/api/tasks` | 任务列表：`status,type,page,pageSize` |
 | GET | `/api/tasks/:id` | 任务详情 + 日志 |
 | POST | `/api/tasks/:id/retry` · `/cancel` | 重试 / 取消 |
@@ -384,17 +429,75 @@ docker compose start panhub
 ## 10. 已知风险与说明
 
 - **飞牛影视**：官方没有公开 API 文档，协议来自 MoviePilot `trimemedia` 的反向实现，可能随影视应用版本变化。连接测试会真实登录并读取版本/媒体库，失败时明确报错；`compatibility` 字段会记录协议模式、登录协议（v1/v2）与账号是否管理员。若某天登录接口变更，只需改 `FnosAdapter.login()`。
-- **夸克网盘 / PanSou**：P2 才接入，且夸克没有稳定公开接口，届时会把风险写进适配器注释与界面提示。
+- **夸克网盘**：使用网页端接口（非公开 API），Cookie 失效、字段调整、风控限频都可能发生。适配器集中在 `backend/src/adapters/quark/QuarkAdapter.js`，接口变更只需改这一个文件；Cookie 加密存储且日志脱敏，请求间做了节流。**下载直链受账号权益限制**：实测非会员返回 `code 23018 download file size limit`，因此未实现「下载到 NAS 的本地存储模式」，界面明确说明原因而不是假装成功。
+- **PanSou**：只调用你自己配置的实例，PanHub 不内置任何资源站。空关键词会被 PanHub 前置拦截——真实 PanSou 对空关键词返回「热门推荐」，不拦住会把无关资源当成搜索结果。
+- **资源字段可能未知**：分辨率/季集/大小都是从资源名解析，解析不到就返回 `null` 并在界面显示「未知」。大小解析刻意排除 KB（`4K` 曾被误判成 4KB）并限制在 10MB–1.5TB，超出视为误判。
 - **Docker 构建**：本机（macOS 无 Docker）未执行 `docker build`，镜像构建逻辑依赖标准多阶段流程；CI 会跑 `npm ci` + `npm test` + `npm run build`，镜像由 GitHub Actions 多架构构建。首次部署建议先 `docker compose build` 本地验证。
 - **无认证**：P0 为内网单用户模式，请勿直接暴露到公网；P4 会补认证与权限。
 
 ---
 
-## 11. 下一步
+## 11. P2 使用说明（搜索 → 转存 → STRM）
+
+### 1) 配置
+
+| 位置 | 配置项 | 说明 |
+| --- | --- | --- |
+| 系统设置 → 资源搜索 | PanSou 服务地址 | 如 `http://192.168.1.10:8085`，填完点「资源搜索」页直接搜 |
+| 系统设置 → 网盘（夸克） | 夸克网盘 Cookie | 浏览器登录 `pan.quark.cn` 后复制完整 Cookie |
+| 系统设置 → 网盘（夸克） | 默认转存目录 | 默认 `/PanHub`，不存在会自动创建 |
+| 系统设置 → 存储与 STRM | STRM 输出根目录 | 容器内可写目录，如 `/app/data/strm`，再映射给媒体服务器 |
+| 系统设置 → 存储与 STRM | STRM 播放地址模板 | 如 `http://192.168.1.10:5244/d/quark{path}`；占位符 `{path}` `{rawPath}` `{fid}` `{name}` |
+
+### 2) 搜索与转存
+
+1. 「资源搜索」输入片名 → 结果按匹配度排序，显示网盘类型/分辨率/集数/大小/提取码。
+2. 可勾选多条批量转存，或单条转存；目标目录用设置里的默认值。
+3. 转存流程是真实执行：解析分享 → 检查目标目录是否已存在同名内容（存在就跳过，避免产生副本）→ 提交转存 → 轮询网盘任务 → 递归扫描并落库真实文件清单。
+4. 只想要其中一季/一集时，可在 API 里传 `sharePath`（如 `某剧 (2023) S01/1080P`），只转该目录。
+
+### 3) 生成 STRM
+
+两条路径，都按同一套命名规则：
+
+- **转存后整理**：`POST /api/organizer/strm {transferIds:[...]}`，或勾选「转存完成后自动生成 STRM」。
+- **整理已有目录**：`POST /api/organizer/scan {dirPath:"/影音库/剧集/爱情公寓", mediaItemId:187}`，直接扫网盘里已有的资源，不需要先转存。
+
+命名规则：
+
+```
+电视剧：{root}/剧名 (年份)/Season 01/剧名 - S01E01.strm
+电影：  {root}/片名 (年份)/片名 (年份).strm
+```
+
+行为约定：
+
+- 同剧同集存在 4K/1080P 多版本时，按 **分辨率 → 编码 → 体积** 优选，只生成一份。
+- 文件名解析不出集号就跳过并写原因，不乱猜。
+- 目标 STRM 已存在且内容相同 → 跳过；内容不同且未开启「允许覆盖」→ 跳过并记录冲突。
+- 资源标题命中多部影视时标记 `ambiguous` 并跳过，不猜是哪一部。
+- 未匹配到媒体库作品 → `unmatched`，不生成文件。
+- 开启「STRM 生成后通知媒体服务器扫描」后，会对所有启用中的 Emby / Jellyfin / 飞牛影视触发全库扫描。
+
+### 4) 已实测的真实链路
+
+- 真实 PanSou 搜索「三体」返回 265 条、去重入库 230 条，解析出分辨率与季集；
+- 真实夸克转存一个分享内子目录（5 个文件 52.9MB），落库文件清单与网盘一致；
+- 真实扫描 `影音库/剧集/爱情公寓`（124 集）生成 **124 个 STRM**，5 季目录与 `爱情公寓 - S01E01.strm` 命名全部正确，URL 指向 `Season.1/S01E01.mp4`；
+- 真实扫描 `影音库/电影/飞驰人生` 生成 `飞驰人生 (2019)/飞驰人生 (2019).strm`；重复执行幂等跳过；
+- 彩蛋等不属于任何剧的文件，整理时全部 `unmatched`，不生成错误 STRM。
+
+---
+
+## 12. 下一步
 
 按 P1 → P2 → P3 → P4 顺序推进，每一步都以「真实数据可用」为准：
 
 1. ~~**P1**：TMDB 接入 → Missing Episode Engine → 完整度与缺失可视化~~ ✅ 已完成（v0.2.0）。
-2. **P2**：PanSou Adapter → 搜索/筛选 → Quark Adapter → 转存 → 文件整理（STRM / 本地）。
-3. **P3**：自动补集、Follow Engine、任务失败策略、媒体库扫描确认闭环。
+2. ~~**P2**：PanSou Adapter → 搜索/筛选 → Quark Adapter → 转存 → STRM 整理~~ ✅ 已完成（v0.3.0）。
+   - 本地存储模式（下载到 NAS）未实现：夸克非会员下载被拒，属账号权益限制，已在界面说明，不伪造成功。
+3. **P3**：自动补集（缺失集 → 搜索 → 选优 → 转存 → 整理 → 重新同步确认）、Follow Engine。
 4. **P4**：认证、权限、备份恢复、自动更新、多架构发布与安装文档完善。
+
+P3 的起点已经很清楚了：缺失集清单（P1）→ 资源搜索与覆盖率评分（P2）→ 转存与 STRM（P2）都在库里，
+补集要做的是「选哪个资源 + 转存后如何确认真的入库」，后者必须靠重新同步媒体库而不是看资源名。

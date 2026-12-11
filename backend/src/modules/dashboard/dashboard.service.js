@@ -64,6 +64,48 @@ export function getDashboard() {
       active: null,
       note: '自动追更为 P3 阶段功能',
     },
+    transfer: (() => {
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
+                  SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+                  SUM(CASE WHEN status IN ('pending','running') THEN 1 ELSE 0 END) AS active,
+                  IFNULL(SUM(total_bytes), 0) AS total_bytes
+           FROM transfer`,
+        )
+        .get();
+      return {
+        total: row.total || 0,
+        completed: row.completed || 0,
+        failed: row.failed || 0,
+        active: row.active || 0,
+        totalBytes: row.total_bytes || 0,
+      };
+    })(),
+    recentTransfers: db
+      .prepare(
+        `SELECT t.id, t.status, t.share_title, t.share_path, t.file_count, t.total_bytes, t.target_path,
+                t.finished_at, t.created_at, r.title AS resource_title
+         FROM transfer t LEFT JOIN resource r ON r.id = t.resource_id
+         ORDER BY t.id DESC LIMIT 6`,
+      )
+      .all()
+      .map((row) => ({
+        id: row.id,
+        status: row.status,
+        title: row.share_title || row.resource_title || '未命名资源',
+        sharePath: row.share_path,
+        targetPath: row.target_path,
+        fileCount: row.file_count,
+        totalBytes: row.total_bytes,
+        finishedAt: row.finished_at,
+        createdAt: row.created_at,
+      })),
+    resource: (() => {
+      const row = db.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN favorited = 1 THEN 1 ELSE 0 END) AS favorited FROM resource').get();
+      return { saved: row.total || 0, favorited: row.favorited || 0 };
+    })(),
     recentMedia: mediaRepo.recentMedia(12),
     recentTasks: taskRepo.recentTasks(8),
     system: {

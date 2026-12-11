@@ -193,7 +193,7 @@
       </section>
     </div>
 
-    <div class="dash-row" style="margin-top: 18px">
+    <div class="dash-row dash-row-3" style="margin-top: 18px">
       <section class="ph-card">
         <div class="ph-card-head">
           <span class="ph-card-title">
@@ -261,6 +261,45 @@
           </div>
         </div>
       </section>
+
+      <section class="ph-card">
+        <div class="ph-card-head">
+          <span class="ph-card-title">
+            <el-icon><Download /></el-icon>
+            最近完成的转存
+          </span>
+          <router-link to="/cloud" class="ph-chip accent">网盘管理</router-link>
+        </div>
+        <div class="ph-card-body">
+          <template v-if="data.recentTransfers.length">
+            <div
+              v-for="item in data.recentTransfers"
+              :key="item.id"
+              class="missing-mini"
+              @click="$router.push('/cloud')"
+            >
+              <TaskStatusTag :status="item.status" />
+              <div class="mini-main">
+                <div class="mini-title">{{ item.title }}</div>
+                <div class="ph-muted mini-sub">
+                  {{ item.targetPath }} · {{ item.fileCount || 0 }} 个文件
+                </div>
+              </div>
+              <div class="mini-date">
+                {{ item.totalBytes ? formatBytes(item.totalBytes) : (item.finishedAt ? fromNow(item.finishedAt) : '—') }}
+              </div>
+            </div>
+          </template>
+          <div v-else class="ph-muted" style="padding: 8px 0; font-size: 12.5px">
+            还没有转存记录。到「资源搜索」选一个夸克资源试试。
+            <router-link to="/search" class="link">去搜索</router-link>
+          </div>
+          <div v-if="data.transfer.total" class="meta-line" style="margin-top: 10px">
+            <span>累计转存</span>
+            <b>{{ data.transfer.completed }} 成功 / {{ data.transfer.failed }} 失败 · {{ formatBytes(data.transfer.totalBytes) }}</b>
+          </div>
+        </div>
+      </section>
     </div>
 
     <section class="ph-card pad system-strip" style="margin-top: 18px">
@@ -283,6 +322,7 @@ import {
   Collection,
   Connection,
   Film,
+  Download,
   Files,
   Monitor,
   PieChart,
@@ -303,6 +343,7 @@ import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { episodeCode, formatBytes, formatDuration, fromNow } from '../utils/format.js';
 
+
 const router = useRouter();
 const loading = ref(true);
 
@@ -314,6 +355,9 @@ const emptyState = {
   missing: { available: false, total: null, seriesWithMissing: 0, unmatched: 0, lastScannedAt: null, note: '' },
   metadata: { configured: false, refreshDays: 7, matched: 0, total: 0 },
   recentMissing: [],
+  recentTransfers: [],
+  transfer: { total: 0, completed: 0, failed: 0, active: 0, totalBytes: 0 },
+  resource: { saved: 0, favorited: 0 },
   recentMedia: [],
   recentTasks: [],
   system: { version: '0.1.0', uptimeSeconds: 0, node: '-', dbSize: 0, sseClients: 0 },
@@ -409,6 +453,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.dash-row-3 {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr);
+}
 .dash-row {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
@@ -579,7 +626,10 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 @media (max-width: 1100px) {
-  .dash-row {
+  .dash-row-3 {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr);
+}
+.dash-row {
     grid-template-columns: 1fr;
   }
 }

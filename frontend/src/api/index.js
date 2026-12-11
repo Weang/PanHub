@@ -39,6 +39,40 @@ export const api = {
     types: () => http.get('/tasks/types'),
   },
 
+  resources: {
+    search: (payload) => http.post('/resources/search', payload),
+    list: (params) => http.get('/resources', { params }),
+    facets: () => http.get('/resources/facets'),
+    detail: (id) => http.get(`/resources/${id}`),
+    favorite: (id, favorited) => http.post(`/resources/${id}/favorite`, { favorited }),
+    check: (id) => http.post(`/resources/${id}/check`),
+    test: (payload = {}) => http.post('/resources/test', payload),
+  },
+
+  cloud: {
+    accounts: () => http.get('/cloud/accounts'),
+    sync: (payload = {}) => http.post('/cloud/accounts/sync', payload),
+    test: (payload = {}) => http.post('/cloud/accounts/test', payload),
+    browse: (params) => http.get('/cloud/browse', { params }),
+    mkdir: (path) => http.post('/cloud/mkdir', { path }),
+  },
+
+  transfers: {
+    create: (payload) => http.post('/transfers', payload),
+    list: (params) => http.get('/transfers', { params }),
+    detail: (id) => http.get(`/transfers/${id}`),
+    stats: () => http.get('/transfers/stats'),
+    retry: (id) => http.post(`/transfers/${id}/retry`),
+  },
+
+  organizer: {
+    strm: (payload = {}) => http.post('/organizer/strm', payload),
+    records: (params) => http.get('/organizer/strm', { params }),
+    stats: () => http.get('/organizer/strm/stats'),
+    scan: (payload) => http.post('/organizer/scan', payload),
+    preview: (mediaItemId) => http.get('/organizer/preview', { params: { mediaItemId } }),
+  },
+
   metadata: {
     status: () => http.get('/metadata/status'),
     scan: (payload = {}) => http.post('/metadata/scan', payload),

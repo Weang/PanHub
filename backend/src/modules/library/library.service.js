@@ -316,6 +316,26 @@ export function getLibraryDetail(id) {
 }
 
 /** 汇总各服务器状态，用于顶部状态条与 Dashboard */
+/**
+ * 通知所有已启用的媒体服务器扫描媒体库。
+ * 用于 STRM 生成后让 Emby/Jellyfin 识别新增文件。
+ */
+export async function notifyScanAll({ logger: log = logger } = {}) {
+  const servers = repo.listEnabledServers();
+  const results = [];
+  for (const server of servers) {
+    try {
+      const adapter = adapterFromServer(server, { logger: log });
+      const result = await adapter.notifyScan();
+      repo.updateServerConnection(server.id, { status: result.ok ? 'online' : 'warning', statusMessage: result.ok ? null : '扫描通知失败' });
+      results.push({ serverId: server.id, serverName: server.name, ok: Boolean(result.ok), method: result.method || null, attempts: result.attempts || null });
+    } catch (error) {
+      results.push({ serverId: server.id, serverName: server.name, ok: false, error: error.message });
+    }
+  }
+  return results;
+}
+
 export function serverStatusSummary() {
   const servers = repo.listServers();
   return {

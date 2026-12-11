@@ -146,6 +146,11 @@ export function listSyncableServers() {
   return getDb().prepare('SELECT * FROM library_server WHERE enabled = 1 AND sync_enabled = 1').all();
 }
 
+/** 所有启用中的服务器（不要求开启自动同步），用于通知扫描等一次性动作 */
+export function listEnabledServers() {
+  return getDb().prepare('SELECT * FROM library_server WHERE enabled = 1').all();
+}
+
 export function listLibraries(serverId = null) {
   const db = getDb();
   const sql = `SELECT ml.*, s.name AS server_name, s.type AS server_type, s.status AS server_status,

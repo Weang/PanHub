@@ -12,7 +12,7 @@ router.get('/meta', (req, res) => {
       name: 'PanHub',
       version: config.version,
       env: config.env,
-      stage: 'P1',
+      stage: 'P2',
     },
     adapters: ADAPTER_TYPES,
     paths: {
@@ -31,10 +31,10 @@ router.get('/meta', (req, res) => {
       librarySync: { available: true, stage: 'P0' },
       metadataTmdb: { available: true, stage: 'P1' },
       missingEpisodes: { available: true, stage: 'P1' },
-      resourceSearch: { available: false, stage: 'P2', reason: '尚未接入 PanSou' },
-      cloudStorage: { available: false, stage: 'P2', reason: '尚未接入夸克网盘' },
-      autoFollow: { available: false, stage: 'P3', reason: '自动追更依赖资源搜索与转存' },
-      organizer: { available: false, stage: 'P3', reason: '文件整理尚未实现' },
+      resourceSearch: { available: true, stage: 'P2' },
+      cloudStorage: { available: true, stage: 'P2' },
+      organizer: { available: true, stage: 'P2' },
+      autoFollow: { available: false, stage: 'P3', reason: '自动追更依赖补集策略，尚未实现' },
       auth: { available: false, stage: 'P4', reason: '当前为内网单用户模式' },
     },
   });

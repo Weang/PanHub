@@ -14,6 +14,16 @@
   参考 MoviePilot v3 `app/modules/trimemedia`；凭据存 `library_server.username/password/access_code/play_host`。
 - 分页统一用游标（`fetchMoviePage/fetchSeriesPage` 返回 `nextCursor`），按实际返回条数推进，避免限流漏数据。
 
+## P2 关键约定
+- 凭据单一来源：夸克 Cookie 只存 `system_setting.quark.cookie`（加密），`cloud_account` 只存画像/配额。
+- 转存去重键 = hash(shareId + targetPath + sharePath)，因此同分享转不同目录会各建一条记录（符合预期）。
+- `transfer_file` 必须来自转存后扫描网盘，禁止用资源名推测；路径必须带目标目录前缀。
+- STRM 生成前必须校验 `strm.rootPath` 与 `strm.urlTemplate`，缺一个就报错，不生成占位文件。
+- 同剧同集多版本：按 分辨率 → 编码 → 体积 优选，只生成一份。
+- 未匹配/多义（ambiguous）一律跳过并写原因，不猜。
+- 夸克下载受账号权益限制（23018），本地存储模式不做；UI/README 必须写明原因。
+- 解析资源大小不支持 KB（4K 会被误判），限定 10MB–1.5TB，超出置 null。
+
 ## 端口与路径
 - 容器内 3000，映射 18080；数据目录 `/app/data`（panhub.db / secrets.json / logs / backups）。
 - 本地联调后端常用 3111；前端 dev 5173 + `PANHUB_API`。
@@ -25,5 +35,5 @@
 - TMDB 图片是绝对 URL（image.tmdb.org），不经过 /api/images 代理；国内可改 imageBaseUrl 反代。
 
 ## 阶段
-- P0 已完成（媒体库接入/同步/可视化）。P1 已完成（TMDB + 缺失检测，v0.2.0）。P2 PanSou+夸克+整理，P3 补集/追更，P4 认证/备份。
+- P0 已完成（媒体库接入/同步/可视化）。P1 已完成（TMDB + 缺失检测，v0.2.0）。P2 已完成（PanSou 搜索 + 夸克转存 + STRM 整理，v0.3.0）。P3 补集/追更，P4 认证/备份。
 - 未实现的接口必须明确报错/占位，禁止伪造成功或假数据。

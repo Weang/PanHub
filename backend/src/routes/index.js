@@ -9,6 +9,10 @@ import imagesRoutes from '../modules/images/images.routes.js';
 import eventsRoutes from '../modules/task/events.routes.js';
 import metadataRoutes from '../modules/metadata/metadata.routes.js';
 import missingRoutes from '../modules/missing/missing.routes.js';
+import resourceRoutes from '../modules/resource/resource.routes.js';
+import cloudRoutes from '../modules/cloud/cloud.routes.js';
+import transferRoutes from '../modules/transfer/transfer.routes.js';
+import organizerRoutes from '../modules/organizer/organizer.routes.js';
 import { getLibraryDetail, listLibraries } from '../modules/library/library.service.js';
 import { ok } from '../utils/respond.js';
 
@@ -23,6 +27,10 @@ router.use('/system', systemRoutes);
 router.use('/images', imagesRoutes);
 router.use('/metadata', metadataRoutes);
 router.use('/missing', missingRoutes);
+router.use('/resources', resourceRoutes);
+router.use('/cloud', cloudRoutes);
+router.use('/transfers', transferRoutes);
+router.use('/organizer', organizerRoutes);
 router.use('/', eventsRoutes);
 
 // 扁平媒体库列表（跨服务器）

@@ -1,0 +1,402 @@
+import crypto from 'node:crypto';
+import * as repo from './transfer.repository.js';
+import * as cloudRepo from '../cloud/cloud.repository.js';
+import { requireQuarkAdapter, ensureDirPath } from '../cloud/cloud.service.js';
+import { getResourceDetail } from '../resource/resource.service.js';
+import { shareIdFromUrl } from '../resource/resource.parser.js';
+import { parseEpisodeFromFileName, isVideoFile } from '../organizer/organizer.naming.js';
+import { getSetting } from '../settings/settings.service.js';
+import { taskQueue } from '../task/task.queue.js';
+import { Errors } from '../../utils/errors.js';
+import { logger } from '../../utils/logger.js';
+
+const DEFAULT_TARGET_PATH = '/PanHub';
+
+function dedupeKeyFor({ shareId, targetPath, sharePath }) {
+  return crypto
+    .createHash('sha256')
+    .update(`${shareId}|${targetPath}|${sharePath || ''}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/** 转存目标根路径：优先请求参数，其次设置，最后 /PanHub */
+function resolveTargetPath(input) {
+  const configured = String(input || getSetting('quark.targetPath') || DEFAULT_TARGET_PATH).trim();
+  const normalized = configured.startsWith('/') ? configured : `/${configured}`;
+  return normalized.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || DEFAULT_TARGET_PATH;
+}
+
+/**
+ * 创建转存任务。
+ * 支持传入 resourceId（已入库资源）或 shareUrl（临时链接）。
+ */
+export function createTransfers({ items = [], targetPath = null, mediaItemId = null, autoOrganize = false } = {}) {
+  if (!Array.isArray(items) || !items.length) {
+    throw Errors.validation('请至少选择一个资源');
+  }
+  if (items.length > 50) {
+    throw Errors.validation('单次最多转存 50 个资源');
+  }
+
+  const resolvedTargetPath = resolveTargetPath(targetPath);
+  const segments = resolvedTargetPath.split('/').filter(Boolean);
+
+  const transfers = [];
+  const duplicates = [];
+  const rejected = [];
+
+  for (const item of items) {
+    let resource = null;
+    let shareUrl = item.shareUrl || null;
+    let accessCode = item.accessCode || '';
+    let cloudType = item.cloudType || 'quark';
+    let title = item.title || null;
+    let sharePath = item.sharePath ? String(item.sharePath) : null;
+
+    if (item.resourceId) {
+      try {
+        resource = getResourceDetail(item.resourceId);
+      } catch {
+        rejected.push({ resourceId: item.resourceId, reason: '资源不存在' });
+        continue;
+      }
+      shareUrl = resource.shareUrl;
+      accessCode = resource.accessCode || accessCode;
+      cloudType = resource.cloudType;
+      title = resource.title;
+    }
+
+    if (!shareUrl) {
+      rejected.push({ resourceId: item.resourceId || null, reason: '缺少分享链接' });
+      continue;
+    }
+    if (String(cloudType).toLowerCase() !== 'quark') {
+      rejected.push({ resourceId: item.resourceId || null, title, reason: `暂只支持夸克网盘，当前为 ${cloudType}` });
+      continue;
+    }
+
+    const shareId = shareIdFromUrl(shareUrl);
+    if (!shareId) {
+      rejected.push({ resourceId: item.resourceId || null, title, reason: '无法从链接识别分享 ID' });
+      continue;
+    }
+
+    const dedupeKey = dedupeKeyFor({ shareId, targetPath: resolvedTargetPath, sharePath });
+    const existing = repo.findTransferByDedupe(dedupeKey);
+    if (existing) {
+      duplicates.push({ transferId: existing.id, status: existing.status, shareId, title });
+      continue;
+    }
+
+    const transfer = repo.createTransfer({
+      resourceId: resource?.id || null,
+      cloudAccountId: cloudAccountIdOrNull(),
+      mediaItemId: mediaItemId || null,
+      targetPath: resolvedTargetPath,
+      shareUrl,
+      shareId,
+      sharePath,
+      dedupeKey,
+      status: 'pending',
+    });
+    transfers.push({ ...transfer, accessCode, title, segments });
+  }
+
+  if (!transfers.length) {
+    return { transfers: [], duplicates, rejected, task: null };
+  }
+
+  const { task, deduplicated } = taskQueue.enqueue({
+    type: 'transfer.run',
+    payload: {
+      transferIds: transfers.map((item) => item.id),
+      segments,
+      targetPath: resolvedTargetPath,
+      autoOrganize: Boolean(autoOrganize),
+    },
+    priority: 4,
+    dedupeKey: `transfer.run:${transfers.map((item) => item.id).join('-')}`,
+    maxAttempts: 2,
+  });
+
+  repo.updateTransfer(transfers[0].id, { taskId: task.id });
+  for (const item of transfers.slice(1)) {
+    repo.updateTransfer(item.id, { taskId: task.id });
+  }
+
+  return {
+    transfers: transfers.map((item) => ({
+      id: item.id,
+      shareId: item.shareId,
+      sharePath: item.sharePath,
+      title: item.title,
+      targetPath: resolvedTargetPath,
+    })),
+    duplicates,
+    rejected,
+    task,
+    deduplicated,
+  };
+}
+
+function cloudAccountIdOrNull() {
+  const account = cloudRepo.getAccountByProvider('quark');
+  return account?.id || null;
+}
+
+/**
+ * 收集目标目录下指定顶层名称对应的全部文件（递归）。
+ * 只处理本次新转存的顶层条目，避免全盘扫描。
+ */
+async function collectFilesForNames(adapter, rootFid, names, { basePath = '', ctx } = {}) {
+  const prefix = String(basePath || '').replace(/\/+$/, '');
+  const wanted = new Set(names.map((name) => String(name)));
+  const rootListing = await adapter.listDir({ pdirFid: rootFid, pageSize: 200 });
+  const matched = rootListing.items.filter((item) => wanted.has(item.name));
+
+  const files = [];
+  for (const item of matched) {
+    if (ctx) ctx.throwIfCancelled();
+    if (!item.isDir) {
+      files.push({ ...item, path: `${prefix}/${item.name}` });
+      continue;
+    }
+    const children = await adapter.walk({ rootFid: item.fid, maxDepth: 6 });
+    for (const child of children) {
+      if (child.isDir) continue;
+      files.push({ ...child, path: `${prefix}/${item.name}${child.path ? `/${child.path}` : ''}` });
+    }
+  }
+
+  // 未在根目录直接匹配到（例如分享内容被转存为新的子目录）时，补充一次根目录差集
+  if (!matched.length) {
+    for (const item of rootListing.items) {
+      if (item.isDir) continue;
+      files.push({ ...item, path: `${prefix}/${item.name}` });
+    }
+  }
+  return files;
+}
+
+/**
+ * 在分享内部按路径定位条目（只转其中某一季/某一集时使用）。
+ * 返回带 shareFidToken 的条目，可直接交给 saveShare。
+ */
+async function locateShareTarget(adapter, { shareId, stoken, sharePath }) {
+  const segments = String(sharePath || '')
+    .split('/')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  let currentFid = '0';
+  let target = null;
+  for (const name of segments) {
+    const listing = await adapter.listShare({ shareId, stoken, pdirFid: currentFid, pageSize: 200 });
+    const found = listing.items.find((item) => item.name === name);
+    if (!found) {
+      throw Errors.notFound(`分享内未找到路径：/${segments.join('/')}`);
+    }
+    target = found;
+    currentFid = found.fid;
+  }
+  return target;
+}
+
+/** 任务执行：转存 + 记录真实文件清单 */
+export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null, autoOrganize = false } = {}) {
+  if (!transferIds.length) throw Errors.badRequest('任务缺少 transferIds');
+
+  const adapter = requireQuarkAdapter();
+  ctx.update({ status: 'running', progress: 3, step: '校验夸克账号' });
+  const account = await adapter.getAccountInfo({ refresh: true });
+  ctx.log('info', `夸克账号已就绪：${account.nickname || '未知账号'}`, {
+    quotaUsed: account.quotaUsed,
+    quotaTotal: account.quotaTotal,
+  });
+
+  const resolvedPath = resolveTargetPath(targetPath);
+  const pathSegments = segments.length ? segments : resolvedPath.split('/').filter(Boolean);
+  ctx.update({ progress: 8, step: `准备目标目录 ${resolvedPath}` });
+  const target = await ensureDirPath(pathSegments);
+  ctx.log('info', `目标目录已就绪：${target.path}`, { fid: target.fid });
+
+  const accountRecord = cloudRepo.getAccountByProvider('quark');
+  const summary = { total: transferIds.length, completed: 0, failed: 0, skipped: 0, files: 0, bytes: 0 };
+
+  for (let index = 0; index < transferIds.length; index += 1) {
+    ctx.throwIfCancelled();
+    const transferId = transferIds[index];
+    const transfer = repo.getTransfer(transferId);
+    if (!transfer) continue;
+
+    const baseProgress = 10 + (index / transferIds.length) * 85;
+    const span = 85 / transferIds.length;
+
+    repo.updateTransfer(transferId, { status: 'running', startedAt: new Date().toISOString(), targetFid: target.fid });
+    ctx.update({ progress: Math.round(baseProgress), step: `[${index + 1}/${transferIds.length}] 解析分享` });
+
+    try {
+      // 资源里可能带提取码，创建时未落库，这里从资源表补
+      let accessCode = '';
+      if (transfer.resourceId) {
+        accessCode = getResourceDetail(transfer.resourceId).accessCode || '';
+      }
+
+      const share = await adapter.resolveShare({ shareId: transfer.shareId, passcode: accessCode });
+      ctx.log('info', `分享解析成功：${share.title || share.topFiles[0]?.name || transfer.shareId}`, {
+        files: share.fileCount,
+      });
+
+      // 指定了分享内子路径时，只转存该条目
+      let shareItems = share.topFiles;
+      if (transfer.sharePath) {
+        const target = await locateShareTarget(adapter, {
+          shareId: transfer.shareId,
+          stoken: share.stoken,
+          sharePath: transfer.sharePath,
+        });
+        shareItems = [target];
+        ctx.log('info', `已定位分享内路径：${transfer.sharePath}`, { name: target.name, isDir: target.isDir });
+      }
+
+      // 真实去重：目标目录里已存在同名顶层条目就不重复转存（否则网盘会产生副本）
+      const existingListing = await adapter.listDir({ pdirFid: target.fid, pageSize: 200 });
+      const existingNames = new Set(existingListing.items.map((item) => item.name));
+      const topFiles = shareItems.filter((item) => !existingNames.has(item.name));
+
+      if (!topFiles.length) {
+        summary.skipped += 1;
+        repo.updateTransfer(transferId, {
+          status: 'completed',
+          shareTitle: share.title || shareItems[0]?.name || null,
+          fileCount: 0,
+          totalBytes: 0,
+          finishedAt: new Date().toISOString(),
+          error: '目标目录已存在同名内容，跳过转存',
+        });
+        ctx.log('warn', '目标目录已存在同名内容，跳过转存', { shareId: transfer.shareId });
+        continue;
+      }
+
+      ctx.update({
+        progress: Math.round(baseProgress + span * 0.25),
+        step: `[${index + 1}/${transferIds.length}] 转存 ${topFiles.length} 个条目`,
+      });
+
+      const { taskId } = await adapter.saveShare({
+        shareId: transfer.shareId,
+        stoken: share.stoken,
+        fids: topFiles.map((item) => item.fid),
+        fidTokens: topFiles.map((item) => item.shareFidToken),
+        toPdirFid: target.fid,
+      });
+      ctx.log('info', '已提交转存，等待网盘任务完成', { taskId });
+
+      let lastReported = 0;
+      const taskResult = await adapter.waitTask({
+        taskId,
+        timeoutMs: 240000,
+        onProgress: ({ status, message }) => {
+          const ratio = status === 1 ? 0.5 : 0.2;
+          const progress = Math.round(baseProgress + span * (0.3 + ratio * 0.3));
+          if (progress - lastReported >= 3) {
+            lastReported = progress;
+            ctx.update({ progress, step: `[${index + 1}/${transferIds.length}] 网盘转存中${message ? `：${message}` : ''}` });
+          }
+        },
+      });
+
+      if (!taskResult.ok) {
+        throw Errors.upstream(`转存任务失败：${taskResult.message || '网盘返回失败'}`);
+      }
+
+      ctx.update({ progress: Math.round(baseProgress + span * 0.7), step: `[${index + 1}/${transferIds.length}] 读取转存结果` });
+
+      const collected = await collectFilesForNames(adapter, target.fid, topFiles.map((item) => item.name), {
+        basePath: resolvedPath,
+        ctx,
+      });
+
+      const fileRows = collected.map((file) => {
+        const parsed = parseEpisodeFromFileName(file.name);
+        return {
+          fid: file.fid,
+          name: file.name,
+          path: file.path,
+          size: file.size,
+          isVideo: isVideoFile(file.name),
+          seasonNumber: parsed.seasonNumber,
+          episodeNumber: parsed.episodeNumber,
+        };
+      });
+
+      const added = repo.addTransferFiles(transferId, accountRecord?.id || null, fileRows);
+      const totalBytes = fileRows.reduce((sum, file) => sum + (file.size || 0), 0);
+      const videoCount = fileRows.filter((file) => file.isVideo).length;
+
+      repo.updateTransfer(transferId, {
+        status: 'completed',
+        shareTitle: share.title || topFiles[0].name,
+        fileCount: videoCount || fileRows.length,
+        totalBytes,
+        savedNames: JSON.stringify(topFiles.map((item) => item.name)),
+        finishedAt: new Date().toISOString(),
+      });
+
+      summary.completed += 1;
+      summary.files += added;
+      summary.bytes += totalBytes;
+
+      ctx.log('info', `转存完成：${share.title || topFiles[0].name}`, {
+        files: added,
+        videoFiles: videoCount,
+        bytes: totalBytes,
+      });
+    } catch (error) {
+      summary.failed += 1;
+      repo.updateTransfer(transferId, {
+        status: 'failed',
+        error: error.message,
+        finishedAt: new Date().toISOString(),
+      });
+      ctx.log('error', `转存失败：${error.message}`, { transferId, code: error.code });
+    }
+  }
+
+  ctx.update({ progress: 98, step: '转存任务汇总' });
+
+  if (autoOrganize && summary.files > 0) {
+    try {
+      const { task } = taskQueue.enqueue({
+        type: 'organize.strm',
+        payload: { transferIds },
+        priority: 6,
+        dedupeKey: `organize.strm:${transferIds.join('-')}`,
+        maxAttempts: 2,
+      });
+      ctx.log('info', '已排队生成 STRM', { taskId: task.id });
+    } catch (error) {
+      ctx.log('warn', `STRM 入队失败：${error.message}`);
+    }
+  }
+
+  logger.info('转存任务完成', summary);
+  return summary;
+}
+
+export function listTransfers(params) {
+  return repo.listTransfers(params);
+}
+
+export function getTransferDetail(id, { withFiles = true } = {}) {
+  const transfer = repo.getTransfer(id);
+  if (!transfer) throw Errors.notFound('转存记录不存在');
+  return {
+    ...transfer,
+    files: withFiles ? repo.listTransferFiles(id) : undefined,
+  };
+}
+
+export function stats() {
+  return repo.statsSummary();
+}

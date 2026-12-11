@@ -103,7 +103,7 @@
           <span class="ph-dot" :class="app.sseConnected ? 'online' : 'unknown'" />
           <span>{{ app.sseConnected ? '实时通道已连接' : '实时通道未连接' }}</span>
         </div>
-        <span>PanHub v{{ version }} · P0</span>
+        <span>PanHub v{{ version }} · {{ stage }}</span>
       </div>
     </aside>
 
@@ -180,11 +180,12 @@ const sidebarOpen = ref(false);
 const serversTotal = ref(0);
 const serverOnline = ref(0);
 const version = computed(() => app.meta?.app?.version || '0.1.0');
+const stage = computed(() => app.meta?.app?.stage || 'P0');
 
 const primaryNav = [{ to: '/', label: '首页', icon: HomeFilled }];
 const secondaryNav = [
-  { to: '/search', label: '资源搜索', icon: Search, stage: 'P2' },
-  { to: '/cloud', label: '网盘管理', icon: Cloudy, stage: 'P2' },
+  { to: '/search', label: '资源搜索', icon: Search },
+  { to: '/cloud', label: '网盘管理', icon: Cloudy },
   { to: '/follow', label: '自动追更', icon: Refresh, stage: 'P3' },
 ];
 

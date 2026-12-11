@@ -1,0 +1,76 @@
+import { Router } from 'express';
+import {
+  searchResources,
+  listSavedResources,
+  getResourceDetail,
+  setFavorite,
+  facets,
+  checkValidity,
+} from './resource.service.js';
+import { PansouAdapter } from '../../adapters/pansou/PansouAdapter.js';
+import { getSetting } from '../settings/settings.service.js';
+import { ok } from '../../utils/respond.js';
+import { Errors } from '../../utils/errors.js';
+
+const router = Router();
+
+/** 搜索：直接向 PanSou 要结果，解析后返回并入库 */
+router.post('/search', async (req, res) => {
+  const body = req.body || {};
+  const result = await searchResources({
+    keyword: body.keyword || body.kw,
+    cloudTypes: Array.isArray(body.cloudTypes) ? body.cloudTypes.map(String) : null,
+    source: body.source || getSetting('pansou.defaultSources') || 'all',
+    target: body.target || {},
+    filters: body.filters || {},
+    save: body.save !== false,
+  });
+  ok(res, result);
+});
+
+/** 已入库资源列表（收藏、历史搜索结果） */
+router.get('/', (req, res) => {
+  ok(
+    res,
+    listSavedResources({
+      q: req.query.q ? String(req.query.q) : null,
+      cloudType: req.query.cloudType ? String(req.query.cloudType) : null,
+      resolution: req.query.resolution ? String(req.query.resolution) : null,
+      season: req.query.season ?? null,
+      episodes: req.query.episode ?? null,
+      minSize: req.query.minSize ?? null,
+      maxSize: req.query.maxSize ?? null,
+      favorited: req.query.favorited === 'true' ? true : null,
+      sort: req.query.sort ? String(req.query.sort) : 'relevance',
+      page: req.query.page,
+      pageSize: req.query.pageSize,
+    }),
+  );
+});
+
+router.get('/facets', (req, res) => {
+  ok(res, facets());
+});
+
+router.get('/:id', (req, res) => {
+  ok(res, getResourceDetail(req.params.id));
+});
+
+router.post('/:id/favorite', (req, res) => {
+  const favorited = req.body?.favorited !== false;
+  ok(res, setFavorite(req.params.id, favorited));
+});
+
+router.post('/:id/check', async (req, res) => {
+  ok(res, await checkValidity(req.params.id));
+});
+
+/** 测试 PanSou 连通性（可传 baseUrl 覆盖当前设置） */
+router.post('/test', async (req, res) => {
+  const baseUrl = req.body?.baseUrl || getSetting('pansou.baseUrl') || '';
+  if (!baseUrl) throw Errors.validation('请先填写 PanSou 服务地址');
+  const adapter = new PansouAdapter({ baseUrl });
+  ok(res, await adapter.testConnection());
+});
+
+export default router;

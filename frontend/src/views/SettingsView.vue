@@ -173,9 +173,9 @@ const GROUP_META = {
     icon: Collection,
     description: '缺失集检测用 TMDB 的完整剧集与播出日期作为基准。配置后可到「缺失剧集」页扫描。',
   },
-  resource: { label: '资源搜索（PanSou）', icon: List, description: 'PanSou 提供影视资源搜索能力，将在 P2 阶段接入。', stage: 'P2' },
-  cloud: { label: '网盘（夸克）', icon: Cloudy, description: '夸克网盘转存与目录管理，将在 P2 阶段接入。', stage: 'P2' },
-  storage: { label: '存储与 STRM', icon: Files, description: 'STRM 输出与本地存储工作流，将在 P2/P3 阶段实现。', stage: 'P2' },
+  resource: { label: '资源搜索（PanSou）', icon: List, description: 'PanSou 提供影视资源搜索能力。填好地址后可在「资源搜索」页直接搜索。' },
+  cloud: { label: '网盘（夸克）', icon: Cloudy, description: '夸克网盘 Cookie 用于分享解析与转存，加密存储，不写入日志。' },
+  storage: { label: '存储与 STRM', icon: Files, description: 'STRM 输出目录与播放地址模板。转存或整理后按模板生成 .strm 文件。' },
 };
 
 const FEATURE_LABELS = {
