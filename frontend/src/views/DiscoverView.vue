@@ -28,7 +28,7 @@
               <span class="hero-chip solid">{{ detail.type === 'movie' ? '电影' : '剧集' }}</span>
               <span v-if="detail.local" class="hero-chip ok">已入库</span>
               <span v-else class="hero-chip warn">未入库</span>
-              <span v-if="detail.local?.missingEpisodeCount" class="hero-chip danger">
+              <span v-if="detail.type !== 'movie' && detail.local?.missingEpisodeCount" class="hero-chip danger">
                 缺 {{ detail.local.missingEpisodeCount }} 集
               </span>
               <span v-if="detail.status" class="hero-chip">{{ statusLabel }}</span>
@@ -52,16 +52,8 @@
             <p v-if="detail.tagline" class="hero-tagline">{{ detail.tagline }}</p>
 
             <div class="hero-actions">
-              <template v-if="detail.local">
-                <el-button type="primary" size="large" @click="$router.push(`/media/${detail.local.mediaItemId}`)">
-                  <el-icon><Files /></el-icon>
-                  <span>查看本地条目</span>
-                </el-button>
-                <span class="ph-muted" style="font-size: 12px; align-self: center">
-                  本地已有 {{ detail.local.fileCount }} 个文件
-                </span>
-              </template>
-              <template v-else>
+              <!-- 与影视库详情同一口径：fileCount > 0 才算在库；0 文件仍给出添加入库 -->
+              <template v-if="!inLibrary">
                 <el-button type="primary" size="large" :loading="previewing" @click="openIngest">
                   <el-icon><Plus /></el-icon>
                   <span>添加入库</span>
@@ -70,6 +62,19 @@
                   <el-icon><Search /></el-icon>
                   <span>搜索资源</span>
                 </el-button>
+              </template>
+              <template v-else>
+                <el-button type="primary" size="large" @click="$router.push(`/media/${detail.local.mediaItemId}`)">
+                  <el-icon><Files /></el-icon>
+                  <span>查看本地条目</span>
+                </el-button>
+                <el-button size="large" @click="goOnline">
+                  <el-icon><Search /></el-icon>
+                  <span>搜索资源</span>
+                </el-button>
+                <span class="ph-muted" style="font-size: 12px; align-self: center">
+                  本地已有 {{ detail.local.fileCount }} 个文件
+                </span>
               </template>
             </div>
 
@@ -232,6 +237,11 @@ const activeTask = ref(null);
 let pollTimer = null;
 
 const initials = computed(() => String(detail.value?.title || '?').replace(/\s+/g, '').slice(0, 4));
+
+// 与影视库详情（MediaDetailView）同一口径：本地有条目且确有文件才算在库
+const inLibrary = computed(
+  () => Boolean(detail.value?.local) && Number(detail.value?.local?.fileCount || 0) > 0,
+);
 
 const runtimeText = computed(() => {
   const minutes = Number(detail.value?.runtime || 0);

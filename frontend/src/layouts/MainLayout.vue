@@ -40,7 +40,7 @@
           @click="sidebarOpen = false"
         >
           <el-icon><Compass /></el-icon>
-          <span>在线影音库</span>
+          <span>榜单</span>
         </router-link>
         <router-link
           to="/missing"

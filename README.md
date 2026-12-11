@@ -33,7 +33,7 @@ NAS 媒体库智能管理系统。一个 Docker 容器，一个 Web 后台，统
 | 电影合集 | ✅ | 按 TMDB `belongs_to_collection` 归类，合集页显示已入库/缺失，独立「合集中缺失的电影」清单，详情页可直达合集 |
 | TMDB 影视搜索 | ✅ | 先搜 TMDB 定片，再用条目标题找 PanSou 资源，避免同名不同片混淆；结果标注本地是否已有 |
 | 一键添加（替换/新增） | ✅ | 按 `tmdb_id` 判断本地是否已有：已存在则询问「替换 / 新增」，不存在直接转存；PanHub 从不删除网盘文件 |
-| 在线影音库 | ✅ | TMDB 与豆瓣热门影视聚合，支持类型/排序/风格/地区/年代标签筛选与顶部搜索；豆瓣封面经白名单代理加载 |
+| 榜单 | ✅ | TMDB 与豆瓣热门影视聚合，支持类型/排序/风格/地区/年代标签筛选与顶部搜索；豆瓣封面经白名单代理加载 |
 | 多网盘凭据 | ✅ | 同一网盘可多账号、可设默认、可分别配置电影/剧集转存路径；UC / 115 / 123 / 光鸭 / 天翼 可保存凭据并加密存储；能力未接入的操作会明确报错，不伪造成功 |
 | 添加入库 | ✅ | 从 TMDB 条目一键全自动：搜索 → 筛选（分辨率/年份/整包规则）→ 转存临时目录 → 整理重命名 → 移动到正式目录 → 通知扫描 |
 | 系统设置 | ✅ | 分类配置项持久化、数据与备份路径、TMDB / PanSou 连通性测试 |
@@ -400,9 +400,9 @@ tail -f ./data/logs/panhub-$(date +%F).log  # 落盘日志
 | GET | `/api/missing/overview` | 缺失统计概览 |
 | GET | `/api/missing/media/:id` | 单剧缺失明细（按季） |
 | POST | `/api/missing/scan` | 缺失检测任务 |
-| GET | `/api/discover/options` | 在线影音库标签筛选项（`sources,types,sorts,genres,doubanGenres,regions,decades`） |
+| GET | `/api/discover/options` | 榜单标签筛选项（`sources,types,sorts,genres,doubanGenres,regions,decades`） |
 | GET | `/api/discover/feed` | 热门影视流（`source=tmdb\|douban,type,sort,genre,region,decade,tag,year,page,pageSize`） |
-| GET | `/api/discover/search` | 在线影音库搜索（`q,type`），结果附本地是否已有 |
+| GET | `/api/discover/search` | 榜单搜索（`q,type`），结果附本地是否已有 |
 | GET | `/api/discover/tmdb-detail` | TMDB 完整详情（演职、上映日期、推荐、相似） |
 | GET | `/api/discover/douban-image` | 豆瓣封面代理（`url`），仅允许豆瓣图片域名白名单 |
 | GET | `/api/resources/tmdb-search` | 按 TMDB 影视搜索（`q,type,year`），结果附本地是否已有 |
@@ -577,7 +577,7 @@ docker compose start panhub
 - 媒体服务器管理仍在 `/libraries`，入口是影视库页右上角的「媒体服务器」按钮；该页顶部有「返回影视库」。
 - 「电影合集」不再有侧边栏独立入口，已并入影视库页的「全部 / 电影 / 电视剧 / 电影合集」标签（`?type=collection`）；旧 `/collections` 链接重定向到该标签。合集 tab 只做展示，补齐入口移到「缺失」页的合集缺失 tab。
 - 「缺失剧集」改为「缺失」：页内「缺失剧集 / 合集缺失」双标签，旧 `/collections/missing` 重定向到 `?tab=collection`。
-- 新增「在线影音库」（`/online`），侧边栏独立入口；原「资源搜索」入口移除（搜索并入在线影音库顶部搜索框，与筛选面板分成两个独立卡片）。
+- 新增「榜单」（`/online`），侧边栏独立入口；原「资源搜索」入口移除（搜索并入榜单顶部搜索框，与筛选面板分成两个独立卡片）。
 
 ### 3) 电影合集
 
@@ -596,18 +596,19 @@ docker compose start panhub
 - TMDB / IMDb 编号改为外链；属于合集时显示合集入口。
 - 未入库条目走 `/discover/:type/:tmdbId`，同样使用这套沉浸式布局（背景图、海报、评分、简介、添加入库流程说明），不再是旧版卡片。
 
-### 4.1) 在线影音库（TMDB + 豆瓣）
+### 4.1) 榜单（TMDB + 豆瓣）
 
-- 侧边栏「在线影音库」（`/online`）：从 TMDB 与豆瓣拉取热门影视，采用「类型 / 排序 / 风格 / 地区 / 年代」多行标签筛选。
+- 侧边栏「榜单」（`/online`）：TMDB / 豆瓣切换置顶加重展示，从两站拉取热门影视，采用「类型 / 排序 / 风格 / 地区 / 年代」多行标签筛选。
   - TMDB：风格 → `with_genres`（剧集 genre id 与电影不同）、地区 → `with_origin_country`（`CN|HK|TW` 这类聚合值用 `|` 表示 OR）、年代 → `primary_release_date` / `first_air_date` 区间、排序 → `sort_by`，「近期热度」走 `/trending/{type}/week`；所有筛选都真实落到 TMDB 请求，不做前端假筛选。
   - 豆瓣：非官方 JSON 接口**只支持单个 tag**，因此风格 / 地区 / 年代三个维度共用一个 tag（显式 tag 优先，否则按年代 > 地区 > 风格取最具体的），不拼豆瓣不存在的组合标签。
 - 顶部搜索框直接搜 TMDB（电影 / 剧集），结果标注「已入库 / TMDB」，点进详情即可添加。
-- 豆瓣条目没有 TMDB ID，点击跳豆瓣原页面，**不伪装成可入库**。
+- TMDB / 豆瓣榜单条目**点击都跳影视详情**：TMDB 条目直接按 TMDB ID 跳；豆瓣条目没有 TMDB ID，先按标题在 TMDB 匹配后跳详情，匹配不到会明确提示，不伪造详情页。
+- 影视详情（含榜单进入的详情页）的「已入库 / 未入库」状态以影视库详情为准：本地有条目但文件数为 0 时，标签仍显示「已入库」（条目存在），但操作区给出「添加入库」按钮（无文件不算真正入库）。
 - 豆瓣封面有防盗链，后端提供白名单图片代理 `/api/discover/douban-image`（仅允许 `img*.doubanio.com` / `img*.douban.com`，其它域名直接拒绝，避免被当 SSRF 跳板）。
 
 ### 5) 添加入库（全自动）
 
-从「在线影音库」或影视库点开任意条目（本地没有文件时详情页给出「添加入库」），选一个网盘后由后端全自动执行：
+从「榜单」或影视库点开任意条目（本地没有文件时详情页给出「添加入库」），选一个网盘后由后端全自动执行：
 
 1. **搜索**：用条目名去 PanSou 找资源。
 2. **自动筛选**（`pickResource`，规则见下）挑出唯一最佳资源。

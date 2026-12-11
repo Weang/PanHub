@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="在线影音库" description="从 TMDB 与豆瓣发现热门影视，点进详情可直接添加入库。">
+    <PageHeader title="榜单" description="TMDB 与豆瓣热门榜单，点进详情查看在库情况与添加入库。">
       <template #actions>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon>
@@ -8,6 +8,34 @@
         </el-button>
       </template>
     </PageHeader>
+
+    <!-- 数据源切换：置顶主榜单入口（TMDB / 豆瓣） -->
+    <div class="source-tabs">
+      <button
+        type="button"
+        class="source-tab"
+        :class="{ 'is-active': filters.source === 'tmdb' }"
+        @click="switchSource('tmdb')"
+      >
+        <span class="source-tab-mark tmdb">T</span>
+        <span class="source-tab-text">
+          <b>TMDB 榜单</b>
+          <small>全球影视数据库 · 可入库</small>
+        </span>
+      </button>
+      <button
+        type="button"
+        class="source-tab"
+        :class="{ 'is-active': filters.source === 'douban' }"
+        @click="switchSource('douban')"
+      >
+        <span class="source-tab-mark douban">豆</span>
+        <span class="source-tab-text">
+          <b>豆瓣榜单</b>
+          <small>华语口碑榜单 · 发现用</small>
+        </span>
+      </button>
+    </div>
 
     <!-- 搜索：独立组件卡片 -->
     <div class="ph-card pad search-card">
@@ -33,14 +61,11 @@
     <!-- 筛选：独立组件卡片 -->
     <div class="ph-card pad filter-card">
       <div class="source-row">
-        <el-radio-group v-model="filters.source" size="small" @change="onSourceChange">
-          <el-radio-button value="tmdb">TMDB</el-radio-button>
-          <el-radio-button value="douban">豆瓣</el-radio-button>
-        </el-radio-group>
+        <span class="filter-title">筛选条件</span>
         <span class="ph-spacer" />
         <span class="ph-muted source-hint">
           <template v-if="searchMode">搜索结果 {{ items.length }} 条</template>
-          <template v-else-if="filters.source === 'douban'">豆瓣热门 · 仅作发现，点击跳豆瓣 · 一次只应用一个标签</template>
+          <template v-else-if="filters.source === 'douban'">豆瓣热门 · 一次只应用一个标签</template>
           <template v-else>共 {{ total }} 条</template>
         </span>
         <el-button size="small" text @click="resetFilters">重置</el-button>
@@ -202,6 +227,7 @@ const route = useRoute();
 const loading = ref(true);
 const loadingMore = ref(false);
 const searching = ref(false);
+const opening = ref(false);
 const searchMode = ref(false);
 const keyword = ref('');
 const items = ref([]);
@@ -398,6 +424,14 @@ function onSourceChange() {
   load();
 }
 
+function switchSource(source) {
+  if (filters.source === source) return;
+  filters.source = source;
+  searchMode.value = false;
+  keyword.value = '';
+  onSourceChange();
+}
+
 function resetFilters() {
   filters.sort = 'popularity.desc';
   filters.genre = '';
@@ -407,14 +441,32 @@ function resetFilters() {
   reload();
 }
 
-function openItem(item) {
-  // 豆瓣条目没有 TMDB ID，不能假装能入库，直接打开豆瓣页面
-  if (item.source === 'douban') {
-    if (item.url) window.open(item.url, '_blank', 'noopener');
-    else ElMessage.info('豆瓣条目缺少链接');
+async function openItem(item) {
+  if (item.source === 'tmdb') {
+    router.push(`/discover/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
     return;
   }
-  router.push(`/discover/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
+  // 豆瓣条目没有 TMDB ID：按标题在 TMDB 匹配，匹配到就跳影视详情
+  if (opening.value) return;
+  const title = String(item.title || '').trim();
+  if (!title) {
+    ElMessage.warning('该条目缺少标题，无法打开影视详情');
+    return;
+  }
+  opening.value = true;
+  try {
+    const result = await api.discover.search({ q: title, type: filters.type === 'tv' ? 'tv' : 'movie' });
+    const match = (result.items || []).find((candidate) => candidate.tmdbId);
+    if (match) {
+      router.push(`/discover/${match.type === 'series' ? 'series' : 'movie'}/${match.tmdbId}`);
+    } else {
+      ElMessage.warning(`TMDB 未匹配到「${title}」，暂时无法打开影视详情`);
+    }
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    opening.value = false;
+  }
 }
 
 onMounted(async () => {
@@ -431,6 +483,73 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.source-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.source-tab {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 15px 18px;
+  border: 1px solid var(--ph-border);
+  border-radius: 14px;
+  background: var(--ph-panel);
+  color: var(--ph-text);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--ph-shadow-sm);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+.source-tab:hover {
+  transform: translateY(-2px);
+  border-color: var(--ph-accent);
+}
+.source-tab.is-active {
+  border-color: var(--ph-accent);
+  background: var(--ph-accent-soft);
+  box-shadow: var(--ph-shadow);
+}
+.source-tab-mark {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 19px;
+  font-weight: 800;
+}
+.source-tab-mark.tmdb {
+  background: linear-gradient(135deg, #1b3fa8, #3d6bff);
+}
+.source-tab-mark.douban {
+  background: linear-gradient(135deg, #1f9d55, #2ecb79);
+  font-size: 17px;
+}
+.source-tab-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.source-tab-text b {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.source-tab-text small {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ph-text-3);
+}
+.filter-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ph-text);
+}
 .search-card {
   display: flex;
   flex-direction: column;

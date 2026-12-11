@@ -34,7 +34,7 @@ const routes = [
         path: 'online',
         name: 'online',
         component: () => import('../views/DiscoverLibraryView.vue'),
-        meta: { title: '在线影音库', crumb: ['影视库', '在线影音库'] },
+        meta: { title: '榜单', crumb: ['影视库', '榜单'] },
       },
       {
         path: 'media/:id',
