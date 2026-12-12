@@ -292,6 +292,73 @@ export async function getResourceFiles(id) {
   };
 }
 
+/**
+ * 递归读取夸克分享里的文件清单（只读预览，不转存）。
+ * 供追更选优在「资源标题没有集号/日期」时查看分享内部文件名。
+ * 限制深度与数量，避免热门分享把选优流程拖死。
+ */
+export async function previewShareFiles({
+  resourceId = null,
+  shareUrl = null,
+  accessCode = '',
+  maxFiles = 500,
+  maxDepth = 5,
+} = {}) {
+  let resource = null;
+  if (resourceId) {
+    resource = repo.getResource(resourceId);
+    if (!resource) throw Errors.notFound('资源不存在');
+    if (String(resource.cloudType || '').toLowerCase() !== 'quark') {
+      throw Errors.unsupported(`${resource.cloudType || '该网盘'} 暂不支持查看分享文件`);
+    }
+  }
+
+  const shareId = String(resource?.shareId || shareIdFromUrl(shareUrl || resource?.shareUrl || '') || '').trim();
+  if (!shareId) throw Errors.validation('该资源缺少分享 ID，无法查看文件');
+  const adapter = requireQuarkAdapter();
+  if (!adapter.configured) throw Errors.validation('请先在网盘管理中配置夸克 Cookie');
+
+  const resolved = await adapter.resolveShare({ shareId, passcode: accessCode || resource?.accessCode || '' });
+  const files = [];
+  const queue = [{ fid: '0', depth: 0, prefix: '' }];
+  let visitedDirs = 0;
+  let truncated = false;
+  const dirLimit = 200;
+
+  while (queue.length && files.length < maxFiles && visitedDirs < dirLimit) {
+    const dir = queue.shift();
+    visitedDirs += 1;
+    const listing = await adapter.listShare({
+      shareId,
+      stoken: resolved.stoken,
+      pdirFid: dir.fid,
+      pageSize: 100,
+    });
+    for (const item of listing.items || []) {
+      const path = dir.prefix ? `${dir.prefix}/${item.name}` : item.name;
+      if (item.isDir) {
+        if (dir.depth < maxDepth) queue.push({ fid: item.fid, depth: dir.depth + 1, prefix: path });
+        else truncated = true;
+        continue;
+      }
+      files.push({ name: item.name, path, size: item.size || null });
+      if (files.length >= maxFiles) {
+        truncated = true;
+        break;
+      }
+    }
+  }
+  if (queue.length) truncated = true;
+
+  return {
+    shareId,
+    title: resolved.title,
+    fileCount: resolved.fileCount,
+    files,
+    truncated,
+  };
+}
+
 export function setFavorite(id, favorited) {
   const resource = repo.getResource(id);
   if (!resource) throw Errors.notFound('资源不存在');

@@ -2,13 +2,15 @@ import { getDb } from '../../database/client.js';
 import * as repo from './follow.repository.js';
 import * as mediaRepo from '../media/media.repository.js';
 import * as transferRepo from '../transfer/transfer.repository.js';
-import { searchResources } from '../resource/resource.service.js';
+import { searchResources, previewShareFiles } from '../resource/resource.service.js';
 import { coversEpisode } from '../resource/resource.parser.js';
+import { parseEpisodeFromFileName } from '../../utils/fileNaming.js';
 import { createTransfers } from '../transfer/transfer.service.js';
 import { taskQueue } from '../task/task.queue.js';
 import * as taskRepo from '../task/task.repository.js';
 import { getSetting } from '../settings/settings.service.js';
 import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
+import { logger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
 
 const now = () => new Date().toISOString();
@@ -152,6 +154,75 @@ export function getMissingDateIndex(mediaItemId) {
   return buildAirDateIndex(items);
 }
 
+/**
+ * 对「标题里没有集号/日期」的候选资源，先读分享内文件名再算覆盖集。
+ * 显式 SxxEyy 用集号，日期命名用 TMDB air_date；同日多集仍按歧义跳过。
+ * 只读预览，不转存；单个分享失败不影响其它候选。
+ */
+export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex = null, groups = [], maxPreview = 20 } = {}) {
+  if (!episodeIndex || !Array.isArray(items) || !items.length || !groups.length) return items;
+
+  const missingBySeason = new Map(
+    groups.map((group) => [Number(group.seasonNumber), new Set((group.numbers || []).map(Number))]),
+  );
+  const candidates = items
+    .filter((item) => String(item.cloudType || '').toLowerCase() === 'quark' && item.shareUrl)
+    .filter((item) => item.episodeStart === null || item.episodeStart === undefined)
+    .filter((item) => !(item.parsed?.airDate || item.airDate))
+    .sort((a, b) => Number(b.matchScore || 0) - Number(a.matchScore || 0))
+    .slice(0, Math.min(Math.max(Number(maxPreview) || 20, 1), 50));
+
+  const cache = new Map();
+  for (const item of candidates) {
+    const resourceId = typeof item.id === 'number' ? item.id : null;
+    const cacheKey = `${resourceId || item.shareUrl}|${item.accessCode || ''}`;
+    let share = cache.get(cacheKey);
+    if (!share) {
+      try {
+        share = await previewShareFiles({
+          resourceId,
+          shareUrl: item.shareUrl,
+          accessCode: item.accessCode || '',
+        });
+      } catch (error) {
+        logger.warn('预览分享内文件失败，跳过该文件匹配', {
+          resourceId: resourceId || null,
+          error: error.message,
+        });
+        share = { files: [] };
+      }
+      cache.set(cacheKey, share);
+    }
+
+    const matched = new Map();
+    for (const file of share.files || []) {
+      const parsed = parseEpisodeFromFileName(file.name);
+      let episode = null;
+      if (parsed.episodeNumber) {
+        episode = {
+          seasonNumber: parsed.seasonNumber ?? 1,
+          episodeNumber: Number(parsed.episodeNumber),
+          airDate: null,
+          name: file.name,
+          by: 'number',
+        };
+      } else if (parsed.airDate) {
+        const dateMatch = matchEpisodeByAirDate(parsed.airDate, episodeIndex, { yearHint: mediaItem.year });
+        if (dateMatch.status === 'matched') {
+          episode = { ...dateMatch.episode, airDate: parsed.airDate.iso, name: file.name, by: 'airDate' };
+        }
+      }
+      if (!episode) continue;
+      const wanted = missingBySeason.get(Number(episode.seasonNumber));
+      if (!wanted || !wanted.has(Number(episode.episodeNumber))) continue;
+      const key = `${episode.seasonNumber}:${episode.episodeNumber}`;
+      if (!matched.has(key)) matched.set(key, episode);
+    }
+    if (matched.size) item.shareMatchedEpisodes = [...matched.values()];
+  }
+  return items;
+}
+
 function effectiveKeyword(rule, mediaItem) {
   return String(rule?.keyword || mediaItem.original_title || mediaItem.title || '').trim();
 }
@@ -176,10 +247,11 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
 
       const airDate = item.parsed?.airDate || item.airDate || null;
       const hasAirDate = Boolean(airDate);
+      const hasShareMatches = Array.isArray(item.shareMatchedEpisodes) && item.shareMatchedEpisodes.length > 0;
       const parsedSeason = item.seasonNumber === null || item.seasonNumber === undefined ? null : Number(item.seasonNumber);
       if (parsedSeason !== null && parsedSeason !== group.seasonNumber) continue;
-      // 没有季标识且没有日期时，只在第 1 季放行；更高季无法确认是哪一季，不猜。
-      if (parsedSeason === null && group.seasonNumber > 1 && !hasAirDate) continue;
+      // 没有季标识、标题也没日期/分享内集号时，只在第 1 季放行；更高季无法确认是哪一季，不猜。
+      if (parsedSeason === null && group.seasonNumber > 1 && !hasAirDate && !hasShareMatches) continue;
 
       const parsed = {
         seasonNumber: parsedSeason,
@@ -194,6 +266,7 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
         (num) => coversEpisode(parsed, { seasonNumber: group.seasonNumber, episodeNumber: num }) === 'covered',
       );
       let matchedByDate = false;
+      let matchedFromShare = false;
       if (!covered.length && hasAirDate && episodeIndex) {
         const match = matchEpisodeByAirDate(airDate, episodeIndex, {
           yearHint: mediaItem.year,
@@ -202,6 +275,21 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
         if (match.status === 'matched' && group.numbers.includes(match.episode.episodeNumber)) {
           covered = [match.episode.episodeNumber];
           matchedByDate = true;
+        }
+      }
+      // 标题没有集号/日期时，用分享内文件名（显式集号或播出日期）确认覆盖集
+      if (!covered.length && hasShareMatches) {
+        const shareEpisodes = item.shareMatchedEpisodes
+          .filter(
+            (episode) =>
+              Number(episode.seasonNumber) === Number(group.seasonNumber) &&
+              group.numbers.includes(Number(episode.episodeNumber)),
+          )
+          .map((episode) => Number(episode.episodeNumber));
+        if (shareEpisodes.length) {
+          covered = [...new Set(shareEpisodes)];
+          matchedByDate = true;
+          matchedFromShare = true;
         }
       }
       if (!covered.length) continue;
@@ -217,6 +305,7 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
         ratio: Number(ratio.toFixed(3)),
         score: Number(score.toFixed(3)),
         matchedByDate,
+        matchedFromShare,
       });
     }
     candidates.sort((a, b) => b.score - a.score || b.ratio - a.ratio);
@@ -240,6 +329,7 @@ function summarizeSelection(selection) {
     coverage: selection.best.ratio,
     score: selection.best.score,
     matchedByDate: Boolean(selection.best.matchedByDate),
+    matchedFromShare: Boolean(selection.best.matchedFromShare),
     resolution: selection.best.item.resolution,
     codec: selection.best.item.codec,
     shareUrl: selection.best.item.shareUrl,
@@ -285,6 +375,9 @@ export async function previewSupplement(mediaItemId) {
     },
     save: false,
   });
+
+  // 标题没有集号/日期的资源，先看分享里的文件名再选优（只读，不转存）
+  await attachShareDateInfo(result.items, { mediaItem, episodeIndex, groups });
 
   // 预览不写库，资源没有 id，选优时跳过 resourceAlreadyUsed / id 校验。
   const previewItems = result.items.map((item) => ({ ...item, id: item.id || `preview:${item.shareUrl}` }));
@@ -374,6 +467,9 @@ export async function executeSupplement(ctx, { mediaItemId, rule = null, kind = 
   });
   ctx.throwIfCancelled();
 
+  // 标题看不出集号时，先读分享内文件名（显式集号或播出日期）再判断覆盖
+  await attachShareDateInfo(search.items, { mediaItem, episodeIndex, groups });
+  ctx.throwIfCancelled();
   const selections = selectCandidates({ items: search.items, groups, rule: rule || {}, mediaItem, episodeIndex });
   if (!selections.length) {
     const run = repo.createRun({
