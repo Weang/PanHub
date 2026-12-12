@@ -25,6 +25,14 @@ import {
   exchangeTicket,
   consumeSession,
 } from './quarkQr.service.js';
+import {
+  cancelQrLogin,
+  confirmQrLogin,
+  pollQrLogin,
+  qrImage,
+  qrOptions,
+  startQrLogin,
+} from './otherQr.service.js';
 import { ok } from '../../utils/respond.js';
 import { Errors } from '../../utils/errors.js';
 
@@ -182,6 +190,48 @@ router.post('/qr/confirm', async (req, res) => {
     : await syncQuarkAccount({ cookie, name, moviePath, tvPath });
   consumeSession(token);
   ok(res, { account });
+});
+
+/* ---------------- 115 / 123 / 光鸭 / 天翼 扫码登录 ---------------- */
+
+router.get('/qr/options', (req, res) => {
+  ok(res, qrOptions());
+});
+
+router.post('/qr/login/start', async (req, res) => {
+  ok(res, await startQrLogin({
+    provider: req.body?.provider,
+    app: req.body?.app,
+  }));
+});
+
+router.get('/qr/login/image', async (req, res) => {
+  const image = await qrImage(req.query.session);
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(image);
+});
+
+router.get('/qr/login/status', async (req, res) => {
+  ok(res, await pollQrLogin(req.query.session));
+});
+
+router.post('/qr/login/confirm', async (req, res) => {
+  const login = confirmQrLogin(req.body?.session);
+  const result = await syncProviderAccount({
+    provider: login.provider,
+    credential: login.credential,
+    name: req.body?.name || null,
+    moviePath: req.body?.moviePath || null,
+    tvPath: req.body?.tvPath || null,
+    nickname: login.nickname,
+  });
+  ok(res, { account: result.account, provider: login.provider });
+});
+
+router.post('/qr/login/cancel', (req, res) => {
+  cancelQrLogin(req.body?.session);
+  ok(res, { canceled: true });
 });
 
 export default router;

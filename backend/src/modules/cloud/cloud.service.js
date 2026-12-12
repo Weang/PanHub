@@ -363,7 +363,14 @@ export function listProviderTypes() {
 }
 
 /** 通用账号同步：夸克做真实校验，其余网盘仅登记凭据并标记「接口未接入」 */
-export async function syncProviderAccount({ provider, credential } = {}) {
+export async function syncProviderAccount({
+  provider,
+  credential,
+  name = null,
+  moviePath = null,
+  tvPath = null,
+  nickname = null,
+} = {}) {
   const meta = getCloudProviderMeta(provider);
   if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
 
@@ -387,15 +394,15 @@ export async function syncProviderAccount({ provider, credential } = {}) {
       quotaUsed: info.quotaUsed || null,
     };
     const account = repo.upsertAccount({
-      name: accountName,
+      name: name || accountName,
       provider: meta.value,
       credentialEnc: encryptSecret(value),
       status: 'online',
       statusMessage: null,
-      nickname: info.nickname || null,
+      nickname: nickname || info.nickname || null,
       avatar: info.avatar || null,
-      moviePath: undefined,
-      tvPath: undefined,
+      moviePath: normalizePath(moviePath),
+      tvPath: normalizePath(tvPath),
       profile,
     });
     return { account, profile, capabilities: meta.capabilities, note: meta.note };
@@ -403,11 +410,14 @@ export async function syncProviderAccount({ provider, credential } = {}) {
 
   // 未接入接口：不做任何真实校验，如实记录为「未验证」，不伪造 online
   const account = repo.upsertAccount({
-    name: accountName,
+    name: name || accountName,
     provider: meta.value,
     credentialEnc: encryptSecret(value),
     status: 'unknown',
     statusMessage: `${meta.label} 接口尚未接入，凭据已保存但无法验证`,
+    nickname,
+    moviePath: normalizePath(moviePath),
+    tvPath: normalizePath(tvPath),
     profile: {},
   });
   return {

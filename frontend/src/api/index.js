@@ -99,6 +99,12 @@ export const api = {
     qrStatus: (token) => http.get('/cloud/qr/status', { params: { token } }),
     qrConfirm: (payload) => http.post('/cloud/qr/confirm', payload),
     qrImageUrl: (token) => `/api/cloud/qr/image?token=${encodeURIComponent(token)}`,
+    qrOptions: () => http.get('/cloud/qr/options'),
+    qrLoginStart: (payload) => http.post('/cloud/qr/login/start', payload),
+    qrLoginImageUrl: (session) => `/api/cloud/qr/login/image?session=${encodeURIComponent(session)}`,
+    qrLoginStatus: (session) => http.get('/cloud/qr/login/status', { params: { session } }),
+    qrLoginConfirm: (session, meta = {}) => http.post('/cloud/qr/login/confirm', { session, ...meta }),
+    qrLoginCancel: (session) => http.post('/cloud/qr/login/cancel', { session }),
     browse: (params) => http.get('/cloud/browse', { params }),
     mkdir: (path) => http.post('/cloud/mkdir', { path }),
     /** 添加账号流程：用未保存的临时 Cookie 连接/列目录/新建文件夹 */

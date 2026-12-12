@@ -9,6 +9,14 @@ after(async () => {
   await h.close();
 });
 
+test('扫码登录选项：115/123/光鸭/天翼可选，115 提供二维码类型', async () => {
+  const result = await h.api('/api/cloud/qr/options');
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.data.providers, ['115', '123', 'guangya', 'tianyi']);
+  const apps = result.body.data.p115Apps;
+  assert.deepEqual(apps.map((item) => item.value), ['alipaymini', 'wechatmini', 'tv', 'android', 'ios', 'web']);
+});
+
 test('网盘类型清单：6 种网盘均声明真实能力，不伪造不支持的功能', async () => {
   const result = await h.api('/api/cloud/providers');
   assert.equal(result.status, 200);

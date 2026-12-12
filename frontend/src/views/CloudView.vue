@@ -104,9 +104,9 @@
             @input="onCredentialChange"
           />
           <div class="form-hint">凭据使用本地密钥加密存储，日志中不会出现原文。</div>
-          <div v-if="['quark', 'uc'].includes(selectedProvider.value)" class="qr-entry">
-            <el-button size="small" :icon="Camera" @click="openQrLogin">扫码登录（{{ selectedProvider.label }} App）</el-button>
-            <span class="form-hint">不想粘贴 Cookie？用对应 App 扫码自动获取登录凭据。</span>
+          <div class="qr-entry">
+            <el-button size="small" :icon="Camera" @click="openQrLogin">扫码登录（{{ selectedProvider.label }}）</el-button>
+            <span class="form-hint">不想手动粘贴凭据？用对应 App 扫码自动获取登录凭据。</span>
           </div>
         </div>
 
@@ -220,13 +220,23 @@
       </template>
     </el-dialog>
 
-    <!-- 阿里云盘系扫码登录：App 扫码 → 轮询确认 → 自动获取 Cookie -->
-    <el-dialog v-model="qrVisible" :title="`${qrProvider === 'uc' ? 'UC' : '夸克'}扫码登录`" width="min(440px, 94vw)" append-to-body @closed="stopQrPolling">
+    <!-- 各网盘扫码登录：App 扫码 → 轮询确认 → 自动获取凭据 -->
+    <el-dialog v-model="qrVisible" :title="`${providerLabel(qrProvider)}扫码登录`" width="min(440px, 94vw)" append-to-body @closed="stopQrPolling">
       <div class="qr-body">
+        <div v-if="qrProvider === '115'" class="form-item" style="margin-bottom: 12px">
+          <div class="form-label">二维码类型</div>
+          <el-select v-model="qrApp" size="small" style="width: 100%">
+            <el-option v-for="item in qrApps" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <div class="form-hint">小程序类型长期有效且不会挤掉浏览器登录；网页端容易失效。</div>
+        </div>
         <div v-if="qrLoading" class="ph-muted" style="padding: 20px 0; text-align: center">正在获取二维码…</div>
-        <template v-else-if="qrToken">
+        <template v-else-if="qrToken || qrSession">
           <div class="qr-image-wrap">
-            <img :src="api.cloud.qrImageUrl(qrToken)" :alt="`${qrProvider === 'uc' ? 'UC' : '夸克'}登录二维码`" />
+            <img
+              :src="qrProvider === 'quark' || qrProvider === 'uc' ? api.cloud.qrImageUrl(qrToken) : api.cloud.qrLoginImageUrl(qrSession)"
+              :alt="`${providerLabel(qrProvider)}登录二维码`"
+            />
             <div v-if="qrExpired" class="qr-expired">
               <p>二维码已过期</p>
               <el-button size="small" type="primary" @click="startQrLogin">刷新二维码</el-button>
@@ -237,10 +247,10 @@
             {{ qrStatusText }}
           </div>
           <div class="ph-muted" style="font-size: 12px; line-height: 1.6; margin-top: 6px">
-            请用<strong>{{ qrProvider === 'uc' ? 'UC' : '夸克' }} App</strong> 扫码并在手机上确认登录；成功后会自动创建账号并刷新列表。
+            请用<strong>{{ providerLabel(qrProvider) }} App</strong> 扫码并在手机上确认登录；成功后会自动创建账号并刷新列表。
           </div>
         </template>
-        <EmptyState v-else title="二维码获取失败" description="请稍后重试，或改用粘贴 Cookie 的方式。" />
+        <EmptyState v-else title="二维码获取失败" description="请稍后重试，或改用手动填写凭据的方式。" />
       </div>
       <template #footer>
         <el-button @click="qrVisible = false">取消</el-button>
@@ -423,7 +433,10 @@ const pickerAccount = ref(null);     // 编辑模式下的账号对象
 const qrVisible = ref(false);
 const qrLoading = ref(false);
 const qrToken = ref('');
+const qrSession = ref('');
 const qrProvider = ref('quark');
+const qrApp = ref('alipaymini');
+const qrApps = ref([]);
 const qrStatus = ref('waiting');
 const qrExpired = ref(false);
 let qrTimer = null;
@@ -462,21 +475,36 @@ function resetConnect() {
 
 const qrStatusText = computed(() => ({
   waiting: '等待扫码…',
+  pending: '等待扫码…',
   scanned: '已扫码，请在手机上确认',
   confirmed: '登录成功，正在保存…',
   expired: '二维码已过期',
+  canceled: '已取消登录',
 }[qrStatus.value] || '等待扫码…'));
+
+function isFamilyQr(provider) {
+  return provider === 'quark' || provider === 'uc';
+}
 
 function stopQrPolling() {
   if (qrTimer) {
     clearInterval(qrTimer);
     qrTimer = null;
   }
+  if (!isFamilyQr(qrProvider.value) && qrSession.value) {
+    api.cloud.qrLoginCancel(qrSession.value).catch(() => {});
+  }
 }
 
 async function openQrLogin() {
-  qrProvider.value = selectedProvider.value === 'uc' ? 'uc' : 'quark';
+  qrProvider.value = selectedProvider.value;
   qrVisible.value = true;
+  try {
+    const options = await api.cloud.qrOptions();
+    qrApps.value = options.p115Apps || [];
+  } catch {
+    qrApps.value = [];
+  }
   await startQrLogin();
 }
 
@@ -485,12 +513,21 @@ async function startQrLogin() {
   qrLoading.value = true;
   qrExpired.value = false;
   qrStatus.value = 'waiting';
+  qrToken.value = '';
+  qrSession.value = '';
   try {
-    const result = await api.cloud.qrToken({ provider: qrProvider.value });
-    qrToken.value = result.token;
+    if (isFamilyQr(qrProvider.value)) {
+      const result = await api.cloud.qrToken({ provider: qrProvider.value });
+      qrToken.value = result.token;
+    } else {
+      const result = await api.cloud.qrLoginStart({
+        provider: qrProvider.value,
+        app: qrApp.value,
+      });
+      qrSession.value = result.sessionId;
+    }
     qrTimer = setInterval(pollQr, 2000);
   } catch (error) {
-    qrToken.value = '';
     ElMessage.error(error.message);
   } finally {
     qrLoading.value = false;
@@ -498,26 +535,39 @@ async function startQrLogin() {
 }
 
 async function pollQr() {
-  if (!qrToken.value) return;
+  if (!qrToken.value && !qrSession.value) return;
   try {
-    const result = await api.cloud.qrStatus(qrToken.value);
+    const family = isFamilyQr(qrProvider.value);
+    const result = family
+      ? await api.cloud.qrStatus(qrToken.value)
+      : await api.cloud.qrLoginStatus(qrSession.value);
     qrStatus.value = result.status;
     if (result.status === 'confirmed') {
-      stopQrPolling();
-      const saved = await api.cloud.qrConfirm({
-        token: qrToken.value,
-        provider: qrProvider.value,
-        serviceTicket: result.serviceTicket,
-        name: form.name || undefined,
-        moviePath: form.moviePath || undefined,
-        tvPath: form.tvPath || undefined,
-      });
-      ElMessage.success(`扫码登录成功：${saved.account?.nickname || '夸克账号'} 已添加`);
+      // 先停轮询，但不要取消会话：confirm 还需要用它换凭据
+      if (qrTimer) {
+        clearInterval(qrTimer);
+        qrTimer = null;
+      }
+      const saved = family
+        ? await api.cloud.qrConfirm({
+            token: qrToken.value,
+            provider: qrProvider.value,
+            serviceTicket: result.serviceTicket,
+            name: form.name || undefined,
+            moviePath: form.moviePath || undefined,
+            tvPath: form.tvPath || undefined,
+          })
+        : await api.cloud.qrLoginConfirm(qrSession.value, {
+            name: form.name || undefined,
+            moviePath: form.moviePath || undefined,
+            tvPath: form.tvPath || undefined,
+          });
+      ElMessage.success(`扫码登录成功：${saved.account?.nickname || providerLabel(qrProvider.value)} 已添加`);
       qrVisible.value = false;
       addDialog.value = false;
       resetConnect();
       await loadAccounts();
-    } else if (result.status === 'expired') {
+    } else if (result.status === 'expired' || result.status === 'canceled') {
       stopQrPolling();
       qrExpired.value = true;
     }
