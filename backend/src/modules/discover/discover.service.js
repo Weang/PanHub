@@ -634,7 +634,8 @@ export async function doubanCover({ q = '' } = {}) {
     });
     if (!response.ok) return { coverUrl: null };
     const list = await response.json();
-    const pic = (Array.isArray(list) ? list : []).find((item) => item?.pic)?.pic || null;
+    const hit = (Array.isArray(list) ? list : []).find((item) => item?.img || item?.pic);
+    const pic = hit?.img || hit?.pic || null;
     return { coverUrl: pic ? `/api/discover/douban-image?url=${encodeURIComponent(pic)}` : null };
   } catch {
     return { coverUrl: null };
