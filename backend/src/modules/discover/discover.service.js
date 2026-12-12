@@ -220,6 +220,55 @@ function tmdbItem(adapter, raw, type) {
   };
 }
 
+/** 按 TMDB 热度排序，投票数作为次级排序，避免冷门条目靠前 */
+function sortByHeat(items) {
+  return items
+    .filter((item) => item.tmdbId && item.title)
+    .sort((a, b) => (b.popularity || 0) - (a.popularity || 0) || (b.voteCount || 0) - (a.voteCount || 0));
+}
+
+/**
+ * 详情页「推荐 / 类似」：先取 TMDB 原始关联条目按热度排序，
+ * 不足时再按相同类型的前两个 genre 拉一页热门作品补齐，避免全是没听过的冷门片。
+ */
+async function popularRelated(adapter, detail, isTv, rawGroups = []) {
+  const seen = new Set([String(detail.id)]);
+  const items = [];
+  const type = isTv ? 'tv' : 'movie';
+
+  const collect = (raw) => {
+    if (!raw?.id) return;
+    const id = String(raw.id);
+    if (seen.has(id)) return;
+    seen.add(id);
+    items.push(tmdbItem(adapter, raw, type));
+  };
+
+  for (const group of rawGroups) {
+    for (const raw of group || []) collect(raw);
+  }
+
+  if (items.length < 24) {
+    try {
+      const params = {
+        language: adapter.language,
+        sort_by: 'popularity.desc',
+        include_adult: 'false',
+        page: 1,
+        'vote_count.gte': isTv ? 300 : 1000,
+      };
+      const genreIds = (detail.genres || []).slice(0, 2).map((genre) => genre.id).filter(Boolean);
+      if (genreIds.length) params.with_genres = genreIds.join(',');
+      const data = await adapter.get(`/discover/${type}`, params);
+      for (const raw of data?.results || []) collect(raw);
+    } catch (error) {
+      logger.warn('拉取热门相关条目失败，使用已有关联结果', { tmdbId: detail.id, error: error.message });
+    }
+  }
+
+  return sortByHeat(items);
+}
+
 /** 排序值 → TMDB /discover 的 sort_by（不同端点字段名不同） */
 function resolveSortBy(sort, isTv) {
   if (sort === 'release.desc') return isTv ? 'first_air_date.desc' : 'primary_release_date.desc';
@@ -514,6 +563,14 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
   const physical = pickRelease(detail.release_dates, [5]);
   const theatrical = pickRelease(detail.release_dates, [2, 3]);
 
+  const related = await popularRelated(adapter, detail, isTv, [
+    detail.recommendations?.results || [],
+    detail.similar?.results || [],
+  ]);
+  const recommended = related.slice(0, 12);
+  const recommendedIds = new Set(recommended.map((item) => item.tmdbId));
+  const similar = related.filter((item) => !recommendedIds.has(item.tmdbId)).slice(0, 12);
+
   return {
     source: 'tmdb',
     tmdbId: String(detail.id),
@@ -555,8 +612,8 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
     inProduction: isTv ? Boolean(detail.in_production) : null,
     cast,
     crew,
-    recommendations: (detail.recommendations?.results || []).slice(0, 12).map((raw) => tmdbItem(adapter, raw, isTv ? 'tv' : 'movie')),
-    similar: (detail.similar?.results || []).slice(0, 12).map((raw) => tmdbItem(adapter, raw, isTv ? 'tv' : 'movie')),
+    recommendations: recommended,
+    similar,
   };
 }
 
