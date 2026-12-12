@@ -51,6 +51,11 @@
       </div>
     </div>
 
+    <!-- 内嵌影视库 tab 时，与电影/电视剧 tab 一致显示条目数 -->
+    <div v-if="embedded" class="ph-row" style="margin: 14px 0 12px">
+      <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
+    </div>
+
     <div v-if="loading" class="collection-grid">
       <div v-for="n in 8" :key="n" class="ph-card" style="overflow: hidden">
         <el-skeleton animated>
