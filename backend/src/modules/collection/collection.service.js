@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { getDb } from '../../database/client.js';
 import * as repo from './collection.repository.js';
+import { startIngest } from '../ingest/ingest.service.js';
 import { requireTmdb } from '../metadata/metadata.service.js';
 import { Errors } from '../../utils/errors.js';
 
@@ -109,6 +110,53 @@ export function listMissingMovies(query = {}) {
 
 export function stats() {
   return repo.collectionStats();
+}
+
+/**
+ * 一键补齐合集里已上映但本地缺失的电影。
+ * 每部电影独立走 ingest.run（搜索 → 选优 → 转存 → 识别整理），互不影响；
+ * 已有添加任务的影片会被跳过，不重复排队。
+ */
+export function ingestMissingMovies(collectionId, { max = 50 } = {}) {
+  const id = Number(collectionId);
+  const collection = repo.getCollection(id);
+  if (!collection) throw Errors.notFound('合集不存在');
+
+  const limit = Math.min(Math.max(Number(max) || 50, 1), 100);
+  const result = repo.listMissingMovies({ collectionId: id, page: 1, pageSize: limit });
+  const tasks = [];
+  const skipped = [];
+
+  for (const row of result.items) {
+    const item = itemDto(row);
+    const base = { tmdbId: item.tmdbMovieId, title: item.title, year: item.year };
+    if (!/^\d+$/.test(String(item.tmdbMovieId || ''))) {
+      skipped.push({ ...base, reason: '缺少 TMDB ID' });
+      continue;
+    }
+    try {
+      const created = startIngest({ tmdbId: String(item.tmdbMovieId), type: 'movie' });
+      tasks.push({
+        ...base,
+        runId: created.run.id,
+        taskId: created.task.id,
+        deduplicated: Boolean(created.deduplicated),
+      });
+    } catch (error) {
+      skipped.push({ ...base, reason: error.message });
+    }
+  }
+
+  return {
+    collectionId: id,
+    collectionName: collection.name,
+    totalMissing: result.total,
+    requested: result.items.length,
+    created: tasks.length,
+    skipped: skipped.length,
+    tasks,
+    skippedItems: skipped,
+  };
 }
 
 /** 某部电影所属合集（详情页入口） */

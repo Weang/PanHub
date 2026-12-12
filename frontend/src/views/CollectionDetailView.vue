@@ -52,6 +52,17 @@
             <p v-if="collection.overview" class="hero-tagline overview-text">{{ collection.overview }}</p>
 
             <div class="hero-actions">
+              <el-button
+                v-if="missingCount"
+                type="primary"
+                plain
+                size="large"
+                :loading="ingesting"
+                @click="ingestMissing"
+              >
+                <el-icon><Plus /></el-icon>
+                <span>一键补齐已上映电影</span>
+              </el-button>
               <el-button type="primary" size="large" :loading="refreshing" @click="refreshOne">
                 <el-icon><Refresh /></el-icon>
                 <span>从 TMDB 刷新成员</span>
@@ -134,7 +145,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Back, Link, Refresh } from '@element-plus/icons-vue';
+import { Back, Link, Plus, Refresh } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 
@@ -142,6 +153,7 @@ const route = useRoute();
 const router = useRouter();
 const loading = ref(true);
 const refreshing = ref(false);
+const ingesting = ref(false);
 const detail = ref(null);
 const posterFailed = ref(false);
 const filter = ref('all');
@@ -192,6 +204,23 @@ async function load() {
     detail.value = null;
   } finally {
     loading.value = false;
+  }
+}
+
+async function ingestMissing() {
+  if (!missingCount.value) {
+    ElMessage.info('没有已上映的缺失电影');
+    return;
+  }
+  ingesting.value = true;
+  try {
+    const result = await api.movieCollections.ingestMissing(route.params.id);
+    const skippedNote = result.skipped ? `，跳过 ${result.skipped} 部（可能已有添加任务或无 TMDB ID）` : '';
+    ElMessage.success(`已创建 ${result.created} 个添加任务${skippedNote}，可在任务中心查看`);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    ingesting.value = false;
   }
 }
 

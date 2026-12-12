@@ -109,6 +109,23 @@ test('合集中缺失的电影：只列出 TMDB 有、本地没有的那部', as
   assert.equal(item.collectionName, '沙丘合集');
 });
 
+test('一键补齐：为已上映缺失电影创建独立添加任务，重复点击跳过进行中的任务', async () => {
+  const list = await h.api('/api/movie-collections');
+  const id = list.body.data.items[0].id;
+
+  const first = await h.api(`/api/movie-collections/${id}/ingest-missing`, { method: 'POST', body: {} });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.data.created, 1);
+  assert.equal(first.body.data.tasks[0].tmdbId, '693134');
+  assert.ok(first.body.data.tasks[0].taskId);
+
+  const second = await h.api(`/api/movie-collections/${id}/ingest-missing`, { method: 'POST', body: {} });
+  assert.equal(second.status, 200);
+  assert.equal(second.body.data.created, 0);
+  assert.equal(second.body.data.skipped, 1);
+  assert.match(second.body.data.skippedItems[0].reason, /已有添加任务|排队/);
+});
+
 test('合集详情：成员按上映顺序返回，并标注哪些已入库', async () => {
   const list = await h.api('/api/movie-collections');
   const id = list.body.data.items[0].id;

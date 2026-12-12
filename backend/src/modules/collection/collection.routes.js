@@ -42,6 +42,16 @@ router.get('/:id', (req, res) => {
   res.json({ ok: true, data: service.getCollectionDetail(req.params.id) });
 });
 
+/** 一键补齐已上映缺失电影：每部电影一个独立添加任务 */
+router.post('/:id/ingest-missing', (req, res, next) => {
+  try {
+    const data = service.ingestMissingMovies(req.params.id, { max: req.body?.max });
+    res.json({ ok: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
 /** 刷新单个合集（同步返回结果，合集成员通常几十条，耗时可接受） */
 router.post('/:id/refresh', async (req, res, next) => {
   try {
