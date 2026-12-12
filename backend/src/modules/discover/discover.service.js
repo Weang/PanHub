@@ -250,17 +250,20 @@ async function popularRelated(adapter, detail, isTv, rawGroups = []) {
 
   if (items.length < 24) {
     try {
-      const params = {
-        language: adapter.language,
-        sort_by: 'popularity.desc',
-        include_adult: 'false',
-        page: 1,
-        'vote_count.gte': isTv ? 300 : 1000,
-      };
       const genreIds = (detail.genres || []).slice(0, 2).map((genre) => genre.id).filter(Boolean);
-      if (genreIds.length) params.with_genres = genreIds.join(',');
-      const data = await adapter.get(`/discover/${type}`, params);
-      for (const raw of data?.results || []) collect(raw);
+      // 两页热门补足，保证「推荐」和「类似」都能拿到有热度的不同影片
+      for (const page of [1, 2]) {
+        const params = {
+          language: adapter.language,
+          sort_by: 'popularity.desc',
+          include_adult: 'false',
+          page,
+          'vote_count.gte': isTv ? 300 : 1000,
+        };
+        if (genreIds.length) params.with_genres = genreIds.join(',');
+        const data = await adapter.get(`/discover/${type}`, params);
+        for (const raw of data?.results || []) collect(raw);
+      }
     } catch (error) {
       logger.warn('拉取热门相关条目失败，使用已有关联结果', { tmdbId: detail.id, error: error.message });
     }
