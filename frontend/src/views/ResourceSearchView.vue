@@ -119,13 +119,9 @@
         </div>
         <div class="quick-filters">
           <span class="quick-label">快捷筛选</span>
-          <el-checkbox-group v-model="quickKeywords" size="small">
-            <el-checkbox-button v-for="word in quickOptions" :key="word" :value="word">{{ word }}</el-checkbox-button>
+          <el-checkbox-group v-model="quickKeywords" size="small" class="quick-checks">
+            <el-checkbox v-for="word in quickOptions" :key="word" :value="word" border>{{ word }}</el-checkbox>
           </el-checkbox-group>
-          <span class="ph-spacer" />
-          <el-select v-model="cloudTypeFilter" clearable placeholder="全部网盘" style="width: 130px">
-            <el-option v-for="provider in availableProviders" :key="provider.value" :label="provider.label" :value="provider.value" />
-          </el-select>
         </div>
       </div>
 
@@ -166,10 +162,25 @@
       <section v-if="resources.length && !searchingResources" class="ph-card" style="margin-top: 14px">
         <div class="ph-card-head">
           <span class="ph-card-title"><el-icon><Tickets /></el-icon>PanSou 资源</span>
-          <span class="ph-muted" style="font-size: 12px">共 {{ resources.length }} 条</span>
+          <span class="ph-muted" style="font-size: 12px">共 {{ resources.length }} 条 · 按网盘分组</span>
+        </div>
+        <div class="cloud-tabs">
+          <button type="button" class="cloud-tab" :class="{ 'is-active': activeCloud === '' }" @click="activeCloud = ''">
+            全部 <span class="cloud-count">{{ resources.length }}</span>
+          </button>
+          <button
+            v-for="group in cloudGroups"
+            :key="group.value"
+            type="button"
+            class="cloud-tab"
+            :class="{ 'is-active': activeCloud === group.value }"
+            @click="activeCloud = group.value"
+          >
+            {{ group.label }} <span class="cloud-count">{{ group.count }}</span>
+          </button>
         </div>
         <div class="ph-card-body">
-          <article v-for="item in resources" :key="item.id" class="res-row">
+          <article v-for="item in visibleResources" :key="item.id" class="res-row">
             <div class="res-main">
               <div class="res-title">{{ item.title }}</div>
               <div class="res-sub">
@@ -178,15 +189,14 @@
                 <span v-if="item.sizeBytes" class="ph-chip">{{ formatBytes(item.sizeBytes) }}</span>
                 <span v-if="item.seasonRange" class="ph-chip">{{ item.seasonRange }}</span>
                 <span v-if="item.episodeRange" class="ph-chip">{{ item.episodeRange }}</span>
-                <span v-if="item.favorited" class="ph-chip success">已收藏</span>
               </div>
             </div>
             <div class="res-actions">
-              <el-button size="small" :loading="filesLoadingId === item.id" @click="viewFiles(item)">查看文件</el-button>
+              <el-button size="small" @click="openShare(item)">查看文件</el-button>
               <el-button size="small" type="primary" plain :loading="transferringId === item.id" @click="transferOne(item)">一键转存</el-button>
-              <el-button size="small" link @click="toggleFavorite(item)">{{ item.favorited ? '取消收藏' : '收藏' }}</el-button>
             </div>
           </article>
+          <div v-if="!visibleResources.length" class="ph-muted" style="padding: 16px 0">该网盘下没有结果。</div>
         </div>
       </section>
 
@@ -198,24 +208,6 @@
       />
 
     </template>
-
-    <!-- 文件清单抽屉 -->
-    <el-drawer v-model="filesVisible" :title="filesTitle" size="min(560px, 92vw)">
-      <div v-if="filesLoading" class="ph-muted" style="padding: 12px 0">读取分享文件清单…</div>
-      <template v-else-if="filesData">
-        <div class="ph-row wrap" style="gap: 6px; margin-bottom: 12px">
-          <span class="ph-chip accent">{{ filesData.title || '分享文件' }}</span>
-          <span class="ph-chip">{{ filesData.fileCount ?? filesData.files.length }} 个顶层条目</span>
-        </div>
-        <div v-if="!filesData.files.length" class="ph-muted">分享里没有文件。</div>
-        <div v-for="(file, index) in filesData.files" :key="index" class="file-row">
-          <el-icon><component :is="file.isDir ? Folder : Document" /></el-icon>
-          <span class="file-name" :title="file.name">{{ file.name }}</span>
-          <span v-if="file.size" class="ph-muted">{{ formatBytes(file.size) }}</span>
-        </div>
-      </template>
-      <EmptyState v-else title="无法读取文件" :description="filesError || '该资源可能不是夸克分享，或 Cookie 未配置。'" />
-    </el-drawer>
 
     <!-- 搜索配置弹窗 -->
     <el-dialog v-model="configVisible" title="搜索配置" width="min(520px, 94vw)">
@@ -251,11 +243,11 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
-  Document, Film, Folder, InfoFilled, Search, Setting, Tickets,
+  Film, Folder, InfoFilled, Search, Setting, Tickets,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
@@ -281,8 +273,7 @@ const searchingResources = ref(false);
 const transferringId = ref(null);
 const quickKeywords = ref([]);
 const quickOptions = ['4k', '1080p', 'HDR', '杜比视界', 'H265', '国英双语', '中字'];
-const cloudTypeFilter = ref('');
-const availableProviders = ref([]);
+const activeCloud = ref('');
 
 const configVisible = ref(false);
 const savingConfig = ref(false);
@@ -294,16 +285,29 @@ const searchConfig = reactive({
   resourceSeedhubEnabled: false,
 });
 
-const filesVisible = ref(false);
-const filesLoading = ref(false);
-const filesLoadingId = ref(null);
-const filesData = ref(null);
-const filesError = ref('');
-const filesTitle = ref('文件清单');
-
 function cloudLabel(type) {
   return { quark: '夸克', uc: 'UC', p115: '115', p123: '123', guangya: '光鸭', tianyi: '天翼' }[type] || type || '未知';
 }
+
+/** 按网盘类型分组，供结果页切换查看 */
+const cloudGroups = computed(() => {
+  const counts = new Map();
+  for (const item of resources.value) {
+    const key = item.cloudType || 'unknown';
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([value, count]) => ({ value, label: cloudLabel(value), count }))
+    .sort((a, b) => b.count - a.count);
+});
+
+const visibleResources = computed(() =>
+  activeCloud.value ? resources.value.filter((item) => (item.cloudType || 'unknown') === activeCloud.value) : resources.value,
+);
+
+watch(resources, () => {
+  if (activeCloud.value && !cloudGroups.value.some((group) => group.value === activeCloud.value)) activeCloud.value = '';
+});
 
 async function loadConfig() {
   try {
@@ -319,17 +323,6 @@ async function loadConfig() {
     searchConfig.resourceSeedhubEnabled = Boolean(byKey['resource.seedhubEnabled']?.value);
   } catch (error) {
     ElMessage.error(error.message);
-  }
-}
-
-/** 网盘类型只列已添加账号的网盘，避免选了却没凭据 */
-async function loadAddedProviders() {
-  try {
-    const [accounts, providers] = await Promise.all([api.cloud.accounts(), api.cloud.providers()]);
-    const added = new Set((accounts || []).map((account) => account.provider));
-    availableProviders.value = (providers || []).filter((item) => added.has(item.value));
-  } catch {
-    availableProviders.value = [];
   }
 }
 
@@ -418,10 +411,7 @@ async function searchResources() {
   let searchError = null;
   try {
     const fullKeyword = [q, ...quickKeywords.value].filter(Boolean).join(' ');
-    const result = await api.resources.search({
-      keyword: fullKeyword,
-      cloudTypes: cloudTypeFilter.value ? [cloudTypeFilter.value] : undefined,
-    });
+    const result = await api.resources.search({ keyword: fullKeyword });
     resources.value = result.items || result.resources || [];
   } catch (error) {
     searchError = error;
@@ -438,23 +428,14 @@ async function searchResources() {
   searchingResources.value = false;
 }
 
-async function viewFiles(item) {
-  if (filesLoadingId.value) return;
-  filesLoadingId.value = item.id;
-  filesVisible.value = true;
-  filesLoading.value = true;
-  filesData.value = null;
-  filesError.value = '';
-  filesTitle.value = `${item.title || '资源'} · 文件清单`;
-  try {
-    filesData.value = await api.resources.files(item.id);
-  } catch (error) {
-    filesError.value = error.message;
-    ElMessage.error(error.message);
-  } finally {
-    filesLoading.value = false;
-    filesLoadingId.value = null;
+/** 查看文件：直接跳到网盘分享页，由网盘展示真实文件列表 */
+function openShare(item) {
+  const url = String(item.shareUrl || '').trim();
+  if (!url) {
+    ElMessage.warning('该资源没有分享链接');
+    return;
   }
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 async function transferOne(item) {
@@ -472,17 +453,8 @@ async function transferOne(item) {
   }
 }
 
-async function toggleFavorite(item) {
-  try {
-    const result = await api.resources.favorite(item.id, !item.favorited);
-    item.favorited = Boolean(result.favorited ?? !item.favorited);
-  } catch (error) {
-    ElMessage.error(error.message);
-  }
-}
-
 onMounted(async () => {
-  await Promise.all([loadConfig(), loadAddedProviders()]);
+  await loadConfig();
   const q = route.query.q ? String(route.query.q) : '';
   if (mode.value === 'resource') {
     if (q) {
@@ -550,6 +522,23 @@ onMounted(async () => {
   border-top: 1px dashed var(--ph-border);
 }
 .quick-label { font-size: 12.5px; font-weight: 600; color: var(--ph-text-2); }
+.quick-checks { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.quick-checks :deep(.el-checkbox) { margin-right: 0; height: 26px; }
+.cloud-tabs {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  padding: 10px 16px; border-bottom: 1px solid var(--ph-border);
+}
+.cloud-tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 12px; border: 1px solid var(--ph-border); border-radius: 999px;
+  background: var(--ph-panel); color: var(--ph-text-2); font-size: 12px; cursor: pointer;
+}
+.cloud-tab:hover { border-color: var(--ph-accent); }
+.cloud-tab.is-active { border-color: var(--ph-accent); background: var(--ph-accent-soft); color: var(--ph-accent); font-weight: 600; }
+.cloud-count {
+  min-width: 18px; padding: 0 5px; border-radius: 999px;
+  background: var(--ph-panel-2); color: var(--ph-text-3); font-size: 11px; text-align: center;
+}
 .title-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1100px) { .title-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .title-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -591,12 +580,6 @@ onMounted(async () => {
 .res-title { font-size: 13.5px; font-weight: 600; word-break: break-all; }
 .res-sub { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .res-actions { display: flex; gap: 6px; flex: none; }
-.file-row {
-  display: flex; align-items: center; gap: 9px;
-  padding: 9px 0; border-bottom: 1px solid var(--ph-border); font-size: 12.5px;
-}
-.file-row:last-child { border-bottom: none; }
-.file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) {
   .search-row { flex-direction: column; }
   .res-row { flex-direction: column; align-items: flex-start; }
