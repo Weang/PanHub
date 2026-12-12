@@ -205,12 +205,24 @@ function normalizePath(input) {
 }
 
 /** 按媒体类型取该网盘的转存路径：账号级 > 全局设置 > /PanHub */
-export function resolveAccountPath(provider = 'quark', mediaType = null) {
-  const account = repo.getAccountByProvider(provider);
+export function resolveAccountPath(provider = 'quark', mediaType = null, accountId = null) {
+  const account = accountId ? repo.getAccount(Number(accountId)) : repo.getAccountByProvider(provider);
   const configured = getSetting('quark.targetPath') || '/PanHub';
-  if (!account) return configured;
+  if (!account || (accountId && account.provider !== provider)) return configured;
   const byType = mediaType === 'series' || mediaType === 'tv' ? account.tvPath : account.moviePath;
   return byType || configured;
+}
+
+/** 自动选择网盘：取该网盘下第一个已配置的账号，不依赖「默认账号」概念 */
+export function pickTransferAccount(provider = 'quark') {
+  const meta = getCloudProviderMeta(provider);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
+  if (!meta.capabilities.transfer) {
+    throw Errors.unsupported(`${meta.label} 暂不支持转存：接口尚未接入`);
+  }
+  const account = repo.listAccountsByProvider(provider)[0];
+  if (!account) throw Errors.validation(`尚未配置${meta.label}账号：请到「网盘管理」添加`);
+  return account;
 }
 
 /**

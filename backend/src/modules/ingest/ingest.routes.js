@@ -19,6 +19,8 @@ router.post('/run', (req, res) => {
     tmdbId: req.body?.tmdbId,
     type: req.body?.type || 'movie',
     provider: req.body?.provider || 'quark',
+    cloudAccountId: req.body?.cloudAccountId || null,
+    downloadToLocal: Boolean(req.body?.downloadToLocal),
   }));
 });
 

@@ -270,9 +270,33 @@ export async function createMockQuark({
       return send(res, { code: 0, status: 200, data: task });
     }
 
-    // ---- 下载（模拟权益限制）----
+    // ---- 下载与删除 ----
     if (pathname === '/1/clouddrive/file/download' && req.method === 'POST') {
-      return send(res, { code: 23018, message: 'download file size limit' });
+      const fids = Array.isArray(body.fids) ? body.fids.map(String) : [];
+      return send(res, {
+        code: 0,
+        status: 200,
+        data: fids.map((fid) => ({
+          fid,
+          file_name: nodes.get(fid)?.name || fid,
+          download_url: `${baseUrl}/file-content?fid=${encodeURIComponent(fid)}`,
+        })),
+      });
+    }
+
+    if (pathname === '/file-content' && req.method === 'GET') {
+      const fid = String(url.searchParams.get('fid') || '');
+      const node = nodes.get(fid);
+      if (!node) return send(res, { message: '文件不存在' }, 404);
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      res.end(Buffer.from(`mock-content:${node.name}`));
+      return;
+    }
+
+    if (pathname === '/1/clouddrive/file/delete' && req.method === 'POST') {
+      const fids = Array.isArray(body.filelist) ? body.filelist.map(String) : [];
+      for (const fid of fids) nodes.delete(fid);
+      return send(res, { code: 0, status: 200, data: {} });
     }
 
     return send(res, { code: 404, message: `未实现：${pathname}` }, 404);

@@ -21,6 +21,10 @@
  * - Cookie 属于敏感凭据，绝不可写入日志。
  */
 import { setTimeout as delay } from 'node:timers/promises';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { CloudStorageAdapter } from '../base/CloudStorageAdapter.js';
 import { logger as rootLogger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
@@ -108,7 +112,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
       mkdir: true,
       shareResolve: true,
       shareSave: true,
-      download: false,
+      download: true,
       transfer: true,
     };
   }
@@ -385,6 +389,35 @@ export class QuarkAdapter extends CloudStorageAdapter {
       }
       throw error;
     }
+  }
+
+  /**
+   * 下载单个文件到本地路径。直链需要带上与接口相同的 UA / Cookie。
+   * 返回实际写入字节数；账号权益不足时 getDownloadUrl 会明确报错。
+   */
+  async downloadTo({ fid, destPath, onProgress = null }) {
+    const links = await this.getDownloadUrl({ fids: [fid] });
+    const link = links.find((item) => String(item.fid) === String(fid));
+    if (!link?.downloadUrl) throw Errors.upstream('未获取到文件下载直链');
+
+    const response = await fetch(link.downloadUrl, {
+      headers: { 'User-Agent': DEFAULT_UA, Cookie: this.cookie },
+      redirect: 'follow',
+    });
+    if (!response.ok || !response.body) {
+      throw Errors.upstream(`下载文件失败：HTTP ${response.status}`);
+    }
+
+    await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+    const total = Number(response.headers.get('content-length') || 0);
+    let received = 0;
+    const stream = Readable.fromWeb(response.body);
+    stream.on('data', (chunk) => {
+      received += chunk.length;
+      if (onProgress) onProgress({ received, total });
+    });
+    await pipeline(stream, fs.createWriteStream(destPath));
+    return { destPath, bytes: received };
   }
 
   /* ----------------------------- 分享 ----------------------------- */

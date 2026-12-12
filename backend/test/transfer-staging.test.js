@@ -82,6 +82,7 @@ test('两段式转存：先落 /PanHub/_tmp，用资源标题兜底识别，再�
   assert.ok(detail.body.data.stagingPath.startsWith('/PanHub/_tmp/'));
   assert.equal(detail.body.data.finalPath, finalPath);
   assert.equal(detail.body.data.targetPath, finalPath);
+  assert.equal(detail.body.data.cloudProviderLabel, '夸克网盘');
 
   const names = detail.body.data.files.map((file) => file.name).sort();
   assert.deepEqual(names, ['三体 - S01E01.mp4', '三体 - S01E02.mp4']);

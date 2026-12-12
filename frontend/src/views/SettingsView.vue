@@ -164,7 +164,7 @@ const GROUP_META = {
   ingest: {
     label: '添加入库',
     icon: Download,
-    description: '从 TMDB 条目一键添加：搜索 → 自动筛选 → 转存临时目录 → 整理重命名 → 移动到正式目录。',
+    description: '从 TMDB 条目一键添加：搜索 → 自动选优 → 转存 /PanHub/_tmp → 识别重命名 → 移动到正式目录或下载到本地。',
   },
 };
 

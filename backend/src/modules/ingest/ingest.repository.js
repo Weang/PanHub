@@ -12,11 +12,11 @@ export function createRun(payload) {
   const info = getDb()
     .prepare(
       `INSERT INTO ingest_run
-        (tmdb_id, type, title, year, provider, status, resource_id, transfer_id,
-         temp_path, target_path, candidates, selected_resource, created_at)
+        (tmdb_id, type, title, year, provider, cloud_account_id, download_to_local, local_dir,
+         status, resource_id, transfer_id, temp_path, target_path, candidates, selected_resource, created_at)
        VALUES
-        (@tmdbId, @type, @title, @year, @provider, @status, @resourceId, @transferId,
-         @tempPath, @targetPath, @candidates, @selectedResource, @createdAt)`,
+        (@tmdbId, @type, @title, @year, @provider, @cloudAccountId, @downloadToLocal, @localDir,
+         @status, @resourceId, @transferId, @tempPath, @targetPath, @candidates, @selectedResource, @createdAt)`,
     )
     .run({
       tmdbId: String(payload.tmdbId),
@@ -24,6 +24,9 @@ export function createRun(payload) {
       title: payload.title || null,
       year: payload.year ?? null,
       provider: payload.provider || 'quark',
+      cloudAccountId: payload.cloudAccountId ?? null,
+      downloadToLocal: payload.downloadToLocal ? 1 : 0,
+      localDir: payload.localDir || null,
       status: payload.status || 'pending',
       resourceId: payload.resourceId ?? null,
       transferId: payload.transferId ?? null,
@@ -49,6 +52,8 @@ export function updateRun(id, patch = {}) {
     targetPath: 'target_path',
     movedFiles: 'moved_files',
     skippedFiles: 'skipped_files',
+    downloadedFiles: 'downloaded_files',
+    deletedCloudFiles: 'deleted_cloud_files',
     message: 'message',
     error: 'error',
     finishedAt: 'finished_at',
@@ -137,6 +142,11 @@ function hydrate(row) {
     title: row.title,
     year: row.year,
     provider: row.provider,
+    cloudAccountId: row.cloud_account_id,
+    downloadToLocal: row.download_to_local === 1,
+    localDir: row.local_dir,
+    downloadedFiles: row.downloaded_files,
+    deletedCloudFiles: row.deleted_cloud_files,
     status: row.status,
     resourceId: row.resource_id,
     transferId: row.transfer_id,

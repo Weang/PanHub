@@ -26,7 +26,8 @@ test('网盘类型清单：6 种网盘均声明真实能力，不伪造不支持
   assert.equal(p115.capabilities.shareResolve, false);
   assert.equal(p115.capabilities.shareSave, true);
   for (const item of providers) {
-    assert.equal(item.capabilities.download, false, `${item.label} 不应声明支持本地下载`);
+    const canDownload = ['quark', 'uc'].includes(item.value);
+    assert.equal(item.capabilities.download, canDownload, `${item.label} 的下载能力声明应与适配器一致`);
     assert.ok(item.note && item.note.length > 0, `${item.label} 应有说明`);
   }
 });

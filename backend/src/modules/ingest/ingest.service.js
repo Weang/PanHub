@@ -1,9 +1,11 @@
+import path from 'node:path';
 import * as repo from './ingest.repository.js';
 import * as transferRepo from '../transfer/transfer.repository.js';
 import { runTransferTask } from '../transfer/transfer.service.js';
 import { searchResources } from '../resource/resource.service.js';
 import { getTmdbTitle, findLocalByTmdbId, fetchTmdbEpisodes } from '../resource/tmdbSearch.service.js';
-import { ensureDirPath, requireTransferableAdapter, resolveAccountPath } from '../cloud/cloud.service.js';
+import { ensureDirPath, adapterForAccount, resolveAccountPath, pickTransferAccount } from '../cloud/cloud.service.js';
+import * as cloudRepo from '../cloud/cloud.repository.js';
 import { getCloudProviderMeta } from '../../adapters/cloud/index.js';
 import { shareIdFromUrl } from '../resource/resource.parser.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -66,6 +68,8 @@ export function ingestSettings() {
     minResolution: String(getSetting('ingest.minResolution') || '1080p'),
     autoOrganize: getSetting('ingest.autoOrganize') !== false,
     notifyScan: getSetting('ingest.notifyScan') !== false,
+    localMovieDir: String(getSetting('local.movieDir') || ''),
+    localTvDir: String(getSetting('local.tvDir') || ''),
   };
 }
 
@@ -193,23 +197,76 @@ export async function previewIngest({ tmdbId, type = 'movie', keyword = null } =
 }
 
 /** 创建添加任务 */
-export function startIngest({ tmdbId, type = 'movie', provider = 'quark' } = {}) {
+export function startIngest({
+  tmdbId,
+  type = 'movie',
+  provider = 'quark',
+  cloudAccountId = null,
+  downloadToLocal = false,
+} = {}) {
   const normalizedType = type === 'series' ? 'series' : 'movie';
   if (!/^\d+$/.test(String(tmdbId || ''))) throw Errors.validation('TMDB ID 不合法');
 
-  const meta = getCloudProviderMeta(provider);
-  if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
+  // 不传账号 = 系统自动选择可转存的网盘账号；传账号 = 用户自定义
+  let account = null;
+  let accountId = null;
+  if (cloudAccountId) {
+    account = cloudRepo.getAccount(Number(cloudAccountId));
+    if (!account) throw Errors.validation('指定的网盘账号不存在');
+    accountId = account.id;
+  } else {
+    try {
+      account = pickTransferAccount(provider);
+      accountId = account.id;
+    } catch (error) {
+      // 兼容没有 cloud_account 的老部署：仍按 provider 走旧凭据路径，执行时再明确报错
+      if (provider !== 'quark') throw error;
+    }
+  }
+  const effectiveProvider = account?.provider || provider;
+  const meta = getCloudProviderMeta(effectiveProvider);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${effectiveProvider}`);
   if (!meta.capabilities.transfer) {
     throw Errors.unsupported(`${meta.label} 暂不支持转存：接口尚未接入，无法添加`);
   }
+
+  const settings = ingestSettings();
+  const localDir = downloadToLocal
+    ? normalizedType === 'series'
+      ? settings.localTvDir
+      : settings.localMovieDir
+    : '';
+  if (downloadToLocal && !localDir) {
+    throw Errors.validation(`尚未配置本地${normalizedType === 'series' ? '电视剧' : '电影'}目录，请在「系统设置 → 添加入库」中填写`);
+  }
+  if (downloadToLocal && !meta.capabilities.download) {
+    throw Errors.unsupported(`${meta.label} 尚未接入本地下载能力`);
+  }
+
   if (repo.hasActiveRun(tmdbId, normalizedType)) {
     throw Errors.conflict('该影视已有添加任务在执行，请稍后再试');
   }
 
-  const run = repo.createRun({ tmdbId, type: normalizedType, provider: meta.value, status: 'pending' });
+  const run = repo.createRun({
+    tmdbId,
+    type: normalizedType,
+    provider: meta.value,
+    cloudAccountId: accountId,
+    downloadToLocal,
+    localDir,
+    status: 'pending',
+  });
   const { task, deduplicated } = taskQueue.enqueue({
     type: 'ingest.run',
-    payload: { runId: run.id, tmdbId: String(tmdbId), type: normalizedType, provider: meta.value },
+    payload: {
+      runId: run.id,
+      tmdbId: String(tmdbId),
+      type: normalizedType,
+      provider: meta.value,
+      cloudAccountId: accountId,
+      downloadToLocal: Boolean(downloadToLocal),
+      localDir,
+    },
     priority: 3,
     dedupeKey: `ingest.run:${tmdbId}:${normalizedType}`,
     maxAttempts: 1,
@@ -356,13 +413,62 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
   };
 }
 
+/** 整理后下载到本地；只有成功下载的文件才会从网盘删除 */
+async function downloadAndCleanCloud(ctx, adapter, plan = [], localBase = '') {
+  let downloaded = 0;
+  const downloadedFids = [];
+  const failures = [];
+
+  for (let index = 0; index < plan.length; index += 1) {
+    const entry = plan[index];
+    const destPath = path.join(localBase, entry.targetDir, entry.newName);
+    try {
+      await adapter.downloadTo({ fid: entry.file.fid, destPath });
+      downloaded += 1;
+      downloadedFids.push(entry.file.fid);
+      ctx.update({
+        progress: 68 + Math.round(((index + 1) / plan.length) * 20),
+        step: `下载到本地 ${index + 1}/${plan.length}：${entry.newName}`,
+      });
+    } catch (error) {
+      failures.push({ name: entry.newName, message: error.message });
+      ctx.log('warn', `下载到本地失败：${entry.newName} —— ${error.message}`);
+    }
+  }
+
+  let deleted = 0;
+  if (downloadedFids.length) {
+    try {
+      await adapter.remove({ fids: downloadedFids });
+      deleted = downloadedFids.length;
+      ctx.log('info', `已删除 ${deleted} 个网盘文件（对应本地下载成功的文件）`);
+    } catch (error) {
+      ctx.log('warn', `删除网盘文件失败：${error.message}`);
+    }
+  }
+
+  return { downloaded, deleted, failures };
+}
+
 /* ---------------- 主任务 ---------------- */
 
-export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider = 'quark' } = {}) {
+export async function runIngest(ctx, {
+  runId,
+  tmdbId,
+  type = 'movie',
+  provider = 'quark',
+  cloudAccountId = null,
+  downloadToLocal = false,
+  localDir = null,
+} = {}) {
   const run = repo.getRun(runId);
   if (!run) throw Errors.notFound('添加记录不存在');
   const normalizedType = type === 'series' ? 'series' : 'movie';
   const settings = ingestSettings();
+  const accountId = Number(cloudAccountId || run.cloudAccountId || 0) || null;
+  const wantLocal = Boolean(downloadToLocal || run.downloadToLocal);
+  const localTarget = localDir || run.localDir || (normalizedType === 'series' ? settings.localTvDir : settings.localMovieDir);
+  const adapter = accountId ? adapterForAccount(accountId, { provider }) : adapterForAccount(null, { provider });
 
   repo.updateRun(runId, { status: 'running' });
   ctx.update({ status: 'running', progress: 2, step: '读取 TMDB 影视信息' });
@@ -424,7 +530,7 @@ export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider =
 
     // 2. 转存到临时目录
     // 正式目录按媒体类型取账号级配置（电影/剧集可分别设置），再回退到全局设置
-    const targetRoot = resolveAccountPath('quark', normalizedType) || settings.targetRoot;
+    const targetRoot = resolveAccountPath(provider, normalizedType, accountId) || settings.targetRoot;
     const folder = folderNameOf(detail.title, detail.year);
     const tempPath = `${settings.tempRoot}/${folder}`;
     const shareId = shareIdFromUrl(resource.shareUrl);
@@ -432,7 +538,7 @@ export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider =
 
     const transfer = transferRepo.createTransfer({
       resourceId: resource.id || null,
-      cloudAccountId: null,
+      cloudAccountId: accountId,
       mediaItemId: null,
       targetPath: tempPath,
       shareUrl: resource.shareUrl,
@@ -456,8 +562,7 @@ export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider =
     }
 
     // 3. 整理
-    const adapter = requireTransferableAdapter(provider);
-    const temp = await ensureDirPath(segments);
+    const temp = await ensureDirPath(segments, adapter);
     const files = await adapter.walk({ rootFid: temp.fid, maxDepth: 6 });
     const realFiles = files.filter((file) => !file.isDir);
 
@@ -491,6 +596,18 @@ export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider =
       episodes,
     });
 
+    // 3.5 可选：下载到本地媒体目录，成功后删除对应的网盘文件
+    let downloadResult = { downloaded: 0, deleted: 0, failures: [] };
+    if (wantLocal) {
+      if (!localTarget) throw Errors.validation('未配置本地媒体目录，无法下载到本地');
+      ctx.update({ progress: 68, step: '下载到本地媒体目录' });
+      downloadResult = await downloadAndCleanCloud(ctx, adapter, organized.plan || [], localTarget);
+      repo.updateRun(runId, {
+        downloadedFiles: downloadResult.downloaded,
+        deletedCloudFiles: downloadResult.deleted,
+      });
+    }
+
     // 4. 通知媒体库扫描（不等待，交给队列）
     let scanTaskIds = [];
     if (settings.notifyScan && organized.moved > 0) {
@@ -505,9 +622,12 @@ export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider =
       ctx.log('info', '已通知媒体服务器扫描，入库结果以媒体库同步为准');
     }
 
+    const downloadNote = wantLocal
+      ? `；已下载 ${downloadResult.downloaded} 个到 ${localTarget}，删除网盘文件 ${downloadResult.deleted} 个`
+      : '';
     const message = organized.reason
-      ? `已整理 ${organized.moved} 个文件到 ${targetRoot}/${organized.folder}；${organized.reason}`
-      : `已整理 ${organized.moved} 个文件到 ${targetRoot}/${organized.folder}`;
+      ? `已整理 ${organized.moved} 个文件到 ${targetRoot}/${organized.folder}；${organized.reason}${downloadNote}`
+      : `已整理 ${organized.moved} 个文件到 ${targetRoot}/${organized.folder}${downloadNote}`;
 
     repo.updateRun(runId, {
       status: organized.moved > 0 ? 'completed' : 'skipped',
@@ -530,7 +650,9 @@ export async function runIngest(ctx, { runId, tmdbId, type = 'movie', provider =
       targetPath: `${targetRoot}/${organized.folder}`,
       tempPath,
       scanTaskIds,
-      failures: organized.failures || [],
+      downloaded: downloadResult.downloaded,
+      deletedCloudFiles: downloadResult.deleted,
+      failures: [...(organized.failures || []), ...(downloadResult.failures || [])],
     };
   } catch (error) {
     repo.updateRun(runId, {

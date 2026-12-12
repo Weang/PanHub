@@ -410,15 +410,40 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
   return summary;
 }
 
+/** 给转存记录补上网盘名称，列表与详情都展示真实账号而不是裸 provider */
+function withCloudName(transfer) {
+  if (!transfer) return transfer;
+  const account = transfer.cloudAccountId ? cloudRepo.getAccount(transfer.cloudAccountId) : null;
+  let resourceCloudType = transfer.resourceCloudType || null;
+  if (!account && !resourceCloudType && transfer.resourceId) {
+    try {
+      resourceCloudType = getResourceDetail(transfer.resourceId).cloudType || null;
+    } catch {
+      resourceCloudType = null;
+    }
+  }
+  const provider = account?.provider || resourceCloudType || null;
+  const providerLabel = provider ? getCloudProviderMeta(provider)?.label || provider : null;
+  const accountName = account?.nickname || account?.name || null;
+  return {
+    ...transfer,
+    cloudProvider: provider,
+    cloudProviderLabel: providerLabel,
+    cloudAccountName: accountName,
+    cloudName: accountName ? `${providerLabel || provider} · ${accountName}` : providerLabel || null,
+  };
+}
+
 export function listTransfers(params) {
-  return repo.listTransfers(params);
+  const result = repo.listTransfers(params);
+  return { ...result, items: (result.items || []).map(withCloudName) };
 }
 
 export function getTransferDetail(id, { withFiles = true } = {}) {
   const transfer = repo.getTransfer(id);
   if (!transfer) throw Errors.notFound('转存记录不存在');
   return {
-    ...transfer,
+    ...withCloudName(transfer),
     files: withFiles ? repo.listTransferFiles(id) : undefined,
   };
 }

@@ -319,6 +319,9 @@
                 <div class="ph-muted cell-sub">{{ finalPath(row) }}</div>
               </template>
             </el-table-column>
+            <el-table-column label="网盘" width="140">
+              <template #default="{ row }">{{ row.cloudName || row.cloudProviderLabel || '未知' }}</template>
+            </el-table-column>
             <el-table-column label="状态" width="110">
               <template #default="{ row }">
                 <TaskStatusTag :status="row.status" />
@@ -353,6 +356,7 @@
           <span class="ph-chip">{{ detail.fileCount || 0 }} 个视频</span>
           <span class="ph-chip">{{ detail.totalBytes ? formatBytes(detail.totalBytes) : '大小未知' }}</span>
         </div>
+        <div class="detail-line"><span>网盘</span><span>{{ detail.cloudName || detail.cloudProviderLabel || '未知' }}</span></div>
         <div class="detail-line"><span>分享链接</span><code>{{ detail.shareUrl }}</code></div>
         <div class="detail-line"><span>分享内路径</span><code>{{ detail.sharePath || '根目录' }}</code></div>
         <div class="detail-line"><span>目标目录</span><code>{{ detail.targetPath }}</code></div>
