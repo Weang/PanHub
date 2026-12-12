@@ -43,6 +43,7 @@
                 </div>
               </div>
               <div class="account-actions">
+                <el-button v-if="canBrowseAccount(item.provider)" size="small" text type="primary" :icon="FolderOpened" @click="openBrowser(item)">浏览文件</el-button>
                 <el-button v-if="!item.isDefault" size="small" text @click="makeDefault(item)">设为默认</el-button>
                 <el-button size="small" text :loading="refreshingId === item.id" @click="refreshOne(item)">检测</el-button>
                 <el-button size="small" text @click="openEditAccount(item)">编辑</el-button>
@@ -388,6 +389,13 @@
         </div>
       </div>
     </el-drawer>
+
+    <FileBrowserDialog
+      v-model="browserVisible"
+      :account-id="browserAccount.id"
+      :account-name="browserAccount.name"
+      :provider-label="providerLabel(browserAccount.provider)"
+    />
   </div>
 </template>
 
@@ -399,6 +407,7 @@ import {
   CircleCheck,
   Cloudy,
   Folder,
+  FolderOpened,
   Link,
   Plus,
   Refresh,
@@ -409,10 +418,24 @@ import {
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
+import FileBrowserDialog from '../components/FileBrowserDialog.vue';
 import { api } from '../api/index.js';
 import { formatBytes, fromNow } from '../utils/format.js';
 
 const providers = ref([]);
+const browserVisible = ref(false);
+const browserAccount = ref({ id: null, name: '', provider: '' });
+
+function canBrowseAccount(provider) {
+  const meta = providers.value.find((item) => item.value === provider);
+  return Boolean(meta?.capabilities?.listDir);
+}
+
+function openBrowser(account) {
+  browserAccount.value = { id: account.id, name: account.nickname || account.name, provider: account.provider };
+  browserVisible.value = true;
+}
+
 const accounts = ref([]);
 const defaultPath = ref('/PanHub');
 

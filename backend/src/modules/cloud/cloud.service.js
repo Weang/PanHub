@@ -256,6 +256,42 @@ export async function browseDir({ pdirFid = '0', page = 1, pageSize = 100, cooki
 }
 
 /**
+ * 文件浏览：返回当前目录的文件 + 子目录（与 browseDir 只列目录不同）。
+ * 按指定账号取凭据；未接入文件接口的网盘明确报错，不伪造空目录。
+ */
+export async function browseFiles({ accountId = null, pdirFid = '0', page = 1, pageSize = 100 } = {}) {
+  if (!accountId) throw Errors.validation('请指定要浏览的网盘账号');
+  const account = repo.getAccount(accountId);
+  if (!account) throw Errors.notFound('网盘账号不存在');
+  const metaInfo = getCloudProviderMeta(account.provider);
+  if (!metaInfo?.capabilities?.listDir) {
+    throw Errors.unsupported(`${metaInfo?.label || account.provider} 暂不支持文件浏览`);
+  }
+  const credential = repo.accountCredential(account, getSetting(metaInfo.credentialSettingKey) || '');
+  const adapter = account.provider === 'quark'
+    ? getQuarkAdapter({ cookie: credential, endpoints: quarkEndpoints() })
+    : createCloudAdapter(account.provider, { credential });
+  if (!adapter?.configured) throw Errors.validation('该账号凭据无效，请重新登录');
+  const listing = await adapter.listDir({ pdirFid: String(pdirFid || '0'), page, pageSize });
+  const items = (listing.items || []).map((item) => ({
+    fid: item.fid,
+    name: item.name,
+    isDir: Boolean(item.isDir),
+    size: item.isDir ? 0 : (item.size || 0),
+    updatedAt: item.updatedAt || null,
+  }));
+  return {
+    accountId: account.id,
+    provider: account.provider,
+    pdirFid: String(pdirFid || '0'),
+    items,
+    total: listing.total || items.length,
+    page: listing.page || page,
+    pageSize: listing.pageSize || pageSize,
+  };
+}
+
+/**
  * 用临时 Cookie 连接网盘并校验登录态，返回账号画像 + 根目录内容。
  * 凭据只走请求体，绝不写日志、不落库（账号尚未保存）。
  */

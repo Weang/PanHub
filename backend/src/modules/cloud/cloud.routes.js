@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   browseDir,
+  browseFiles,
   browseProviderDir,
   connectWithCookie,
   createCloudAccount,
@@ -100,6 +101,16 @@ router.get('/browse', async (req, res) => {
     pageSize: req.query.pageSize,
   };
   ok(res, provider === 'quark' && !req.query.provider ? await browseDir(params) : await browseProviderDir(params));
+});
+
+/** 文件浏览（含文件与目录）：按已保存账号列出目录内容 */
+router.get('/browse-files', async (req, res) => {
+  ok(res, await browseFiles({
+    accountId: req.query.accountId ? Number(req.query.accountId) : null,
+    pdirFid: req.query.pdirFid ? String(req.query.pdirFid) : '0',
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+  }));
 });
 
 /**

@@ -69,7 +69,7 @@
             v-for="account in data.cloudAccounts"
             :key="account.id"
             class="cloud-card"
-            @click="$router.push('/cloud')"
+            @click="openBrowser(account)"
           >
             <div class="cloud-head">
               <span
@@ -95,6 +95,10 @@
               </div>
             </template>
             <div v-else class="cloud-noquota">容量未获取 · 到网盘管理刷新</div>
+            <div class="cloud-browse-hint">
+              <el-icon><FolderOpened /></el-icon>
+              点击浏览文件
+            </div>
           </div>
         </div>
         <EmptyState
@@ -246,6 +250,13 @@
         </div>
       </section>
     </div>
+
+    <FileBrowserDialog
+      v-model="browserVisible"
+      :account-id="browserAccount.id"
+      :account-name="browserAccount.name"
+      :provider-label="providerLabel(browserAccount.provider)"
+    />
   </div>
 </template>
 
@@ -256,6 +267,7 @@ import {
   Cloudy,
   Download,
   Film,
+  FolderOpened,
   Monitor,
   Refresh,
   VideoCamera,
@@ -265,12 +277,21 @@ import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
+import FileBrowserDialog from '../components/FileBrowserDialog.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { episodeCode, formatBytes, fromNow } from '../utils/format.js';
 
 const router = useRouter();
 const loading = ref(true);
+
+// 文件浏览弹框
+const browserVisible = ref(false);
+const browserAccount = ref({ id: null, name: '', provider: '' });
+function openBrowser(account) {
+  browserAccount.value = { id: account.id, name: account.nickname || account.name, provider: account.provider };
+  browserVisible.value = true;
+}
 
 const emptyState = {
   servers: { total: 0, online: 0, offline: 0, unknown: 0, items: [] },
@@ -603,6 +624,14 @@ onBeforeUnmount(() => {
 .cloud-card:hover {
   border-color: var(--ph-accent);
   transform: translateY(-1px);
+}
+.cloud-browse-hint {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--ph-accent);
 }
 .cloud-head {
   display: flex;

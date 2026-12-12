@@ -106,6 +106,7 @@ export const api = {
     qrLoginConfirm: (session, meta = {}) => http.post('/cloud/qr/login/confirm', { session, ...meta }),
     qrLoginCancel: (session) => http.post('/cloud/qr/login/cancel', { session }),
     browse: (params) => http.get('/cloud/browse', { params }),
+    browseFiles: (params) => http.get('/cloud/browse-files', { params }),
     mkdir: (path) => http.post('/cloud/mkdir', { path }),
     /** 添加账号流程：用未保存的临时 Cookie 连接/列目录/新建文件夹 */
     connectCredential: (payload) => http.post('/cloud/connect', payload),
