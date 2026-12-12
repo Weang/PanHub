@@ -117,8 +117,8 @@ test('TMDB 源：风格/地区/年代/排序真实落到 /discover 请求，不�
   assert.equal(request.query['vote_count.gte'], '200');
   assert.equal(request.query.include_adult, 'false');
 
-  // mock 按 with_genres 真过滤：4 部电影都带 878
-  assert.equal(response.body.data.items.length, 4);
+  // mock 按 with_genres + with_origin_country 真过滤：3 部老科幻片无国家字段（视为全部地区），沙丘本体带 US 被 CN|HK|TW 过滤
+  assert.equal(response.body.data.items.length, 3);
   assert.ok(response.body.data.items.every((item) => item.source === 'tmdb' && item.type === 'movie'));
 });
 

@@ -227,47 +227,98 @@ function sortByHeat(items) {
     .sort((a, b) => (b.popularity || 0) - (a.popularity || 0) || (b.voteCount || 0) - (a.voteCount || 0));
 }
 
-/**
- * 详情页「推荐 / 类似」：先取 TMDB 原始关联条目按热度排序，
- * 不足时再按相同类型的前两个 genre 拉一页热门作品补齐，避免全是没听过的冷门片。
- */
-async function popularRelated(adapter, detail, isTv, rawGroups = []) {
-  const seen = new Set([String(detail.id)]);
-  const items = [];
-  const type = isTv ? 'tv' : 'movie';
+/** 从 TMDB 详情里抽出用于「同国家/同类型/同公司/同演员」匹配的特征 */
+function relatedFeatures(detail) {
+  return {
+    genreIds: (detail.genres || []).slice(0, 2).map((genre) => genre.id).filter(Boolean),
+    // TMDB 详情用 production_countries[].iso_3166_1，剧集可能带 origin_country
+    countryCodes: [
+      ...(detail.production_countries || []).map((country) => country.iso_3166_1),
+      ...(detail.origin_country || []),
+    ].filter(Boolean).slice(0, 1),
+    companyIds: (detail.production_companies || []).map((company) => company.id).filter(Boolean).slice(0, 2),
+    // credits 来自 append_to_response，仅电影用 with_cast（剧集 discover 不支持该参数）
+    castIds: (detail.credits?.cast || []).slice(0, 4).map((person) => person.id).filter(Boolean),
+  };
+}
 
-  const collect = (raw) => {
-    if (!raw?.id) return;
-    const id = String(raw.id);
-    if (seen.has(id)) return;
-    seen.add(id);
-    items.push(tmdbItem(adapter, raw, type));
+/** 拉一页热门 discover；任一筛选层失败不影响其它层，避免整组推荐为空 */
+async function fetchRelatedLayer(adapter, type, params, voteMin) {
+  try {
+    const data = await adapter.get(`/discover/${type}`, {
+      language: adapter.language,
+      sort_by: 'popularity.desc',
+      include_adult: 'false',
+      page: 1,
+      'vote_count.gte': voteMin,
+      ...params,
+    });
+    return (data?.results || []).filter((raw) => raw && raw.id);
+  } catch (error) {
+    logger.warn('拉取热门相关条目失败', { type, params, error: error.message });
+    return [];
+  }
+}
+
+/**
+ * 详情页「推荐 / 类似」：按匹配条件分层取热门条目，层内按热度排序。
+ * - 推荐：同国家+同类型 → 同国家 → 同类型 → TMDB 原始关联兜底
+ * - 类似：同制作公司 → 同演员（仅电影，剧集 discover 不支持 with_cast）→ 同类型 → TMDB 原始关联兜底
+ * 每层都带投票数下限，保证优先展示热门而非冷门片。
+ */
+async function popularRelated(adapter, detail, isTv) {
+  const type = isTv ? 'tv' : 'movie';
+  const selfId = String(detail.id);
+  const voteMin = isTv ? 300 : 1000;
+  const { genreIds, countryCodes, companyIds, castIds } = relatedFeatures(detail);
+  // 多个同类型用 |（OR），避免 AND 把候选缩到空
+  const genreParam = genreIds.join('|');
+
+  // 同类型热门是两组共用的兜底层，只拉一次
+  const byGenre = genreIds.length
+    ? await fetchRelatedLayer(adapter, type, { with_genres: genreParam }, voteMin)
+    : [];
+
+  const recommendLayers = [];
+  if (countryCodes.length && genreIds.length) {
+    recommendLayers.push(await fetchRelatedLayer(adapter, type, {
+      with_origin_country: countryCodes[0], with_genres: genreParam,
+    }, voteMin));
+  }
+  if (countryCodes.length) {
+    recommendLayers.push(await fetchRelatedLayer(adapter, type, { with_origin_country: countryCodes[0] }, voteMin));
+  }
+  recommendLayers.push(byGenre);
+
+  const similarLayers = [];
+  if (companyIds.length) {
+    similarLayers.push(await fetchRelatedLayer(adapter, type, { with_companies: companyIds.join('|') }, voteMin));
+  }
+  if (!isTv && castIds.length) {
+    similarLayers.push(await fetchRelatedLayer(adapter, type, { with_cast: castIds.join('|') }, voteMin));
+  }
+  similarLayers.push(byGenre);
+
+  // 按层优先级拼接后去重（保留先出现的层），层内先按热度排
+  const build = (layers, fallbackGroups) => {
+    const seen = new Set([selfId]);
+    const result = [];
+    const push = (raws) => {
+      for (const item of sortByHeat((raws || []).map((raw) => tmdbItem(adapter, raw, type)))) {
+        if (seen.has(item.tmdbId)) continue;
+        seen.add(item.tmdbId);
+        result.push(item);
+      }
+    };
+    for (const layer of layers) push(layer);
+    for (const group of fallbackGroups) push(group);
+    return result;
   };
 
-  for (const group of rawGroups) {
-    for (const raw of group || []) collect(raw);
-  }
-
-  try {
-    const genreIds = (detail.genres || []).slice(0, 2).map((genre) => genre.id).filter(Boolean);
-    // 始终混入两页同类型热门，避免 TMDB 的关联结果本身全是冷门片
-    for (const page of [1, 2]) {
-      const params = {
-        language: adapter.language,
-        sort_by: 'popularity.desc',
-        include_adult: 'false',
-        page,
-        'vote_count.gte': isTv ? 300 : 1000,
-      };
-      if (genreIds.length) params.with_genres = genreIds.join(',');
-      const data = await adapter.get(`/discover/${type}`, params);
-      for (const raw of data?.results || []) collect(raw);
-    }
-  } catch (error) {
-    logger.warn('拉取热门相关条目失败，使用已有关联结果', { tmdbId: detail.id, error: error.message });
-  }
-
-  return sortByHeat(items);
+  return {
+    recommended: build(recommendLayers, [detail.recommendations?.results, detail.similar?.results]).slice(0, 12),
+    similar: build(similarLayers, [detail.similar?.results, detail.recommendations?.results]).slice(0, 12),
+  };
 }
 
 /** 排序值 → TMDB /discover 的 sort_by（不同端点字段名不同） */
@@ -564,13 +615,10 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
   const physical = pickRelease(detail.release_dates, [5]);
   const theatrical = pickRelease(detail.release_dates, [2, 3]);
 
-  const related = await popularRelated(adapter, detail, isTv, [
-    detail.recommendations?.results || [],
-    detail.similar?.results || [],
-  ]);
-  const recommended = related.slice(0, 12);
+  const related = await popularRelated(adapter, detail, isTv);
+  const recommended = related.recommended;
   const recommendedIds = new Set(recommended.map((item) => item.tmdbId));
-  const similar = related.filter((item) => !recommendedIds.has(item.tmdbId)).slice(0, 12);
+  const similar = related.similar.filter((item) => !recommendedIds.has(item.tmdbId)).slice(0, 12);
 
   return {
     source: 'tmdb',

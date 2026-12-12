@@ -57,7 +57,56 @@ const MOVIES = {
       poster_path: '/collection-dune.jpg',
       backdrop_path: '/collection-dune-bd.jpg',
     },
+    production_countries: [{ iso_3166_1: 'US', name: '美国' }],
+    production_companies: [{ id: 999, name: '传奇影业' }],
+    credits: { cast: [{ id: 777, name: 'Timothée Chalamet' }] },
   },
+  // 同国家（US）+ 同类型（878），但公司/演员不同 → 命中「推荐」层，不该进类似顶层
+  1111111: {
+    id: 1111111,
+    title: '美国科幻片',
+    original_title: 'US SciFi',
+    release_date: '2023-03-01',
+    poster_path: '/movie-us-scifi.jpg',
+    vote_average: 7.5,
+    vote_count: 5000,
+    popularity: 3000,
+    genres: [{ id: 878, name: '科幻' }],
+    production_countries: [{ iso_3166_1: 'US', name: '美国' }],
+    production_companies: [{ id: 888, name: '其它公司' }],
+    credits: { cast: [{ id: 666, name: 'Other Actor' }] },
+  },
+  // 同为科幻但国家/公司/演员都不同，只应作为「同类型」兜底
+  2222222: {
+    id: 2222222,
+    title: '科幻：仅同类型',
+    original_title: 'SciFi Other',
+    release_date: '2023-04-01',
+    poster_path: '/movie-scifi-other.jpg',
+    vote_average: 7.0,
+    vote_count: 4000,
+    popularity: 2000,
+    genres: [{ id: 878, name: '科幻' }],
+    production_countries: [{ iso_3166_1: 'FR', name: '法国' }],
+    production_companies: [{ id: 888, name: '其它公司' }],
+    credits: { cast: [{ id: 666, name: 'Other Actor' }] },
+  },
+  // 同公司（999）+ 同演员（777）但国家（CN）/类型（18）不同 → 命中「类似」层，不该进推荐顶层
+  3333333: {
+    id: 3333333,
+    title: '传奇影业同演员片',
+    original_title: 'Same Studio Actor',
+    release_date: '2023-05-01',
+    poster_path: '/movie-same-studio.jpg',
+    vote_average: 7.2,
+    vote_count: 4500,
+    popularity: 2500,
+    genres: [{ id: 18, name: '剧情' }],
+    production_countries: [{ iso_3166_1: 'CN', name: '中国' }],
+    production_companies: [{ id: 999, name: '传奇影业' }],
+    credits: { cast: [{ id: 777, name: 'Timothée Chalamet' }] },
+  },
+  // 沙丘本体：美国 / 科幻 / 传奇影业 / Timothée Chalamet
   // 同合集的第二部：本地没有入库，用来验证「合集中缺失的电影」
   693134: {
     id: 693134,
@@ -206,10 +255,18 @@ export function createMockTmdb(options = {}) {
       const pool = pathname.endsWith('movie') || pathname.includes('/movie') ? Object.values(MOVIES) : Object.values(TV);
       const genre = url.searchParams.get('with_genres');
       const region = url.searchParams.get('with_origin_country');
+      const company = url.searchParams.get('with_companies');
+      const cast = url.searchParams.get('with_cast');
+      const inList = (value, param) => !param || String(param).split('|').includes(String(value));
+      // region 只约束「带国家字段」的条目；老测试数据无该字段，视为匹配所有地区（保持历史用例数量）
       const results = pool
         .filter((item) => {
-          if (!genre) return true;
-          return (item.genres || []).some((g) => String(g.id) === String(genre));
+          if (genre && !(item.genres || []).some((g) => String(g.id) === String(genre))) return false;
+          if (region && (item.production_countries || []).length
+              && !(item.production_countries || []).some((c) => inList(c.iso_3166_1, region))) return false;
+          if (company && !(item.production_companies || []).some((c) => inList(c.id, company))) return false;
+          if (cast && !(item.credits?.cast || []).some((p) => inList(p.id, cast))) return false;
+          return true;
         })
         .map((item) => ({
           id: item.id,
@@ -219,12 +276,26 @@ export function createMockTmdb(options = {}) {
           release_date: item.release_date,
           first_air_date: item.first_air_date,
           vote_average: item.vote_average,
-          popularity: 50,
+          vote_count: item.vote_count,
+          popularity: item.popularity ?? 50,
           _debugRegion: region,
         }));
       json(res, 200, { page: 1, results, total_results: results.length, total_pages: 1 });
       return;
     }
+
+    const append = String(url.searchParams.get('append_to_response') || '');
+    const withAppend = (item) => {
+      const out = { ...item };
+      if (append.includes('credits')) out.credits = item.credits || { cast: [], crew: [] };
+      if (append.includes('recommendations')) {
+        out.recommendations = { results: (item.recommendations || []).map((id) => MOVIES[id] || TV[id]).filter(Boolean) };
+      }
+      if (append.includes('similar')) {
+        out.similar = { results: (item.similar || []).map((id) => MOVIES[id] || TV[id]).filter(Boolean) };
+      }
+      return out;
+    };
 
     let match = pathname.match(/^\/movie\/(\d+)$/);
     if (match) {
@@ -233,7 +304,7 @@ export function createMockTmdb(options = {}) {
         json(res, 404, { status_code: 34, status_message: 'The resource you requested could not be found.', success: false });
         return;
       }
-      json(res, 200, { ...movie });
+      json(res, 200, withAppend(movie));
       return;
     }
 
@@ -244,7 +315,7 @@ export function createMockTmdb(options = {}) {
         json(res, 404, { status_code: 34, status_message: 'The resource you requested could not be found.', success: false });
         return;
       }
-      json(res, 200, { ...tv });
+      json(res, 200, withAppend(tv));
       return;
     }
 
