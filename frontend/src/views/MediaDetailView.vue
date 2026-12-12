@@ -69,9 +69,16 @@
                   <el-icon><VideoPlay /></el-icon>
                   <span>播放</span>
                 </el-button>
-                <el-button v-if="isSeries && isOngoing" size="large" :loading="subscribing" @click="subscribe">
+                <el-button
+                  v-if="isSeries && isOngoing"
+                  size="large"
+                  :type="hasFollowRule ? 'success' : 'default'"
+                  plain
+                  :loading="subscribing"
+                  @click="hasFollowRule ? $router.push('/follow') : subscribe()"
+                >
                   <el-icon><Star /></el-icon>
-                  <span>添加追更</span>
+                  <span>{{ hasFollowRule ? '追更中' : '添加追更' }}</span>
                 </el-button>
                 <el-button size="large" @click="searchResources">
                   <el-icon><Search /></el-icon>
@@ -427,6 +434,7 @@ const isOngoing = computed(() => {
   if (tmdb.value?.inProduction === true || detail.value?.item?.inProduction === true) return true;
   return Boolean(tmdb.value?.nextEpisodeAirDate || detail.value?.item?.nextEpisodeAirDate);
 });
+const hasFollowRule = computed(() => Boolean(detail.value?.follow?.hasRule));
 
 // 播放：取第一个有 webUrl 的媒体服务器组
 const playUrl = computed(() => {

@@ -186,6 +186,11 @@ test('追更规则：校验、创建、重复冲突、编辑、删除', async ()
   assert.equal(create.body.data.autoTransfer, false);
   assert.equal(create.body.data.autoScan, false);
 
+  const detailWithRule = await h.api(`/api/media/${mediaItemId}`);
+  assert.equal(detailWithRule.status, 200);
+  assert.equal(detailWithRule.body.data.follow.hasRule, true, '影视详情应告知前端已有追更规则');
+  assert.equal(detailWithRule.body.data.follow.enabled, true);
+
   const duplicate = await h.api('/api/follow/rules', {
     method: 'POST',
     body: { mediaItemId },

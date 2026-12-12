@@ -143,6 +143,7 @@
               <div class="watch-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
               <span v-if="!item.enabled" class="watch-badge paused">已暂停</span>
               <span v-else-if="item.missing_episode_count" class="watch-badge missing">缺 {{ item.missing_episode_count }} 集</span>
+              <span v-else-if="isOngoingItem(item)" class="watch-badge watching">追更中</span>
               <span v-else class="watch-badge done">已完整</span>
             </div>
             <div class="watch-meta">
@@ -350,6 +351,13 @@ function completenessOf(item) {
   return Math.round(((Number(item.available_aired_episode_count) || 0) / aired) * 100);
 }
 
+function isOngoingItem(item) {
+  const status = String(item.tmdb_status || '').toLowerCase();
+  if (['returning series', 'in production', 'planned', 'upcoming'].includes(status)) return true;
+  if (item.in_production) return true;
+  return Boolean(item.next_episode_air_date);
+}
+
 function applyResult(result) {
   Object.assign(data, result);
   if (!data.follow) data.follow = { available: true, active: [], watching: [], ruleCount: 0, enabledRuleCount: 0 };
@@ -466,6 +474,9 @@ onBeforeUnmount(() => {
 }
 .watch-badge.done {
   background: var(--ph-success, #2e7d32);
+}
+.watch-badge.watching {
+  background: var(--ph-accent, #3d6bff);
 }
 .watch-badge.paused {
   background: var(--ph-text-3);

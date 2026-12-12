@@ -1,3 +1,4 @@
+import { getDb } from '../../database/client.js';
 import * as repo from './media.repository.js';
 import * as libraryRepo from '../library/library.repository.js';
 import { collectionOfMovie } from '../collection/collection.service.js';
@@ -133,8 +134,21 @@ export function getMediaDetail(id) {
     fileGroups.get(key).files.push(file);
   }
 
+  const followRule =
+    item.type === 'series'
+      ? getDb()
+          .prepare('SELECT id, enabled, last_status, last_run_at FROM follow_rule WHERE media_item_id = ?')
+          .get(mediaId) || null
+      : null;
+
   return {
     item: mediaDto(item),
+    follow: {
+      hasRule: Boolean(followRule),
+      enabled: followRule ? Boolean(followRule.enabled) : false,
+      lastStatus: followRule?.last_status || null,
+      lastRunAt: followRule?.last_run_at || null,
+    },
     overview: item.overview || null,
     seasons: seasons.map((season) => ({
       id: season.id,
