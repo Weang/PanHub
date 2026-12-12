@@ -151,9 +151,15 @@
                   :class="{ 'is-active': season.seasonNumber === selectedSeason }"
                   @click="selectSeason(season.seasonNumber)"
                 >
-                  <span>{{ seasonLabel(season.seasonNumber) }}</span>
-                  <span class="season-count">{{ season.availableEpisodeCount }}/{{ season.airedEpisodeCount || season.knownEpisodeCount }}</span>
-                  <span v-if="season.missingEpisodeCount" class="season-missing">缺 {{ season.missingEpisodeCount }}</span>
+                  <span class="season-cover">
+                    <img v-if="seasonCover(season)" :src="seasonCover(season)" :alt="seasonLabel(season.seasonNumber)" loading="lazy" />
+                    <span v-else>{{ season.seasonNumber }}</span>
+                  </span>
+                  <span class="season-tab-text">
+                    <span>{{ seasonLabel(season.seasonNumber) }}</span>
+                    <span class="season-count">{{ season.availableEpisodeCount }}/{{ season.airedEpisodeCount || season.knownEpisodeCount }}</span>
+                    <span v-if="season.missingEpisodeCount" class="season-missing">缺 {{ season.missingEpisodeCount }}</span>
+                  </span>
                 </button>
               </div>
               <div v-if="episodesLoading" class="ph-muted" style="padding: 16px 0">加载集列表中…</div>
@@ -165,12 +171,13 @@
                   :class="`state-${episode.status}`"
                   @click="openEpisode(episode)"
                 >
-                  <div class="episode-code">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</div>
-                  <div class="episode-name" :title="episode.title">{{ episode.title || '未命名' }}</div>
-                  <div class="episode-state">
-                    <span class="ph-dot" :class="statusDot(episode.status)" style="width: 6px; height: 6px" />
-                    {{ statusLabelOf(episode) }}
+                  <div class="episode-cover">
+                    <img v-if="episodeCover(episode)" :src="episodeCover(episode)" :alt="episode.title || '剧照'" loading="lazy" />
+                    <span class="episode-code">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</span>
+                    <span v-if="episode.status === 'missing'" class="episode-tag missing">缺失</span>
+                    <span v-else-if="episode.status === 'unaired'" class="episode-tag">未播出</span>
                   </div>
+                  <div class="episode-name" :title="episode.title">{{ episode.title || '未命名' }}</div>
                 </div>
               </div>
               <div v-else class="ph-muted" style="padding: 12px 0">
@@ -528,6 +535,7 @@ const externalLinks = computed(() => {
 });
 
 const seasons = computed(() => detail.value?.seasons || []);
+const doubanCoverUrl = ref('');
 const totalEpisodes = computed(() => seasons.value.reduce((sum, season) => sum + (season.availableEpisodeCount || 0), 0));
 const completenessText = computed(() => {
   const value = detail.value?.item?.completeness;
@@ -551,6 +559,29 @@ function statusLabelOf(episode) {
 }
 function statusDot(status) {
   return STATUS_DOT[status] || 'unknown';
+}
+
+/** 季封面：TMDB season poster → 媒体服务器封面 → 豆瓣兜底 */
+function seasonCover(season) {
+  const fromTmdb = (tmdb.value?.seasonList || []).find((item) => item.seasonNumber === season?.seasonNumber)?.posterUrl;
+  return fromTmdb || season?.posterUrl || doubanCoverUrl.value || null;
+}
+
+/** 集封面：TMDB still → 豆瓣兜底（豆瓣没有单集剧照，用剧集海报） */
+function episodeCover(episode) {
+  return episode?.stillUrl || doubanCoverUrl.value || null;
+}
+
+async function loadDoubanFallback() {
+  if (!isSeries.value) return;
+  const name = String(title.value || '').trim();
+  if (!name) return;
+  try {
+    const result = await api.discover.doubanCover(name);
+    doubanCoverUrl.value = result.coverUrl || '';
+  } catch {
+    doubanCoverUrl.value = '';
+  }
 }
 
 const drawerTitle = computed(() => {
@@ -833,6 +864,8 @@ async function load() {
         }
       }
     }
+    doubanCoverUrl.value = '';
+    if (isSeries.value) loadDoubanFallback();
   } catch (error) {
     ElMessage.error(error.message);
     detail.value = null;
@@ -1238,23 +1271,41 @@ onBeforeUnmount(() => {
 }
 .season-tabs {
   display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 10px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 6px;
   margin-bottom: 12px;
 }
 .season-tab {
+  flex: none;
+  width: 158px;
   border: 1px solid var(--ph-border);
   background: var(--ph-panel);
   border-radius: 9px;
-  padding: 6px 12px;
+  padding: 6px;
   cursor: pointer;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
   font-size: 12.5px;
   color: var(--ph-text-2);
   transition: all 0.15s ease;
 }
+.season-cover {
+  flex: none;
+  width: 44px;
+  height: 62px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--ph-panel-2);
+  display: grid;
+  place-items: center;
+  color: var(--ph-text-3);
+  font-weight: 700;
+}
+.season-cover img { width: 100%; height: 100%; object-fit: cover; }
+.season-tab-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
 .season-tab:hover {
   border-color: var(--ph-accent);
   color: var(--ph-accent);
@@ -1278,49 +1329,64 @@ onBeforeUnmount(() => {
   padding: 1px 5px;
 }
 .episode-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  display: flex;
   gap: 10px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 8px;
 }
 .episode-cell {
+  flex: none;
+  width: 158px;
   border: 1px solid var(--ph-border);
   border-radius: 9px;
-  padding: 9px 11px;
+  overflow: hidden;
   background: var(--ph-panel);
   cursor: pointer;
   transition: border-color 0.15s ease;
 }
+.episode-cover {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--ph-panel-2);
+}
+.episode-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.episode-tag {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.68);
+}
+.episode-tag.missing { background: var(--ph-danger); }
 .episode-cell:hover {
   border-color: var(--ph-accent);
 }
 .episode-code {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
   font-family: var(--ph-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  color: var(--ph-accent);
+  color: #fff;
+  background: rgba(0, 0, 0, 0.68);
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 .episode-name {
   font-size: 12px;
-  margin: 3px 0 4px;
+  padding: 7px 9px 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.episode-state {
-  font-size: 10.5px;
-  color: var(--ph-text-3);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
 .episode-cell.state-missing {
   border-style: dashed;
   border-color: var(--ph-danger);
-  background: var(--ph-danger-soft);
-}
-.episode-cell.state-missing .episode-code,
-.episode-cell.state-missing .episode-state {
-  color: var(--ph-danger);
 }
 .episode-cell.state-unaired {
   opacity: 0.62;

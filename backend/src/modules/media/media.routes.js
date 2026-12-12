@@ -15,8 +15,12 @@ router.get('/:id', (req, res) => {
   res.json({ ok: true, data: service.getMediaDetail(req.params.id) });
 });
 
-router.get('/:id/episodes', (req, res) => {
-  res.json({ ok: true, data: service.getEpisodes(req.params.id, req.query.season ?? null) });
+router.get('/:id/episodes', async (req, res, next) => {
+  try {
+    res.json({ ok: true, data: await service.getEpisodes(req.params.id, req.query.season ?? null) });
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.get('/:id/seasons', (req, res) => {

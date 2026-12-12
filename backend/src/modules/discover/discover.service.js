@@ -618,6 +618,29 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
   };
 }
 
+/** 豆瓣封面兜底：subject_suggest 返回 pic，统一走站内图片代理避免防盗链 */
+export async function doubanCover({ q = '' } = {}) {
+  const keyword = String(q || '').trim();
+  if (!keyword) throw Errors.validation('请输入片名');
+  const url = `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(keyword)}`;
+  try {
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': DOUBAN_UA,
+        Accept: 'application/json, text/plain, */*',
+        Referer: 'https://movie.douban.com/',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return { coverUrl: null };
+    const list = await response.json();
+    const pic = (Array.isArray(list) ? list : []).find((item) => item?.pic)?.pic || null;
+    return { coverUrl: pic ? `/api/discover/douban-image?url=${encodeURIComponent(pic)}` : null };
+  } catch {
+    return { coverUrl: null };
+  }
+}
+
 /**
  * TMDB 单季集列表（榜单进入的详情页用，本地未入库时展示 TMDB 预期集）。
  * 每集状态固定为 unaired/available 由前端按 air_date 计算，库里没有文件。

@@ -2,6 +2,7 @@ import { getDb } from '../../database/client.js';
 import * as repo from './media.repository.js';
 import * as libraryRepo from '../library/library.repository.js';
 import { collectionOfMovie } from '../collection/collection.service.js';
+import { tmdbSeasonEpisodes } from '../discover/discover.service.js';
 import { Errors } from '../../utils/errors.js';
 
 /**
@@ -189,7 +190,7 @@ export function getMediaDetail(id) {
   };
 }
 
-export function getEpisodes(id, seasonNumber = null) {
+export async function getEpisodes(id, seasonNumber = null) {
   const mediaId = Number(id);
   const item = repo.getMediaItem(mediaId);
   if (!item) throw Errors.notFound('影视条目不存在');
@@ -203,8 +204,22 @@ export function getEpisodes(id, seasonNumber = null) {
     targetSeason = seasons[0].season_number;
   }
 
+  // 剧照优先取 TMDB still；本地媒体服务器没有这个字段，失败不影响集列表
+  const stills = new Map();
+  if (item.tmdb_id && targetSeason !== null) {
+    try {
+      const tmdbSeason = await tmdbSeasonEpisodes({ tmdbId: item.tmdb_id, seasonNumber: targetSeason });
+      for (const episode of tmdbSeason.episodes || []) {
+        if (episode.stillUrl) stills.set(Number(episode.episodeNumber), episode.stillUrl);
+      }
+    } catch {
+      // TMDB 未配置或季不存在时保持为空，前端再用豆瓣封面兜底
+    }
+  }
+
   const episodes = repo.listEpisodes(mediaId, targetSeason).map((episode) => ({
     status: episodeStatus(episode),
+    stillUrl: stills.get(Number(episode.episode_number)) || null,
     id: episode.id,
     seasonNumber: episode.season_number,
     episodeNumber: episode.episode_number,

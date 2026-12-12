@@ -59,6 +59,7 @@ export const api = {
     search: (params) => http.get('/discover/search', { params }),
     tmdbDetail: (params) => http.get('/discover/tmdb-detail', { params }),
     tmdbSeason: (params) => http.get('/discover/tmdb-season', { params }),
+    doubanCover: (q) => http.get('/discover/douban-cover', { params: { q } }),
   },
 
   resources: {

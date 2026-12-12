@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { discoverOptions, feed, proxyDoubanImage, search, tmdbFullDetail, tmdbSeasonEpisodes } from './discover.service.js';
+import { discoverOptions, doubanCover, feed, proxyDoubanImage, search, tmdbFullDetail, tmdbSeasonEpisodes } from './discover.service.js';
 import { ok } from '../../utils/respond.js';
 
 const router = Router();
@@ -15,6 +15,11 @@ router.get('/douban-image', async (req, res) => {
   res.setHeader('Content-Type', contentType);
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.end(buffer);
+});
+
+/** 豆瓣封面兜底（季/集封面在 TMDB 缺失时使用） */
+router.get('/douban-cover', async (req, res) => {
+  ok(res, await doubanCover({ q: req.query.q }));
 });
 
 /** 在线影音库列表：source=tmdb|douban */
