@@ -10,17 +10,21 @@ export function createTransfer(payload) {
   const info = db
     .prepare(
       `INSERT INTO transfer
-        (resource_id, cloud_account_id, media_item_id, target_path, status, error, task_id,
-         share_url, share_title, share_id, target_fid, dedupe_key, share_path, created_at, updated_at)
+        (resource_id, cloud_account_id, media_item_id, target_path, staging_path, final_path,
+         status, error, task_id, share_url, share_title, share_id, target_fid, dedupe_key,
+         share_path, created_at, updated_at)
        VALUES
-        (@resourceId, @cloudAccountId, @mediaItemId, @targetPath, @status, NULL, @taskId,
-         @shareUrl, NULL, @shareId, @targetFid, @dedupeKey, @sharePath, @timestamp, @timestamp)`,
+        (@resourceId, @cloudAccountId, @mediaItemId, @targetPath, @stagingPath, @finalPath,
+         @status, NULL, @taskId, @shareUrl, NULL, @shareId, @targetFid, @dedupeKey,
+         @sharePath, @timestamp, @timestamp)`,
     )
     .run({
       resourceId: payload.resourceId || null,
       cloudAccountId: payload.cloudAccountId || null,
       mediaItemId: payload.mediaItemId || null,
       targetPath: payload.targetPath || null,
+      stagingPath: payload.stagingPath || null,
+      finalPath: payload.finalPath || null,
       status: payload.status || 'pending',
       taskId: payload.taskId || null,
       shareUrl: payload.shareUrl || null,
@@ -52,6 +56,8 @@ export function updateTransfer(id, patch = {}) {
     error: 'error',
     taskId: 'task_id',
     targetPath: 'target_path',
+    stagingPath: 'staging_path',
+    finalPath: 'final_path',
     targetFid: 'target_fid',
     shareTitle: 'share_title',
     fileCount: 'file_count',
@@ -156,6 +162,27 @@ export function addTransferFiles(transferId, cloudAccountId, files = []) {
   return count;
 }
 
+/** 整理后回写文件的新路径与识别出的季集 */
+export function updateTransferFile(id, patch = {}) {
+  const columns = {
+    path: 'path',
+    name: 'name',
+    seasonNumber: 'season_number',
+    episodeNumber: 'episode_number',
+  };
+  const sets = [];
+  const params = { id: Number(id) };
+  for (const [key, column] of Object.entries(columns)) {
+    if (patch[key] !== undefined) {
+      sets.push(`${column} = @${key}`);
+      params[key] = patch[key];
+    }
+  }
+  if (!sets.length) return null;
+  getDb().prepare(`UPDATE transfer_file SET ${sets.join(', ')} WHERE id = @id`).run(params);
+  return params.id;
+}
+
 export function listTransferFiles(transferId) {
   return getDb()
     .prepare('SELECT * FROM transfer_file WHERE transfer_id = ? ORDER BY path ASC')
@@ -216,6 +243,8 @@ function hydrate(row) {
     cloudAccountId: row.cloud_account_id,
     mediaItemId: row.media_item_id,
     targetPath: row.target_path,
+    stagingPath: row.staging_path,
+    finalPath: row.final_path,
     targetFid: row.target_fid,
     status: row.status,
     error: row.error,

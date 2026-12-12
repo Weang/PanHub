@@ -205,6 +205,17 @@ export async function createMockQuark({
       return send(res, { code: 0, status: 200, data: {} });
     }
 
+    if (pathname === '/1/clouddrive/file/move' && req.method === 'POST') {
+      const fids = Array.isArray(body.filelist) ? body.filelist.map(String) : [];
+      const to = String(body.to_pdir_fid || '0');
+      for (const fid of fids) {
+        const node = nodes.get(fid);
+        if (!node) return send(res, { code: 404, message: '文件不存在' });
+        node.parent = to;
+      }
+      return send(res, { code: 0, status: 200, data: {} });
+    }
+
     // ---- 分享 token ----
     if (pathname === '/1/clouddrive/share/sharepage/token' && req.method === 'POST') {
       if (String(body.pwd_id) !== shareTree.shareId) {

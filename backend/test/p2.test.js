@@ -247,14 +247,18 @@ test('转存：只转分享内子目录，落库真实文件清单，网盘出�
     detail.body.data.files.map((file) => file.name).sort(),
     ['S01E01.mp4', 'S01E02.mp4'],
   );
-  // 路径必须带目标目录前缀，保证文件清单落在正确的转存目录
-  assert.ok(detail.body.data.files.every((file) => file.path.startsWith('/PanHub/')));
+  // 两段式：先落 /PanHub/_tmp，再识别整理到正式目录
+  assert.ok(detail.body.data.stagingPath?.startsWith('/PanHub/_tmp/'));
+  assert.ok(detail.body.data.targetPath?.startsWith('/PanHub'));
 
-  // 网盘里确实出现了 1080P 目录
   const panhub = quark.findByName('PanHub');
   assert.ok(panhub, '目标目录应被创建');
-  const level1 = quark.list(panhub.fid);
-  assert.ok(level1.some((node) => node.name === '1080P'));
+  const tmp = quark.findByName('_tmp');
+  assert.ok(tmp, '应先落到暂存目录');
+  const stagingName = detail.body.data.stagingPath.split('/').pop();
+  const stagingDir = quark.list(tmp.fid).find((node) => node.name === stagingName);
+  assert.ok(stagingDir, '暂存子目录应存在');
+  assert.ok(quark.list(stagingDir.fid).some((node) => node.name === '1080P'), '分享内目录应出现在暂存目录');
 });
 
 test('转存去重：同一分享 + 同一目标目录不会重复创建任务', async () => {

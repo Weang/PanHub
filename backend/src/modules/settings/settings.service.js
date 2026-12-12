@@ -32,6 +32,7 @@ export const SETTING_DEFS = [
   { key: 'resource.seedhubEnabled', group: 'resource', type: 'boolean', default: false, label: 'Seedhub 搜索（待接入）', description: '预留开关：Seedhub 接口尚未接入，开启后也不会伪造搜索结果', stage: '未实现' },
   { key: 'quark.cookie', group: 'cloud', type: 'secret', default: '', label: '夸克网盘 Cookie', description: '从浏览器登录 pan.quark.cn 后复制完整 Cookie' },
   { key: 'quark.targetPath', group: 'cloud', type: 'string', default: '/PanHub', label: '默认转存目录', description: '网盘内的目标目录，不存在会自动创建' },
+  { key: 'transfer.tempPath', group: 'cloud', type: 'string', default: '/PanHub/_tmp', label: '转存暂存目录', description: '点击转存先落到这里，识别并整理后再移动到正式目录；不要放进媒体库监视范围' },
   { key: 'quark.driveEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（drive）', description: '留空使用官方地址；仅在自建镜像或联调时需要' },
   { key: 'quark.shareEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（share）', description: '留空使用官方地址' },
   { key: 'quark.accountEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（account）', description: '留空使用官方地址' },

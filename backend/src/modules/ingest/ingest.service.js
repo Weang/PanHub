@@ -299,7 +299,7 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
   return { plan, skipped, folder, reason: null };
 }
 
-async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot, episodes = [] }) {
+export async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot, episodes = [] }) {
   const { plan, skipped, folder, reason } = buildOrganizePlan(files, { title, year, type, episodes });
   if (reason) {
     return { moved: 0, skipped: files.length, folder, reason };
@@ -352,6 +352,7 @@ async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, 
     reason: failures.length ? `${failures.length} 个文件整理失败` : null,
     failures: failures.slice(0, 10),
     tempFid,
+    plan,
   };
 }
 

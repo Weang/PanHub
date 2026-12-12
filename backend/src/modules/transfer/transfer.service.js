@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import * as repo from './transfer.repository.js';
+import { analyzeAndOrganizeTransfer } from './transfer.analyze.service.js';
 import * as cloudRepo from '../cloud/cloud.repository.js';
 import { requireQuarkAdapter, ensureDirPath, adapterForAccount } from '../cloud/cloud.service.js';
 import { getCloudProviderMeta } from '../../adapters/cloud/index.js';
@@ -26,6 +27,13 @@ function resolveTargetPath(input) {
   const configured = String(input || getSetting('quark.targetPath') || DEFAULT_TARGET_PATH).trim();
   const normalized = configured.startsWith('/') ? configured : `/${configured}`;
   return normalized.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || DEFAULT_TARGET_PATH;
+}
+
+/** 暂存目录：统一落在 /PanHub/_tmp 下，每个分享独立子目录避免串文件 */
+function resolveStagingPath({ shareId = '', dedupeKey = '' } = {}) {
+  const root = resolveTargetPath(getSetting('transfer.tempPath') || '/PanHub/_tmp');
+  const suffix = String(dedupeKey || shareId || 'share').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12) || 'share';
+  return `${root}/${suffix}`;
 }
 
 /**
@@ -92,11 +100,14 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
       continue;
     }
 
+    const stagingPath = resolveStagingPath({ shareId, dedupeKey });
     const transfer = repo.createTransfer({
       resourceId: resource?.id || null,
       cloudAccountId: cloudAccountIdOrNull(cloudType, item.cloudAccountId),
       mediaItemId: mediaItemId || null,
       targetPath: resolvedTargetPath,
+      stagingPath,
+      finalPath: resolvedTargetPath,
       shareUrl,
       shareId,
       sharePath,
@@ -114,8 +125,6 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
     type: 'transfer.run',
     payload: {
       transferIds: transfers.map((item) => item.id),
-      segments,
-      targetPath: resolvedTargetPath,
     },
     priority: 4,
     dedupeKey: `transfer.run:${transfers.map((item) => item.id).join('-')}`,
@@ -134,6 +143,7 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
       sharePath: item.sharePath,
       title: item.title,
       targetPath: resolvedTargetPath,
+      stagingPath: item.stagingPath,
     })),
     duplicates,
     rejected,
@@ -222,12 +232,6 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
     quotaTotal: account.quotaTotal,
   });
 
-  const resolvedPath = resolveTargetPath(targetPath);
-  const pathSegments = segments.length ? segments : resolvedPath.split('/').filter(Boolean);
-  ctx.update({ progress: 8, step: `准备目标目录 ${resolvedPath}` });
-  const target = await ensureDirPath(pathSegments, adapter);
-  ctx.log('info', `目标目录已就绪：${target.path}`, { fid: target.fid });
-
   const accountRecord = first?.cloudAccountId
     ? cloudRepo.getAccount(first.cloudAccountId)
     : cloudRepo.getAccountByProvider('quark');
@@ -238,6 +242,17 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
     const transferId = transferIds[index];
     const transfer = repo.getTransfer(transferId);
     if (!transfer) continue;
+
+    // 新流程：先落暂存目录；老任务（ingest.run / 历史队列）仍用 payload 里的目标路径
+    const stagingPath = transfer.stagingPath || resolveTargetPath(targetPath);
+    const pathSegments = transfer.stagingPath
+      ? String(transfer.stagingPath).split('/').filter(Boolean)
+      : segments.length
+        ? segments
+        : stagingPath.split('/').filter(Boolean);
+    ctx.update({ progress: 8, step: `准备暂存目录 ${stagingPath}` });
+    const target = await ensureDirPath(pathSegments, adapter);
+    ctx.log('info', `暂存目录已就绪：${target.path}`, { fid: target.fid });
 
     const baseProgress = 10 + (index / transferIds.length) * 85;
     const span = 85 / transferIds.length;
@@ -323,7 +338,7 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
       ctx.update({ progress: Math.round(baseProgress + span * 0.7), step: `[${index + 1}/${transferIds.length}] 读取转存结果` });
 
       const collected = await collectFilesForNames(adapter, target.fid, topFiles.map((item) => item.name), {
-        basePath: resolvedPath,
+        basePath: stagingPath,
         ctx,
       });
 
@@ -362,6 +377,22 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
         videoFiles: videoCount,
         bytes: totalBytes,
       });
+
+      // 两段式流程：暂存完成后识别影视并整理到正式目录
+      if (transfer.finalPath) {
+        ctx.update({
+          progress: Math.round(baseProgress + span * 0.85),
+          step: `[${index + 1}/${transferIds.length}] 识别并整理`,
+        });
+        try {
+          const analyzed = await analyzeAndOrganizeTransfer(ctx, transferId, adapter);
+          summary.organized = (summary.organized || 0) + (analyzed.moved || 0);
+          ctx.log('info', `识别整理完成：${analyzed.title || '未识别'}`, analyzed);
+        } catch (error) {
+          ctx.log('warn', `识别整理失败：${error.message}`, { transferId, code: error.code });
+          repo.updateTransfer(transferId, { error: `识别整理失败：${error.message}` });
+        }
+      }
     } catch (error) {
       summary.failed += 1;
       repo.updateTransfer(transferId, {
