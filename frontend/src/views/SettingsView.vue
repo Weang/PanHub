@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="系统设置" description="配置会持久化到数据库，容器重建不会丢失。带阶段标记的配置项在当前阶段尚未生效。">
+    <PageHeader title="系统设置" description="左侧按分组配置，修改后统一保存；配置会持久化到数据库，容器重建不会丢失。">
       <template #actions>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon>
@@ -17,107 +17,121 @@
     </div>
 
     <template v-else>
-      <div class="settings-grid">
-        <section v-for="group in groups" :key="group.key" class="ph-card">
-          <div class="ph-card-head">
-            <span class="ph-card-title">
-              <el-icon><component :is="group.icon" /></el-icon>
-              {{ group.label }}
-            </span>
-            <div class="ph-row" style="gap: 6px">
-              <el-button
-                v-if="group.key === 'metadata'"
-                size="small"
-                :loading="tmdbTesting"
-                @click="testTmdb"
-              >
-                测试 TMDB
-              </el-button>
-              <span v-if="group.stage" class="ph-chip warn">{{ group.stage }} 阶段</span>
+      <div class="settings-layout">
+        <aside class="settings-nav">
+          <button
+            v-for="nav in navGroups"
+            :key="nav.key"
+            type="button"
+            class="settings-nav-item"
+            :class="{ active: activeGroup === nav.key }"
+            @click="activeGroup = nav.key"
+          >
+            <el-icon><component :is="nav.icon" /></el-icon>
+            <span class="nav-text">{{ nav.label }}</span>
+            <span v-if="dirtyGroups.has(nav.key)" class="nav-dot" />
+          </button>
+        </aside>
+
+        <div class="settings-content">
+          <section v-if="activeGroup === 'backup'" class="ph-card">
+            <div class="ph-card-head">
+              <span class="ph-card-title"><el-icon><Files /></el-icon>数据与备份</span>
             </div>
-          </div>
-          <div class="ph-card-body">
-            <p v-if="group.description" class="ph-muted" style="font-size: 12.5px; margin: 0 0 12px; line-height: 1.65">
-              {{ group.description }}
-            </p>
-
-            <div v-for="item in group.items" :key="item.key" class="setting-row">
-              <div class="setting-label">
-                <div>{{ item.label }}</div>
-                <div v-if="item.description" class="ph-muted">{{ item.description }}</div>
-                <div class="ph-mono" style="font-size: 10.5px; color: var(--ph-text-3); margin-top: 2px">{{ item.key }}</div>
+            <div class="ph-card-body">
+              <div class="kv-list">
+                <div><span>数据目录</span><b class="ph-mono">{{ meta?.paths?.dataDir || '—' }}</b></div>
+                <div><span>日志目录</span><b class="ph-mono">{{ meta?.paths?.logsDir || '—' }}</b></div>
+                <div><span>备份目录</span><b class="ph-mono">{{ meta?.paths?.backupsDir || '—' }}</b></div>
+                <div><span>数据库大小</span><b>{{ formatBytes(meta?.paths?.dbSize) }}</b></div>
               </div>
+              <div class="hint-box">
+                所有数据都在数据目录内：<code>panhub.db</code>（SQLite）、<code>secrets.json</code>（本地加密密钥）、
+                <code>logs/</code>。备份时整目录复制即可；迁移到新机器时请一并带上 <code>secrets.json</code>，否则已保存的 API Key 无法解密。
+              </div>
+            </div>
+          </section>
 
-              <div class="setting-control">
-                <el-switch
-                  v-if="item.type === 'boolean'"
-                  :model-value="Boolean(draft[item.key])"
-                  @update:model-value="setValue(item.key, $event)"
-                />
-                <el-input-number
-                  v-else-if="item.type === 'number'"
-                  :model-value="Number(draft[item.key])"
-                  :min="item.min ?? 0"
-                  :max="item.max ?? 999999"
-                  :step="1"
-                  style="width: 150px"
-                  @update:model-value="setValue(item.key, $event)"
-                />
-                <el-select
-                  v-else-if="item.type === 'select'"
-                  :model-value="draft[item.key]"
-                  style="width: 150px"
-                  @update:model-value="setValue(item.key, $event)"
+          <section v-else-if="activeGroupObj" class="ph-card">
+            <div class="ph-card-head">
+              <span class="ph-card-title">
+                <el-icon><component :is="activeGroupObj.icon" /></el-icon>
+                {{ activeGroupObj.label }}
+              </span>
+              <div class="ph-row" style="gap: 6px">
+                <el-button
+                  v-if="activeGroup === 'metadata'"
+                  size="small"
+                  :loading="tmdbTesting"
+                  @click="testTmdb"
                 >
-                  <el-option v-for="option in item.options" :key="option" :label="option" :value="option" />
-                </el-select>
-                <el-input
-                  v-else-if="item.type === 'secret'"
-                  :model-value="draft[item.key]"
-                  type="password"
-                  show-password
-                  style="width: 100%"
-                  :placeholder="item.configured ? '已配置，留空表示不修改' : '尚未配置'"
-                  @update:model-value="setValue(item.key, $event)"
-                />
-                <el-input
-                  v-else
-                  :model-value="draft[item.key]"
-                  style="width: 100%"
-                  @update:model-value="setValue(item.key, $event)"
-                />
+                  测试 TMDB
+                </el-button>
+                <span v-if="activeGroupObj.stage" class="ph-chip warn">{{ activeGroupObj.stage }} 阶段</span>
               </div>
             </div>
-          </div>
-        </section>
+            <div class="ph-card-body">
+              <p v-if="activeGroupObj.description" class="ph-muted group-description">
+                {{ activeGroupObj.description }}
+              </p>
 
-        <section class="ph-card">
-          <div class="ph-card-head">
-            <span class="ph-card-title">
-              <el-icon><Files /></el-icon>
-              数据与备份
-            </span>
-          </div>
-          <div class="ph-card-body">
-            <div class="kv-list">
-              <div><span>数据目录</span><b class="ph-mono">{{ meta?.paths?.dataDir || '—' }}</b></div>
-              <div><span>日志目录</span><b class="ph-mono">{{ meta?.paths?.logsDir || '—' }}</b></div>
-              <div><span>备份目录</span><b class="ph-mono">{{ meta?.paths?.backupsDir || '—' }}</b></div>
-              <div><span>数据库大小</span><b>{{ formatBytes(meta?.paths?.dbSize) }}</b></div>
+              <div v-for="item in activeGroupObj.items" :key="item.key" class="setting-row">
+                <div class="setting-label">
+                  <div>{{ item.label }}</div>
+                  <div v-if="item.description" class="ph-muted">{{ item.description }}</div>
+                  <div class="ph-mono" style="font-size: 10.5px; color: var(--ph-text-3); margin-top: 2px">{{ item.key }}</div>
+                </div>
+
+                <div class="setting-control">
+                  <el-switch
+                    v-if="item.type === 'boolean'"
+                    :model-value="Boolean(draft[item.key])"
+                    @update:model-value="setValue(item.key, $event)"
+                  />
+                  <el-input-number
+                    v-else-if="item.type === 'number'"
+                    :model-value="Number(draft[item.key])"
+                    :min="item.min ?? 0"
+                    :max="item.max ?? 999999"
+                    :step="1"
+                    style="width: 150px"
+                    @update:model-value="setValue(item.key, $event)"
+                  />
+                  <el-select
+                    v-else-if="item.type === 'select'"
+                    :model-value="draft[item.key]"
+                    style="width: 150px"
+                    @update:model-value="setValue(item.key, $event)"
+                  >
+                    <el-option v-for="option in item.options" :key="option" :label="option" :value="option" />
+                  </el-select>
+                  <el-input
+                    v-else-if="item.type === 'secret'"
+                    :model-value="draft[item.key]"
+                    type="password"
+                    show-password
+                    style="width: 100%"
+                    :placeholder="item.configured ? '已配置，留空表示不修改' : '尚未配置'"
+                    @update:model-value="setValue(item.key, $event)"
+                  />
+                  <el-input
+                    v-else
+                    :model-value="draft[item.key]"
+                    style="width: 100%"
+                    @update:model-value="setValue(item.key, $event)"
+                  />
+                </div>
+              </div>
             </div>
-            <div class="hint-box">
-              所有数据都在数据目录内：<code>panhub.db</code>（SQLite）、<code>secrets.json</code>（本地加密密钥）、
-              <code>logs/</code>。备份时整目录复制即可；迁移到新机器时请一并带上 <code>secrets.json</code>，否则已保存的 API Key 无法解密。
-            </div>
-          </div>
-        </section>
+          </section>
+        </div>
       </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
   Cloudy,
@@ -180,6 +194,24 @@ const groups = computed(() => {
   return [...map.values()];
 });
 
+const activeGroup = ref('sync');
+const navGroups = computed(() => [
+  ...groups.value,
+  { key: 'backup', label: '数据与备份', icon: Files },
+]);
+const activeGroupObj = computed(() => groups.value.find((group) => group.key === activeGroup.value) || null);
+
+watch(
+  groups,
+  (list) => {
+    if (activeGroup.value === 'backup') return;
+    if (!list.some((group) => group.key === activeGroup.value)) {
+      activeGroup.value = list[0]?.key || 'backup';
+    }
+  },
+  { immediate: true },
+);
+
 const tmdbTesting = ref(false);
 
 async function testTmdb() {
@@ -202,6 +234,15 @@ const dirtyKeys = computed(() =>
     return true;
   }),
 );
+
+const dirtyGroups = computed(() => {
+  const keys = new Set(dirtyKeys.value);
+  const result = new Set();
+  for (const item of settings.value) {
+    if (keys.has(item.key)) result.add(item.group);
+  }
+  return result;
+});
 
 function setValue(key, value) {
   draft[key] = value;
@@ -249,16 +290,44 @@ onMounted(load);
 </script>
 
 <style scoped>
-.settings-grid {
-  columns: 3;
-  column-gap: 14px;
+.settings-layout {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
 }
-.settings-grid > section {
-  break-inside: avoid;
-  margin-bottom: 14px;
-  display: inline-block;
+.settings-nav {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--ph-border);
+  border-radius: 12px;
+  background: var(--ph-panel);
+  box-shadow: var(--ph-shadow-sm);
+}
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ph-text-2);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
 }
+.settings-nav-item:hover { background: var(--ph-panel-2); }
+.settings-nav-item.active { background: var(--ph-accent-soft); color: var(--ph-accent); font-weight: 600; }
+.nav-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ph-accent); flex: none; }
+.settings-content { min-width: 0; }
+.group-description { font-size: 12.5px; margin: 0 0 12px; line-height: 1.65; }
 .setting-row {
   display: flex;
   align-items: center;
@@ -322,14 +391,19 @@ onMounted(load);
   border-radius: 4px;
   font-size: 11px;
 }
-@media (max-width: 1280px) {
-  .settings-grid {
-    columns: 2;
-  }
-}
 @media (max-width: 900px) {
-  .settings-grid {
-    columns: 1;
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+  .settings-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .settings-nav-item {
+    width: auto;
+    flex: none;
+    white-space: nowrap;
   }
   .setting-row {
     flex-direction: column;
