@@ -48,6 +48,7 @@ export function toPublic(server) {
     lastSyncAt: server.last_sync_at,
     syncEnabled: Boolean(server.sync_enabled),
     syncIntervalMinutes: server.sync_interval_minutes,
+    autoFollowOngoing: Boolean(server.auto_follow_ongoing),
     createdAt: server.created_at,
     updatedAt: server.updated_at,
     apiKeyMask: maskSecret(decryptSecret(server.api_key)),
@@ -83,6 +84,7 @@ export function createServer(payload = {}) {
   const baseUrl = str(payload.baseUrl, { field: '服务地址', required: true, max: 512 });
   const syncEnabled = payload.syncEnabled === true || payload.syncEnabled === 'true';
   const syncIntervalMinutes = int(payload.syncIntervalMinutes, { field: '自动同步间隔', min: 0, max: 60 * 24 * 30, fallback: 360 });
+  const autoFollowOngoing = payload.autoFollowOngoing === true || payload.autoFollowOngoing === 'true';
 
   // 两种认证方式：Emby/Jellyfin 用 API Key，飞牛影视用账号密码
   const credentials = readCredentials(type, payload, { requireAll: true });
@@ -101,6 +103,7 @@ export function createServer(payload = {}) {
     playHost: credentials.playHost,
     syncEnabled,
     syncIntervalMinutes,
+    autoFollowOngoing,
   });
 
   logger.info('已添加媒体服务器', { id: created.id, name, type });

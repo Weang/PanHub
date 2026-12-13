@@ -45,15 +45,16 @@ export function createServer({
   playHost,
   syncEnabled,
   syncIntervalMinutes,
+  autoFollowOngoing,
 }) {
   const timestamp = now();
   const info = getDb()
     .prepare(
       `INSERT INTO library_server
         (name, type, base_url, api_key, user_id, username, password, access_code, play_host,
-         sync_enabled, sync_interval_minutes, created_at, updated_at)
+         sync_enabled, sync_interval_minutes, auto_follow_ongoing, created_at, updated_at)
        VALUES (@name, @type, @baseUrl, @apiKeyEnc, @userId, @username, @passwordEnc, @accessCodeEnc, @playHost,
-         @syncEnabled, @syncIntervalMinutes, @createdAt, @updatedAt)`,
+         @syncEnabled, @syncIntervalMinutes, @autoFollowOngoing, @createdAt, @updatedAt)`,
     )
     .run({
       name,
@@ -67,6 +68,7 @@ export function createServer({
       playHost: playHost || null,
       syncEnabled: syncEnabled ? 1 : 0,
       syncIntervalMinutes: syncIntervalMinutes ?? 360,
+      autoFollowOngoing: autoFollowOngoing ? 1 : 0,
       createdAt: timestamp,
       updatedAt: timestamp,
     });
@@ -89,11 +91,13 @@ export function updateServer(id, patch) {
     enabled: 'enabled',
     syncEnabled: 'sync_enabled',
     syncIntervalMinutes: 'sync_interval_minutes',
+    autoFollowOngoing: 'auto_follow_ongoing',
   };
+  const booleanKeys = new Set(['syncEnabled', 'enabled', 'autoFollowOngoing']);
   for (const [key, column] of Object.entries(map)) {
     if (patch[key] !== undefined) {
       fields.push(`${column} = @${key}`);
-      params[key] = key === 'syncEnabled' || key === 'enabled' ? (patch[key] ? 1 : 0) : patch[key];
+      params[key] = booleanKeys.has(key) ? (patch[key] ? 1 : 0) : patch[key];
     }
   }
   if (!fields.length) return getServer(id);
@@ -244,4 +248,12 @@ export function touchLibrarySync(id, itemCount) {
   getDb()
     .prepare('UPDATE media_library SET last_sync_at = @at, item_count = @itemCount, updated_at = @at WHERE id = @id')
     .run({ id, at: now(), itemCount });
+}
+
+/** 开启了「自动追更连载中剧集」的媒体服务器 ID */
+export function listAutoFollowServerIds() {
+  return getDb()
+    .prepare('SELECT id FROM library_server WHERE auto_follow_ongoing = 1 AND enabled = 1')
+    .all()
+    .map((row) => row.id);
 }

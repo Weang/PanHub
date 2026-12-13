@@ -29,10 +29,13 @@ export const TASK_TYPE_LABELS = {
 // - transfer.*：已移除手动转存概念，自动入库在幕后完成
 // - resource.search / organize.*：功能已移除，仅保留占位兼容历史队列
 // - follow.supplement / follow.confirm：旧补集链路已被 oneshot 取代，追更确认在幕后执行
+// - library.scan / metadata.scan：媒体库扫描与元数据扫描在幕后执行，任务中心不再展示
+//   （不影响入库后通知扫描、同步后元数据扫描等业务链路，仅隐藏展示）
 export const HIDDEN_TASK_TYPES = [
   'transfer.run', 'transfer.create',
   'resource.search', 'organize.strm', 'organize.scan',
   'follow.supplement', 'follow.confirm',
+  'library.scan', 'metadata.scan',
 ];
 
 const EDITABLE_COLUMNS = {

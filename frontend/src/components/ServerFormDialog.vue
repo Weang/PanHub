@@ -77,6 +77,12 @@
         <el-input-number v-model="form.syncIntervalMinutes" :min="5" :max="43200" :step="30" style="width: 180px" />
         <span class="ph-muted" style="margin-left: 10px; font-size: 12.5px">建议 180–720 分钟</span>
       </el-form-item>
+      <el-form-item v-if="!isEdit" label="自动追更">
+        <div class="ph-row" style="width: 100%">
+          <el-switch v-model="form.autoFollowOngoing" />
+          <span class="ph-muted" style="font-size: 12.5px">同步完成后，自动为连载中的剧集开启追更</span>
+        </div>
+      </el-form-item>
     </el-form>
 
     <div v-if="testResult" class="test-result" :class="testResult.ok ? 'success' : 'error'">
@@ -148,6 +154,7 @@ const form = reactive({
   playHost: '',
   syncEnabled: false,
   syncIntervalMinutes: 360,
+  autoFollowOngoing: false,
 });
 
 const testing = ref(false);
@@ -186,6 +193,7 @@ function handleOpen() {
     playHost: '',
     syncEnabled: false,
     syncIntervalMinutes: 360,
+    autoFollowOngoing: false,
   };
   if (props.server) {
     Object.assign(form, base, {
@@ -275,6 +283,7 @@ async function handleSave() {
       syncEnabled: form.syncEnabled,
       syncIntervalMinutes: form.syncIntervalMinutes,
     };
+    if (!isEdit) payload.autoFollowOngoing = form.autoFollowOngoing;
     if (isPasswordAuth.value) {
       payload.username = form.username.trim();
       if (form.password) payload.password = form.password;

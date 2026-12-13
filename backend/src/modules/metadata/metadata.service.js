@@ -264,6 +264,46 @@ async function syncSeasons(db, adapter, item, tmdbId, detail, ctx) {
  * 元数据扫描任务主体
  * @param {{force?:boolean, ids?:number[]}} options
  */
+/**
+ * 添加媒体库时若勾选了「自动追更连载中的剧集」：元数据扫描完成后，
+ * 把连载中且尚无追更的剧集批量加入追更，然后清除标记（一次性行为，避免每次扫描都自动加）。
+ */
+async function autoFollowOngoingSeries(ctx, db) {
+  const libraryRepo = await import('../library/library.repository.js');
+  const serverIds = libraryRepo.listAutoFollowServerIds();
+  if (!serverIds.length) return;
+
+  const placeholders = serverIds.map(() => '?').join(',');
+  // 连载中：in_production=1 或 tmdb_status 为 Returning Series/In Production
+  const ongoing = db.prepare(
+    `SELECT DISTINCT mi.id, mi.title FROM media_item mi
+     JOIN media_item_source mis ON mis.media_item_id = mi.id AND mis.item_type = 'series'
+     JOIN media_library ml ON ml.server_id = mis.server_id
+     WHERE mi.type = 'series' AND ml.server_id IN (${placeholders})
+       AND (mi.in_production = 1 OR LOWER(COALESCE(mi.tmdb_status,'')) IN ('returning series','in production'))
+       AND NOT EXISTS (SELECT 1 FROM follow_rule fr WHERE fr.media_item_id = mi.id)`,
+  ).all(...serverIds);
+
+  if (!ongoing.length) {
+    for (const id of serverIds) libraryRepo.updateServer(id, { autoFollowOngoing: false });
+    return;
+  }
+
+  const { createRule } = await import('../follow/follow.service.js');
+  let created = 0;
+  for (const item of ongoing) {
+    ctx.throwIfCancelled();
+    try {
+      createRule({ mediaItemId: item.id });
+      created += 1;
+    } catch (error) {
+      ctx.log('warn', `自动追更「${item.title}」失败：${error.message}`);
+    }
+  }
+  for (const id of serverIds) libraryRepo.updateServer(id, { autoFollowOngoing: false });
+  ctx.log('info', `自动追更：已为 ${created} 部连载剧集开启追更`);
+}
+
 export async function runMetadataScan(ctx, { force = false, ids = null } = {}) {
   const { adapter, settings } = requireTmdb();
   const db = getDb();
@@ -305,6 +345,9 @@ export async function runMetadataScan(ctx, { force = false, ids = null } = {}) {
   ctx.update({ progress: 98, step: '重算完整度' });
   const seriesIds = mediaRepo.listSeriesIds();
   for (const id of seriesIds) mediaRepo.recomputeSeriesStats(db, id);
+
+  // 添加媒体库时勾选了「自动追更连载中的剧集」：元数据已就绪，此刻批量建追更（一次性，完成后清标记）
+  await autoFollowOngoingSeries(ctx, db);
 
   ctx.log('info', `元数据扫描完成：匹配 ${matched}，未匹配 ${unmatched}，失败 ${failed}，写入剧集 ${episodes}`);
   return {
