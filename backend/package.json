@@ -7,8 +7,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node src/index.js",
-    "dev": "node --watch src/index.js",
+    "start": "node src/launcher.js",
+    "dev": "node --watch src/launcher.js",
     "db:migrate": "node src/database/client.js",
     "test": "node --test test/*.test.js"
   },
