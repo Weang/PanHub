@@ -444,19 +444,25 @@ export async function pickWithVideoFiles(picked, ctx, previewFn = previewShareFi
  * 整理后清理暂存目录残留：删除本次转存未入库的文件（花絮/重复集/非目标集等）。
  * 删除走网盘回收站，失败只 warn 不影响整理结果。返回清理条数。
  */
-export async function cleanupTempLeftovers(adapter, tempFid, ctx) {
+export async function cleanupTempLeftovers(adapter, tempFid, ctx, keepFids = new Set()) {
   if (!tempFid) return 0;
+  // 夸克 move 是异步生效：刚 move 走的文件可能瞬时还留在暂存目录列表里。
+  // 必须排除本次已成功整理的文件 fid，否则会把正片当残留误删。
+  const isKept = (fid) => keepFids.has(String(fid));
   try {
     const listing = await adapter.listDir({ pdirFid: tempFid, pageSize: 200 });
-    const leftovers = (listing.items || []).map((item) => item.fid).filter(Boolean);
+    const leftovers = (listing.items || [])
+      .map((item) => item.fid)
+      .filter((fid) => fid && !isKept(fid));
     if (leftovers.length) {
       await adapter.remove({ fids: leftovers });
       if (ctx?.log) ctx.log('info', `已清理暂存目录 ${leftovers.length} 个未入库文件`, { tempFid });
     }
-    // 残留删完后暂存目录已空，删除目录本身（不再留下空的 _inbox/xxx 文件夹）
+    // 残留删完后暂存目录已空（排除已 move 的文件），删除目录本身
     try {
       const after = await adapter.listDir({ pdirFid: tempFid, pageSize: 200 });
-      if (!(after.items || []).length) {
+      const stillThere = (after.items || []).filter((item) => item.fid && !isKept(item.fid));
+      if (!stillThere.length) {
         await adapter.remove({ fids: [tempFid] });
         if (ctx?.log) ctx.log('info', '已删除空的暂存目录', { tempFid });
       }
@@ -497,6 +503,7 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
 
   let moved = 0;
   const failures = [];
+  const movedFids = new Set();
   for (let index = 0; index < plan.length; index += 1) {
     ctx.throwIfCancelled();
     const entry = plan[index];
@@ -507,6 +514,7 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
       }
       const toFid = await ensureTargetDir(entry.targetDir);
       await adapter.move({ fids: [entry.file.fid], toPdirFid: toFid });
+      movedFids.add(String(entry.file.fid));
       moved += 1;
       ctx.update({
         progress: 70 + Math.round(((index + 1) / plan.length) * 25),
@@ -519,8 +527,8 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
   }
 
   // 整理后清理暂存目录：删除本次转存残留的所有未入库文件（花絮/重复集/非目标集/失败文件）。
-  // 已成功 moved 的文件已被 move 出暂存目录，这里拿到的都是残留；删除走网盘回收站。
-  const cleanedTemp = moved > 0 ? await cleanupTempLeftovers(adapter, tempFid, ctx) : 0;
+  // 传入 movedFids 排除已成功整理的文件——夸克 move 异步生效时它们可能瞬时还在暂存列表里，绝不能误删。
+  const cleanedTemp = moved > 0 ? await cleanupTempLeftovers(adapter, tempFid, ctx, movedFids) : 0;
 
   return {
     moved,

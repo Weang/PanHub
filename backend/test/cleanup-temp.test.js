@@ -73,3 +73,18 @@ test('清理暂存：删目录本身失败不影响清理结果', async () => {
   const n = await cleanupTempLeftovers(adapter, 'temp-fid', ctx);
   assert.equal(n, 1, '残留删除成功即返回1，目录删除失败被内层吞掉');
 });
+
+test('清理暂存：已move的文件因网盘异步仍在列表里，也不得误删（关键防误删）', async () => {
+  // 模拟夸克 move 异步：正片 fid 还在暂存列表，但本次已成功整理
+  const adapter = fakeAdapter({ initial: ['正片fid', '花絮fid'] });
+  const n = await cleanupTempLeftovers(adapter, 'temp-fid', null, new Set(['正片fid']));
+  assert.equal(n, 1, '只清理花絮，正片不删');
+  assert.deepEqual(adapter.calls.remove, [['花絮fid'], ['temp-fid']], '正片不在删除列表，且目录可被删空壳');
+});
+
+test('清理暂存：只剩已move的文件时，删空目录但不删文件', async () => {
+  const adapter = fakeAdapter({ initial: ['正片fid'] });
+  const n = await cleanupTempLeftovers(adapter, 'temp-fid', null, new Set(['正片fid']));
+  assert.equal(n, 0);
+  assert.deepEqual(adapter.calls.remove, [['temp-fid']], '只删空目录壳，不动正片fid');
+});
