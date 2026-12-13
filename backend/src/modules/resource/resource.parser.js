@@ -178,6 +178,18 @@ export function parseEpisodeRange(text) {
     result.isSeasonPack = true;
   }
 
+  // 综艺按日期/期数持续更新：更至12.13 / 更1213期 / 更新至第10期 / MMDD期
+  // 这类是「已播出的累积合集」，不是零散单集——整季包标记为真，集号由转存后文件名解析。
+  const varietyUpdate =
+    /更(?:新)?至\s*\d{1,2}[.\-]\d{1,2}/.test(source) ||      // 更至12.13
+    /更\s*\d{3,4}\s*期/.test(source) ||                       // 更1213期
+    /更新至\s*第\s*\d{1,3}\s*期/.test(source) ||              // 更新至第10期
+    /\d{3,4}\s*(?:第\s*)?\d{0,2}\s*期/.test(source);          // 1211第10期 / 1211期
+  if (varietyUpdate && result.isSeasonPack !== true) {
+    result.isSeasonPack = true;
+    if (result.episodeStart === null) result.episodeStart = 1;
+  }
+
   // 全 N 集 / 全集 / 完结
   const fullSet = source.match(/(?:全|共)\s*(\d{1,4})\s*集/);
   if (fullSet) {
