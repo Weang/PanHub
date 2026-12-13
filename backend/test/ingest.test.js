@@ -225,3 +225,13 @@ test('整理：没有视频文件时明确返回原因，不产生空计划', as
   assert.equal(result.plan.length, 0);
   assert.match(result.reason, /没有视频文件/);
 });
+
+test('入库搜索上限：普通搜索 ×2，最高 500', async () => {
+  const { ingestSearchMax } = await import('../src/modules/ingest/ingest.service.js');
+  await h.api('/api/settings', { method: 'PUT', body: { values: { 'resource.maxResults': 120 } } });
+  assert.equal(ingestSearchMax(), 240);
+  await h.api('/api/settings', { method: 'PUT', body: { values: { 'resource.maxResults': 400 } } });
+  assert.equal(ingestSearchMax(), 500, '上限受 500 保护');
+  await h.api('/api/settings', { method: 'PUT', body: { values: { 'resource.maxResults': 20 } } });
+  assert.equal(ingestSearchMax(), 100, '下限不低于 100');
+});

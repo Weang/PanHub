@@ -77,6 +77,12 @@ export function ingestSettings() {
   };
 }
 
+/** 新剧入库搜索上限：普通搜索 ×2（受 500 保护），与补缺场景一致，扩大候选池取更优解 */
+export function ingestSearchMax() {
+  const normal = Number(getSetting('resource.maxResults')) || 200;
+  return Math.min(Math.max(Math.round(normal * 2), 100), 500);
+}
+
 function folderNameOf(title, year) {
   const safe = safeName(title, '未命名');
   return year ? `${safe} (${year})` : safe;
@@ -163,6 +169,7 @@ export async function previewIngest({ tmdbId, type = 'movie', keyword = null } =
     source: getSetting('pansou.defaultSources') || 'all',
     filters: {},
     save: false,
+    maxSave: ingestSearchMax(),
   });
   const picked = pickResource(result.items || [], {
     type: normalizedType,
@@ -558,6 +565,7 @@ export async function runIngest(ctx, {
       source: getSetting('pansou.defaultSources') || 'all',
       filters: {},
       save: true,
+      maxSave: ingestSearchMax(),
     });
     ctx.update({ progress: 22, step: `筛选候选资源（共 ${searched.items?.length || 0} 条）` });
 
