@@ -60,11 +60,13 @@ function yearFromTitle(title) {
  * 年份过滤：同名不同年的翻拍片是最常见的错配来源。
  * 标题里明确带了年份且与目标相差超过 1 年的直接排除；没带年份的保留（保守，不误杀）。
  */
-function matchesYear(item, year) {
+function matchesYear(item, year, type = 'movie') {
   if (!year) return true;
   const resourceYear = Number(item.year) || yearFromTitle(item.title);
   if (!resourceYear) return true;
-  return Math.abs(resourceYear - Number(year)) <= 1;
+  // 电影严格 ±1；剧集/综艺按季多年更新，TMDB 主条目是首播年，放宽到 ±8 年
+  const tolerance = type === 'series' ? 8 : 1;
+  return Math.abs(resourceYear - Number(year)) <= tolerance;
 }
 
 export function ingestSettings() {
@@ -100,7 +102,7 @@ export function pickResource(items = [], { type = 'movie', minResolution = '1080
     if (String(item.cloudType || '').toLowerCase() !== 'quark') return false;
     if (!item.shareUrl) return false;
     if (minResolution && resRank(item.resolution) < minRank) return false;
-    if (!matchesYear(item, year)) return false;
+    if (!matchesYear(item, year, type)) return false;
     return true;
   });
 

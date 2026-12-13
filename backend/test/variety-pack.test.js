@@ -35,3 +35,14 @@ test('剧集入库能从综艺更新资源中选出整季包', () => {
   assert.ok(picked.best, picked.reason);
   assert.match(picked.best.item.title, /更至12\.13/);
 });
+
+test('剧集年份按季放宽，电影仍严格±1', () => {
+  const base = { cloudType: 'quark', shareUrl: 'https://pan.quark.cn/s/x', resolution: '1080p', year: 2020 };
+  const seriesItem = { ...base, title: '某综艺 第五季 (2026) 更1213期', isSeasonPack: true };
+  const movieItem = { ...base, title: '某电影 (2020)', isSeasonPack: false };
+  // 剧集：TMDB 首播 2023，资源 2026（差3年）仍可用
+  assert.equal(pickResource([seriesItem], { type: 'series', minResolution: '1080p', year: 2023 }).total, 1);
+  // 电影：差3年排除，差1年可用
+  assert.equal(pickResource([movieItem], { type: 'movie', minResolution: '1080p', year: 2023 }).total, 0);
+  assert.equal(pickResource([movieItem], { type: 'movie', minResolution: '1080p', year: 2021 }).total, 1);
+});
