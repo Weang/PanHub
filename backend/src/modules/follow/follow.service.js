@@ -170,9 +170,8 @@ export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex 
   );
   const candidates = items
     .filter((item) => String(item.cloudType || '').toLowerCase() === 'quark' && item.shareUrl)
-    // 带日期标题的候选也要预览：既验证分享是否仍可用（失效分享会被标记 shareUnavailable），
-    // 也能用分享内文件名日期确认覆盖集。只跳过已用显式集号确认的候选以控制开销。
-    .filter((item) => item.episodeStart === null || item.episodeStart === undefined)
+    // 所有夸克候选都预览：既验证分享是否仍可用（失效分享标记 shareUnavailable，选优时排除），
+    // 也能用分享内文件名日期确认覆盖集。已用显式集号确认的候选同样要验证分享可用性。
     .sort((a, b) => Number(b.matchScore || 0) - Number(a.matchScore || 0))
     .slice(0, Math.min(Math.max(Number(maxPreview) || 50, 1), 80));
 
@@ -198,8 +197,10 @@ export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex 
       cache.set(cacheKey, share);
     }
 
-    // 分享已失效 / 审核中导致列不出文件：标记不可用，选优时排除，避免选中必然失败的转存
-    if (!share.files || !share.files.length) {
+    // 分享已失效 / 审核中导致列不出文件：标记不可用，选优时排除，避免选中必然失败的转存。
+    // 但用显式集号（SxxEyy）确认覆盖的候选不受影响——它们的覆盖判断不依赖分享文件列表。
+    const hasExplicitEpisode = item.episodeStart !== null && item.episodeStart !== undefined;
+    if ((!share.files || !share.files.length) && !hasExplicitEpisode) {
       item.shareUnavailable = true;
     }
 
