@@ -12,6 +12,8 @@ const {
   parseIssueFromFileName,
   buildIssueIndex,
   matchEpisodeByIssue,
+  parseHalfFromFileName,
+  disambiguateByHalf,
 } = await import('../src/utils/airDate.js');
 const { parseResourceTitle } = await import('../src/modules/resource/resource.parser.js');
 const { parseEpisodeFromFileName } = await import('../src/utils/fileNaming.js');
@@ -239,6 +241,64 @@ test('整理命名：显式 SxxEyy 与日期命中不会被期数映射覆盖', 
     '现在就出发 - S04E99.mkv', // 显式 SxxEyy 优先
     '现在就出发 - S04E13.mkv', // 日期命中优先（且恰好与期数一致）
   ]);
+});
+
+/* ---------------------------- 同日上下集消歧 ---------------------------- */
+
+const HALF_EPISODES = [
+  { seasonNumber: 1, episodeNumber: 2, airDate: '2020-11-13', title: '第1期上：很高兴遇到你' },
+  { seasonNumber: 1, episodeNumber: 3, airDate: '2020-11-13', title: '第1期下：很高兴遇到你' },
+  { seasonNumber: 3, episodeNumber: 1, airDate: '2023-03-03', title: '第1期上：我滴家在东北' },
+  { seasonNumber: 3, episodeNumber: 2, airDate: '2023-03-03', title: '第1期下：我滴家在东北' },
+];
+
+test('上/下标记解析：认独立上与下，不认会员版/先导片/嵌字词', () => {
+  assert.equal(parseHalfFromFileName('20201113.上.mkv'), '上');
+  assert.equal(parseHalfFromFileName('20201113.下.mkv'), '下');
+  assert.equal(parseHalfFromFileName('03.03上.mp4'), '上');
+  assert.equal(parseHalfFromFileName('03.03下.mp4'), '下');
+  assert.equal(parseHalfFromFileName('第7期上：泰国限定皮肤.mkv'), '上');
+  assert.equal(parseHalfFromFileName('20201113.会员版.mkv'), null);
+  assert.equal(parseHalfFromFileName('03.18会员.mp4'), null);
+  assert.equal(parseHalfFromFileName('先导片.mkv'), null);
+});
+
+test('同日上下集：日期+上/下+季号消歧，歧义时仍不猜', () => {
+  const index = buildAirDateIndex(HALF_EPISODES);
+  // 只有日期 → 同日两集歧义
+  assert.equal(matchEpisodeByAirDate(parseAirDateFromName('2020-11-13'), index).status, 'ambiguous');
+  // 上 → E2；下 → E3
+  assert.equal(matchEpisodeByAirDate(parseAirDateFromName('2020-11-13'), index, { half: '上' }).episode.episodeNumber, 2);
+  assert.equal(matchEpisodeByAirDate(parseAirDateFromName('2020-11-13'), index, { half: '下' }).episode.episodeNumber, 3);
+  // 纯月日(无年份) + 季号 + 上 → S3E1
+  const md = parseAirDateFromName('03.03', { yearHint: 2020 });
+  const hit = matchEpisodeByAirDate(md, index, { yearHint: 2020, seasonNumber: 3, half: '上' });
+  assert.equal(hit.status, 'matched');
+  assert.equal(hit.episode.seasonNumber, 3);
+  assert.equal(hit.episode.episodeNumber, 1);
+  // 上/下标记但候选里没有半期名（如先导片）时维持原候选，不误筛
+  const plain = [{ seasonNumber: 1, episodeNumber: 1, airDate: '2020-11-13', title: '先导片' }];
+  assert.equal(disambiguateByHalf(plain, '上').length, 1);
+});
+
+test('整理命名：同日上下集靠上/下标记拆分，纯月日+季号定位，不再整批跳过', () => {
+  const files = [
+    { name: '20201113.上.mkv', path: '/分享/哈哈哈哈哈/S1/20201113.上.mkv', sizeBytes: 100 },
+    { name: '20201113.下.mkv', path: '/分享/哈哈哈哈哈/S1/20201113.下.mkv', sizeBytes: 90 },
+    { name: '20201113.会员版.mkv', path: '/分享/哈哈哈哈哈/S1/20201113.会员版.mkv', sizeBytes: 80 },
+    { name: '03.03上.mp4', path: '/分享/哈哈哈哈哈/S3/03.03上.mp4', sizeBytes: 70 },
+    { name: '03.03下.mp4', path: '/分享/哈哈哈哈哈/S3/03.03下.mp4', sizeBytes: 60 },
+  ];
+  const result = buildOrganizePlan(files, { title: '哈哈哈哈哈', year: 2020, type: 'series', episodes: HALF_EPISODES });
+  assert.deepEqual(result.plan.map((e) => e.newName), [
+    '哈哈哈哈哈 - S01E02.mkv',
+    '哈哈哈哈哈 - S01E03.mkv',
+    '哈哈哈哈哈 - S03E01.mp4',
+    '哈哈哈哈哈 - S03E02.mp4',
+  ]);
+  assert.deepEqual(result.skipped.map((f) => f.name), ['20201113.会员版.mkv'], '无上下标记的会员版仍跳过不猜');
+  const d = result.decisions.find((x) => x.name === '20201113.上.mkv' && x.action === '日期+上下识别');
+  assert.ok(d, '应有日期+上下识别决策');
 });
 
 /* ---------------------------- 选优接入 ---------------------------- */

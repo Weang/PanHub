@@ -18,6 +18,7 @@ import {
 import {
   buildAirDateIndex, matchEpisodeByAirDate,
   parseIssueFromFileName, buildIssueIndex, matchEpisodeByIssue,
+  parseHalfFromFileName,
 } from '../../utils/airDate.js';
 import { Errors } from '../../utils/errors.js';
 import { logSearchResult } from '../../utils/searchLog.js';
@@ -372,34 +373,43 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
         continue;
       }
       let parsed = parseEpisodeFromFileName(file.name);
-      // 综艺常以播出日期命名；只有没有明确集号时才用 TMDB air_date 兜底
+      // 文件名没明示季号（如 001.mp4 / 第5集）时，从上层文件夹名推断季（S01/Season 01/第1季），
+      // 避免多季合集里各季的 001.mp4 都被当成 S01E01 而相互当作重复跳过。
+      // 季号推断提前：日期匹配要用它过滤跨季重名，期数映射要用它消歧。
+      // seasonHint 仅在「文件名 Sxx / 文件夹季号」确实存在时才有值；无线索时为 null，
+      // 避免把纯日期文件误过滤到默认的第1季（跨季合集里日期可能属于任意季）。
+      const folderSeason = inferSeasonFromPath(file.path || file.fullPath || '');
+      const seasonHint = parsed.seasonNumber ?? folderSeason;
+      let seasonNumber = seasonHint;
+      if (seasonNumber == null) {
+        seasonNumber = 1; // 既无文件名季也无文件夹季，仍按第1季（保持旧行为）
+      } else if (parsed.seasonNumber == null && folderSeason != null) {
+        note(file, '季号推断', `文件名未标季，从上层文件夹判定为第 ${folderSeason} 季`);
+      }
+      // 综艺常以播出日期命名；只有没有明确集号时才用 TMDB air_date 兜底。
+      // 同日常有「第N期上/下」两集（air_date 相同）→ 用文件名里的上/下标记 + 文件夹季号消歧。
       if (!parsed.episodeNumber && parsed.airDate && dateIndex) {
-        const match = matchEpisodeByAirDate(parsed.airDate, dateIndex, { yearHint: year });
+        const airLabel = parsed.airDate.iso || parsed.airDate.monthDay || '';
+        const half = parseHalfFromFileName(file.name);
+        const match = matchEpisodeByAirDate(parsed.airDate, dateIndex, {
+          yearHint: year,
+          seasonNumber: seasonHint,
+          half,
+        });
         if (match.status === 'matched') {
           parsed = {
             seasonNumber: match.episode.seasonNumber,
             episodeNumber: match.episode.episodeNumber,
             inferredSeason: false,
           };
+          seasonNumber = match.episode.seasonNumber;
+          if (half) note(file, '日期+上下识别', `${airLabel} ${half} → S${pad2(seasonNumber)}E${pad2(parsed.episodeNumber)}（同日上下集按集名消歧）`);
         } else {
           // ambiguous / none 一律跳过，绝不猜；交给 AI 兜底比对
           skipped.push(file);
           unresolvedVideos.push(file);
-          note(file, '跳过', `播出日期 ${parsed.airDate?.iso || ''} 对应的集不唯一或不在缺失清单，规则不猜集号（已交 AI 比对）`);
+          note(file, '跳过', `播出日期 ${parsed.airDate?.iso || ''}${half ? ` ${half}` : ''} 对应的集不唯一或不在缺失清单，规则不猜集号（已交 AI 比对）`);
           continue;
-        }
-      }
-      // 文件名没明示季号（如 001.mp4 / 第5集）时，从上层文件夹名推断季（S01/Season 01/第1季），
-      // 避免多季合集里各季的 001.mp4 都被当成 S01E01 而相互当作重复跳过。
-      // 季号推断提前，也供下面的期数映射消歧（每季都有「第N期上」，需靠季号定位唯一集）。
-      let seasonNumber = parsed.seasonNumber;
-      if (seasonNumber == null) {
-        const folderSeason = inferSeasonFromPath(file.path || file.fullPath || '');
-        if (folderSeason != null) {
-          seasonNumber = folderSeason;
-          note(file, '季号推断', `文件名未标季，从上层文件夹判定为第 ${folderSeason} 季`);
-        } else {
-          seasonNumber = 1; // 既无文件名季也无文件夹季，仍按第1季（保持旧行为）
         }
       }
       // 综艺期数：文件名含明确「第N期上/下」时，用 TMDB 集名索引（形如「第7期上：…」）定位季集。

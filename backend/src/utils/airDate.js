@@ -95,7 +95,7 @@ export function buildAirDateIndex(episodes = []) {
     if (seen.has(id)) continue;
     seen.add(id);
 
-    const entry = { seasonNumber, episodeNumber, airDate };
+    const entry = { seasonNumber, episodeNumber, airDate, title: String(episode?.title ?? episode?.name ?? '') };
     pushToMap(full, airDate, entry);
     pushToMap(monthDay, airDate.slice(5), entry);
   }
@@ -108,7 +108,7 @@ export function buildAirDateIndex(episodes = []) {
  *
  * @returns {{status:'matched'|'ambiguous'|'none', episode?:object, candidates:object[]}}
  */
-export function matchEpisodeByAirDate(parsed, index, { yearHint = null, seasonNumber = null } = {}) {
+export function matchEpisodeByAirDate(parsed, index, { yearHint = null, seasonNumber = null, half = null } = {}) {
   if (!parsed || !index) return { status: 'none', candidates: [] };
 
   let candidates = [];
@@ -123,10 +123,14 @@ export function matchEpisodeByAirDate(parsed, index, { yearHint = null, seasonNu
   }
 
   if (seasonNumber !== null && seasonNumber !== undefined) {
-    candidates = candidates.filter((entry) => entry.seasonNumber === Number(seasonNumber));
+    const bySeason = candidates.filter((entry) => entry.seasonNumber === Number(seasonNumber));
+    // 该季确有候选才用季过滤；否则保留全部，避免 seasonNumber 是猜测值时漏掉正确集
+    if (bySeason.length) candidates = bySeason;
   }
 
-  const unique = [...new Map(candidates.map((entry) => [`${entry.seasonNumber}:${entry.episodeNumber}`, entry])).values()];
+  let unique = [...new Map(candidates.map((entry) => [`${entry.seasonNumber}:${entry.episodeNumber}`, entry])).values()];
+  // 同日两集（第N期上/下 air_date 相同）按文件名里的上/下标记消歧
+  if (unique.length > 1 && half) unique = disambiguateByHalf(unique, half);
   if (unique.length === 1) return { status: 'matched', episode: unique[0], candidates: unique };
   if (unique.length > 1) return { status: 'ambiguous', candidates: unique };
   return { status: 'none', candidates: [] };
@@ -196,4 +200,43 @@ export function matchEpisodeByIssue(parsed, index, { seasonNumber = null } = {})
   if (unique.length === 1) return { status: 'matched', episode: unique[0], candidates: unique };
   if (unique.length > 1) return { status: 'ambiguous', candidates: unique };
   return { status: 'none', candidates: [] };
+}
+
+/* ---------------- 同日上下集：用「上/下」消歧 ---------------- */
+
+/**
+ * 从文件名解析「上/下」半期标记，用于同日两集（第N期上/第N期下 air_date 相同）消歧。
+ * 只认明确的独立「上 / 下」字（03.03上、20201113.下、第7期上），
+ * 不认嵌在词里的字（如「上班」「下集」中的字不作为标记——但「上集/下集」其实是标记，这里也认）。
+ * 文件名若同时含上和下，视为无标记（不猜）。
+ * @returns {'上'|'下'|null}
+ */
+export function parseHalfFromFileName(name) {
+  const stem = String(name || '').replace(/\.[^.]+$/, '');
+  const hasUp = /(?:^|[^\u4e00-\u9fa5])上(?:$|[^\u4e00-\u9fa5])|上(?:集|半|篇)/.test(stem)
+    || /第\s*\d+\s*期\s*上/.test(stem) || /[.\-_\s]上$/.test(stem);
+  const hasDown = /(?:^|[^\u4e00-\u9fa5])下(?:$|[^\u4e00-\u9fa5])|下(?:集|半|篇)/.test(stem)
+    || /第\s*\d+\s*期\s*下/.test(stem) || /[.\-_\s]下$/.test(stem);
+  if (hasUp && !hasDown) return '上';
+  if (hasDown && !hasUp) return '下';
+  return null;
+}
+
+/** 集名是否属于指定半期（第N期上/下；先导片/纯「第N集」无半期返回 null） */
+function titleHalf(title) {
+  const m = String(title || '').match(/第\s*\d+\s*期\s*([上下])/);
+  return m ? m[1] : null;
+}
+
+/**
+ * 用「上/下」标记从同日多集候选里挑出唯一一集。
+ * - 只对明确带半期标记的集名生效；无标记的集（先导片/占位集）不参与；
+ * - half 为 null 或无候选可筛时返回原候选（保持 ambiguous，交给上层跳过）。
+ * @returns {object[]} 过滤后的候选
+ */
+export function disambiguateByHalf(candidates = [], half = null) {
+  if (!half || candidates.length <= 1) return candidates;
+  const filtered = candidates.filter((entry) => titleHalf(entry.title) === half);
+  if (filtered.length) return filtered;
+  return candidates; // 候选里没有带该半期标记的（如都是先导片/占位），维持原样不误筛
 }
