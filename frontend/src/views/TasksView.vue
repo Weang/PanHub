@@ -13,24 +13,43 @@
       </template>
     </PageHeader>
 
-    <div class="ph-card pad" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-      <div class="status-tabs">
+    <div class="ph-card pad">
+      <div class="filter-row">
+        <div class="status-tabs">
+          <button
+            v-for="tab in statusTabs"
+            :key="tab.key"
+            type="button"
+            class="status-tab"
+            :class="{ 'is-active': status === tab.key }"
+            @click="switchStatus(tab.key)"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+        <div class="ph-spacer" />
+        <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
+      </div>
+      <div class="type-tabs">
         <button
-          v-for="tab in statusTabs"
-          :key="tab.key"
           type="button"
           class="status-tab"
-          :class="{ 'is-active': status === tab.key }"
-          @click="switchStatus(tab.key)"
+          :class="{ 'is-active': type === '' }"
+          @click="switchType('')"
         >
-          {{ tab.label }}
+          全部类型
+        </button>
+        <button
+          v-for="item in types"
+          :key="item.value"
+          type="button"
+          class="status-tab"
+          :class="{ 'is-active': type === item.value }"
+          @click="switchType(item.value)"
+        >
+          {{ item.label }}
         </button>
       </div>
-      <div class="ph-spacer" />
-      <el-select v-model="type" placeholder="任务类型" clearable style="width: 170px" @change="reload">
-        <el-option v-for="item in types" :key="item.value" :label="item.label" :value="item.value" />
-      </el-select>
-      <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
     </div>
 
     <div class="ph-card" style="margin-top: 14px">
@@ -98,9 +117,6 @@
       <template v-if="activeTask">
         <div class="ph-row wrap" style="gap: 8px">
           <TaskStatusTag :status="activeTask.status" />
-          <span class="ph-chip">{{ activeTask.id.slice(0, 8) }}</span>
-          <span class="ph-chip">尝试 {{ activeTask.attempts }}/{{ activeTask.maxAttempts }}</span>
-          <span v-if="activeTask.dedupeKey" class="ph-chip">{{ activeTask.dedupeKey }}</span>
         </div>
 
         <div style="margin: 16px 0 6px">
@@ -121,17 +137,6 @@
           <div><span>耗时</span><b>{{ duration(activeTask) }}</b></div>
         </div>
 
-        <div v-if="activeTask.payload" class="ph-divider" />
-        <div v-if="activeTask.payload">
-          <strong style="font-size: 13px">任务参数</strong>
-          <pre class="code-block">{{ JSON.stringify(activeTask.payload, null, 2) }}</pre>
-        </div>
-
-        <div v-if="activeTask.result" style="margin-top: 16px">
-          <strong style="font-size: 13px">执行结果</strong>
-          <pre class="code-block">{{ JSON.stringify(activeTask.result, null, 2) }}</pre>
-        </div>
-
         <div class="ph-divider" />
         <div class="ph-row" style="margin-bottom: 8px">
           <strong style="font-size: 13px">执行日志</strong>
@@ -141,7 +146,7 @@
         <div class="log-box">
           <div v-if="!logs.length" class="ph-muted" style="font-size: 12px">暂无日志</div>
           <div v-for="log in logs" :key="log.id" class="log-line" :class="log.level">
-            <span class="log-time">{{ log.created_at?.slice(11, 19) }}</span>
+            <span class="log-time">{{ formatLogTime(log.created_at) }}</span>
             <span class="log-msg">{{ log.message }}</span>
           </div>
         </div>
@@ -256,9 +261,19 @@ function switchStatus(key) {
   load();
 }
 
-function reload() {
+function switchType(value) {
+  type.value = value;
   page.value = 1;
   load();
+}
+
+/** 执行日志时间按本地时区显示 HH:mm:ss（后端存 UTC，直接 slice 会差 8 小时） */
+function formatLogTime(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 async function openDetail(row) {
@@ -356,6 +371,25 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.type-tabs {
+  display: flex;
+  gap: 2px;
+  margin-top: 10px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+  white-space: nowrap;
+  border-top: 1px solid var(--ph-border);
+  padding-top: 10px;
+}
+.type-tabs .status-tab {
+  flex: 0 0 auto;
+}
 .status-tabs {
   display: inline-flex;
   gap: 2px;
@@ -408,20 +442,6 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   line-height: 1.6;
   word-break: break-word;
-}
-.code-block {
-  margin: 8px 0 0;
-  padding: 12px;
-  border-radius: 9px;
-  background: var(--ph-panel-2);
-  border: 1px solid var(--ph-border);
-  font-family: var(--ph-mono);
-  font-size: 12.5px;
-  line-height: 1.6;
-  max-height: 240px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
 }
 .log-box {
   background: var(--ph-panel-2);
