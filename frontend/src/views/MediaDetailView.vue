@@ -290,6 +290,15 @@
 
     <el-drawer v-model="episodeDrawer" :title="drawerTitle" size="min(520px, 92vw)">
       <template v-if="activeEpisode">
+        <div class="drawer-cover">
+          <div class="drawer-cover-fallback">{{ episodeCode(activeEpisode.seasonNumber, activeEpisode.episodeNumber) }}</div>
+          <img
+            v-if="episodeCover(activeEpisode)"
+            :src="episodeCover(activeEpisode)"
+            :alt="activeEpisode.title || '剧照'"
+            @error="$event.target.style.display = 'none'"
+          />
+        </div>
         <div class="ph-row wrap" style="gap: 6px; margin-bottom: 12px">
           <span class="ph-chip accent">{{ episodeCode(activeEpisode.seasonNumber, activeEpisode.episodeNumber) }}</span>
           <span v-if="activeEpisode.airDate" class="ph-chip">播出 {{ activeEpisode.airDate.slice(0, 10) }}</span>
@@ -1471,6 +1480,36 @@ onBeforeUnmount(() => {
   background: var(--ph-panel-2);
 }
 .episode-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* 集详情抽屉顶部封面横幅 */
+.drawer-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ph-panel-2);
+  border: 1px solid var(--ph-border);
+  margin-bottom: 14px;
+}
+.drawer-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.drawer-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--ph-mono);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--ph-text-3);
+}
 .episode-tag {
   position: absolute;
   right: 6px;
