@@ -162,7 +162,7 @@ export function getMissingDateIndex(mediaItemId) {
  * 显式 SxxEyy 用集号，日期命名用 TMDB air_date；同日多集仍按歧义跳过。
  * 只读预览，不转存；单个分享失败不影响其它候选。
  */
-export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex = null, groups = [], maxPreview = 20 } = {}) {
+export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex = null, groups = [], maxPreview = 50 } = {}) {
   if (!episodeIndex || !Array.isArray(items) || !items.length || !groups.length) return items;
 
   const missingBySeason = new Map(
@@ -170,10 +170,11 @@ export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex 
   );
   const candidates = items
     .filter((item) => String(item.cloudType || '').toLowerCase() === 'quark' && item.shareUrl)
+    // 带日期标题的候选也要预览：既验证分享是否仍可用（失效分享会被标记 shareUnavailable），
+    // 也能用分享内文件名日期确认覆盖集。只跳过已用显式集号确认的候选以控制开销。
     .filter((item) => item.episodeStart === null || item.episodeStart === undefined)
-    .filter((item) => !(item.parsed?.airDate || item.airDate))
     .sort((a, b) => Number(b.matchScore || 0) - Number(a.matchScore || 0))
-    .slice(0, Math.min(Math.max(Number(maxPreview) || 20, 1), 50));
+    .slice(0, Math.min(Math.max(Number(maxPreview) || 50, 1), 80));
 
   const cache = new Map();
   for (const item of candidates) {
@@ -195,6 +196,11 @@ export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex 
         share = { files: [] };
       }
       cache.set(cacheKey, share);
+    }
+
+    // 分享已失效 / 审核中导致列不出文件：标记不可用，选优时排除，避免选中必然失败的转存
+    if (!share.files || !share.files.length) {
+      item.shareUnavailable = true;
     }
 
     const matched = new Map();
@@ -244,6 +250,7 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
     for (const item of items) {
       if (String(item.cloudType || '').toLowerCase() !== 'quark') continue;
       if (!item.id) continue; // 预览以外的场景必须来自资源库，便于去重与转存
+      if (item.shareUnavailable) continue; // 分享已失效/列不出文件，不能转存
       if (rule.allowCollection === false && item.isSeasonPack) continue;
       if (rule.minResolution && resRank(item.resolution) < resRank(rule.minResolution)) continue;
       if (repo.resourceAlreadyUsed(mediaItem.id, item.id)) continue;
