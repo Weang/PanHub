@@ -108,7 +108,7 @@ export async function identifyMedia({ titles = [], typeHint = 'series' } = {}) {
 }
 
 /** 识别已落到暂存目录的文件，整理后移动到正式目录 */
-export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter) {
+export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onlyEpisodes = null } = {}) {
   const transfer = repo.getTransfer(transferId);
   if (!transfer || !transfer.finalPath) return { skipped: true, reason: 'no_final_path' };
 
@@ -143,6 +143,7 @@ export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter) {
     type: identified.type,
     targetRoot: transfer.finalPath,
     episodes,
+    onlyEpisodes,
   });
 
   const failedNames = new Set((organized.failures || []).map((failure) => failure.name));

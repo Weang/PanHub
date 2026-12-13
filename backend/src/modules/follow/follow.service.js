@@ -784,12 +784,18 @@ export async function runSupplementOneshot(ctx) {
     })),
   });
 
+  // 只整理用户勾选的目标缺失集：整季包里的其它集留在暂存目录，不重复入库
+  const onlyEpisodes = new Set();
+  for (const group of groups) {
+    for (const number of group.numbers) onlyEpisodes.add(`${Number(group.seasonNumber)}:${Number(number)}`);
+  }
   let transferSummary = { completed: 0, failed: 0, files: 0 };
   if (transferResult.transfers.length) {
     // 同步执行转存+识别整理（runTransferTask 内部已包含 analyzeAndOrganizeTransfer）
     transferSummary = await runTransferTask(ctx, {
       transferIds: transferResult.transfers.map((item) => item.id),
       targetPath,
+      onlyEpisodes,
     });
   }
   ctx.throwIfCancelled();

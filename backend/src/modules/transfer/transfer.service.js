@@ -271,7 +271,7 @@ async function locateShareTarget(adapter, { shareId, stoken, sharePath }) {
 }
 
 /** 任务执行：转存 + 记录真实文件清单 */
-export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null } = {}) {
+export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null, onlyEpisodes = null } = {}) {
   if (!transferIds.length) throw Errors.badRequest('任务缺少 transferIds');
 
   // 按第一条转存记录的账号取适配器（同一批转存属于同一网盘），兼容历史空账号
@@ -451,7 +451,7 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
           step: `[${index + 1}/${transferIds.length}] 识别并整理`,
         });
         try {
-          const analyzed = await analyzeAndOrganizeTransfer(ctx, transferId, adapter);
+          const analyzed = await analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onlyEpisodes });
           summary.organized = (summary.organized || 0) + (analyzed.moved || 0);
           ctx.log('info', `识别整理完成：${analyzed.title || '未识别'}`, analyzed);
         } catch (error) {

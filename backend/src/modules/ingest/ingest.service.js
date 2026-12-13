@@ -293,7 +293,7 @@ export function listRuns(query = {}) {
 
 /* ---------------- 整理：重命名 + 移动到正式目录 ---------------- */
 
-export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
+export function buildOrganizePlan(files, { title, year, type, episodes = [], onlyEpisodes = null }) {
   const folder = folderNameOf(title, year);
   const plan = [];
   const skipped = [];
@@ -340,6 +340,11 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
       }
       const seasonNumber = parsed.seasonNumber ?? 1;
       const key = `${seasonNumber}:${parsed.episodeNumber}`;
+      // 补缺场景：只把目标缺失集整理进正式目录，已存在的集留在暂存目录（不重复入库）
+      if (onlyEpisodes && !onlyEpisodes.has(key)) {
+        skipped.push(file);
+        continue;
+      }
       const quality = qualityFromFileName(file.name);
       const nonFeature = isNonFeatureVersion(file.name);
       const entry = {
@@ -393,8 +398,8 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
   return { plan, skipped, folder, reason: null };
 }
 
-export async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot, episodes = [] }) {
-  const { plan, skipped, folder, reason } = buildOrganizePlan(files, { title, year, type, episodes });
+export async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot, episodes = [], onlyEpisodes = null }) {
+  const { plan, skipped, folder, reason } = buildOrganizePlan(files, { title, year, type, episodes, onlyEpisodes });
   if (reason) {
     return { moved: 0, skipped: files.length, folder, reason };
   }

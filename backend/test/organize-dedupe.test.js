@@ -110,3 +110,54 @@ test('同集全是花絮（无正片）：保留最优一个，不整集丢弃',
   assert.equal(result.plan[0].file.name, '20261211(幕后花絮) 4K.mkv', '全是衍生版时保留最优的一个');
   assert.equal(result.skipped.length, 1);
 });
+
+test('onlyEpisodes：整季包只整理目标缺失集，其余留在暂存', () => {
+  const files = [
+    { name: '20261211 第1期上.mp4', size: 800 },
+    { name: '20261212 第1期下.mp4', size: 810 },
+  ];
+  const episodes = [
+    { seasonNumber: 3, episodeNumber: 1, airDate: '2026-12-11' },
+    { seasonNumber: 3, episodeNumber: 2, airDate: '2026-12-12' },
+  ];
+  // 只补 E01
+  const result = buildOrganizePlan(files, {
+    title: '喜人奇妙夜', year: 2024, type: 'series', episodes,
+    onlyEpisodes: new Set(['3:1']),
+  });
+  assert.equal(result.plan.length, 1, '只整理目标缺失集');
+  assert.match(result.plan[0].newName, /S03E01\.mp4$/);
+  assert.equal(result.skipped.length, 1, '非目标集留在暂存');
+  assert.equal(result.skipped[0].name, '20261212 第1期下.mp4');
+});
+
+test('onlyEpisodes：多目标集都整理', () => {
+  const files = [
+    { name: '20261211 第1期上.mp4', size: 800 },
+    { name: '20261212 第1期下.mp4', size: 810 },
+  ];
+  const episodes = [
+    { seasonNumber: 3, episodeNumber: 1, airDate: '2026-12-11' },
+    { seasonNumber: 3, episodeNumber: 2, airDate: '2026-12-12' },
+  ];
+  const result = buildOrganizePlan(files, {
+    title: '喜人奇妙夜', year: 2024, type: 'series', episodes,
+    onlyEpisodes: new Set(['3:1', '3:2']),
+  });
+  assert.equal(result.plan.length, 2);
+  assert.equal(result.skipped.length, 0);
+});
+
+test('onlyEpisodes：显式集号 SxxEyy 也按目标过滤', () => {
+  const files = [
+    { name: '某剧 S02E05.mkv', size: 800 },
+    { name: '某剧 S02E06.mkv', size: 810 },
+  ];
+  const result = buildOrganizePlan(files, {
+    title: '某剧', year: 2024, type: 'series', episodes: [],
+    onlyEpisodes: new Set(['2:6']),
+  });
+  assert.equal(result.plan.length, 1);
+  assert.match(result.plan[0].newName, /S02E06\.mkv$/);
+  assert.equal(result.skipped[0].name, '某剧 S02E05.mkv');
+});
