@@ -53,7 +53,6 @@
     </div>
 
     <template #footer>
-      <span class="ph-muted" style="font-size: 12px">仅浏览，不会修改网盘文件</span>
       <el-button @click="$emit('update:modelValue', false)">关闭</el-button>
     </template>
   </el-dialog>
@@ -207,7 +206,7 @@ function changePage(next) {
 .fb-row.dir .fb-icon { color: var(--ph-accent); }
 .fb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-size { width: 90px; text-align: right; color: var(--ph-text-3); }
-.fb-time { width: 130px; text-align: right; color: var(--ph-text-3); font-size: 11.5px; }
+.fb-time { width: 130px; text-align: right; color: var(--ph-text-3); font-size: 12.5px; }
 .fb-arrow { color: var(--ph-text-3); }
 .fb-pager {
   display: flex;

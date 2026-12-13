@@ -309,7 +309,7 @@ async function handleSave() {
   gap: 12px;
 }
 .field-hint {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
   line-height: 1.6;
   margin-top: 4px;

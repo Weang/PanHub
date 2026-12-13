@@ -94,41 +94,28 @@
       <div class="ph-card-body">
         <div v-if="loading" class="ph-muted" style="padding: 16px 0">加载中…</div>
         <template v-else-if="rules.length">
-          <article v-for="rule in rules" :key="rule.id" class="rule-row">
-            <div class="rule-main">
-              <div class="rule-title">
-                {{ rule.mediaItem?.title || `剧集 #${rule.mediaItemId}` }}
-                <span v-if="rule.mediaItem?.year" class="ph-chip">{{ rule.mediaItem.year }}</span>
+          <div class="follow-grid">
+            <div v-for="rule in rules" :key="rule.id" class="follow-card">
+              <MediaPoster :item="posterOf(rule)" @click="openLocal(rule)" />
+              <div class="follow-status">
                 <el-tag :type="rule.enabled ? 'success' : 'info'" size="small" effect="dark">
                   {{ rule.enabled ? '已启用' : '已停用' }}
                 </el-tag>
+                <span class="ph-muted">缺 {{ rule.mediaItem?.missingEpisodes || 0 }} 集</span>
               </div>
-              <div class="rule-sub">
-                关键词：{{ rule.keyword || '自动使用剧名' }} ·
+              <div class="follow-meta">
                 {{ rule.minResolution ? `最低 ${rule.minResolution}` : '分辨率不限' }} ·
-                {{ rule.preferredCodec || '编码不限' }} ·
-                上次检查：{{ rule.lastCheckedAt ? fromNow(rule.lastCheckedAt) : '从未检查' }}
+                上次检查：{{ rule.lastCheckedAt ? fromNow(rule.lastCheckedAt) : '从未' }}
               </div>
-              <div class="rule-sub">
-                最近状态：<span :class="statusClass(rule.lastStatus)">{{ statusText(rule.lastStatus) }}</span>
-                <template v-if="rule.lastError"> · {{ rule.lastError }}</template>
-                <template v-if="rule.lastMatchedEpisode"> · 最近匹配 {{ rule.lastMatchedEpisode }}</template>
-              </div>
-            </div>
-            <div class="rule-side">
-              <span v-if="rule.mediaItem?.missingEpisodes" class="ph-chip danger">
-                缺 {{ rule.mediaItem.missingEpisodes }} 集
-              </span>
-              <span v-else class="ph-chip">无缺失</span>
-              <div class="rule-actions">
-                <el-button size="small" @click="openPreview(rule)">预览补集</el-button>
-                <el-button size="small" @click="openHistory(rule)">运行记录</el-button>
+              <div class="follow-actions">
+                <el-button size="small" @click="openPreview(rule)">预览</el-button>
+                <el-button size="small" @click="openHistory(rule)">记录</el-button>
                 <el-button size="small" @click="openEdit(rule)">编辑</el-button>
-                <el-button size="small" type="primary" plain :loading="runningId === rule.id" @click="runRule(rule)">立即运行</el-button>
+                <el-button size="small" type="primary" plain :loading="runningId === rule.id" @click="runRule(rule)">运行</el-button>
                 <el-button size="small" type="danger" plain @click="removeRule(rule)">删除</el-button>
               </div>
             </div>
-          </article>
+          </div>
         </template>
         <EmptyState
           v-else
@@ -234,6 +221,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   CircleCheck,
@@ -249,10 +237,12 @@ import {
 import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
+import MediaPoster from '../components/MediaPoster.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { fromNow } from '../utils/format.js';
 
+const router = useRouter();
 const loading = ref(true);
 const checking = ref(false);
 const saving = ref(false);
@@ -319,6 +309,24 @@ function statusClass(status) {
   if (status === 'failed') return 'danger';
   if (status === 'running' || status === 'confirming' || status === 'pending') return 'warn';
   return '';
+}
+
+/** 把规则里的剧集信息适配成影视库封面组件所需的形状 */
+function posterOf(rule) {
+  const mi = rule.mediaItem || {};
+  return {
+    id: rule.mediaItemId,
+    type: 'series',
+    title: mi.title || `剧集 #${rule.mediaItemId}`,
+    year: mi.year,
+    posterUrl: mi.posterUrl,
+    seasonCount: mi.seasonCount || 0,
+    episodeCount: mi.episodeCount || 0,
+    missingEpisodeCount: mi.missingEpisodes || 0,
+  };
+}
+function openLocal(rule) {
+  router.push(`/media/${rule.mediaItemId}`);
 }
 
 async function load() {
@@ -601,6 +609,50 @@ onBeforeUnmount(() => {
   .rule-actions {
     justify-content: flex-start;
   }
+}
+/* 追更剧集封面墙：与影视库同款 6 列海报 */
+.follow-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 1100px) { .follow-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .follow-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 800px) { .follow-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .follow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.follow-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.follow-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+.follow-status .el-tag {
+  height: 20px;
+  font-size: 12px;
+}
+.follow-meta {
+  font-size: 12px;
+  color: var(--ph-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.follow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.follow-actions .el-button {
+  margin: 0;
+  padding: 5px 8px;
+  font-size: 12px;
 }
 .pref-grid {
   display: grid;

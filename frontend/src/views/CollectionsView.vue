@@ -313,7 +313,7 @@ onMounted(load);
   right: 8px;
   background: var(--ph-danger);
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   border-radius: 6px;
   padding: 2px 7px;
 }
@@ -338,7 +338,7 @@ onMounted(load);
   white-space: nowrap;
 }
 .collection-sub {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: rgba(255, 255, 255, 0.82);
   margin-top: 3px;
 }

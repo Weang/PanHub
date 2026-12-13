@@ -504,7 +504,7 @@ onMounted(async () => {
 .mode-mark.res { background: linear-gradient(135deg, #a8671b, #ff9f3d); }
 .mode-text { display: flex; flex-direction: column; min-width: 0; }
 .mode-text b { font-size: 15px; font-weight: 700; }
-.mode-text small { margin-top: 2px; font-size: 11.5px; color: var(--ph-text-3); }
+.mode-text small { margin-top: 2px; font-size: 12.5px; color: var(--ph-text-3); }
 
 .notice-block,
 .hint-block { display: flex; gap: 12px; align-items: flex-start; font-size: 13px; }
@@ -537,7 +537,7 @@ onMounted(async () => {
 .cloud-tab.is-active { border-color: var(--ph-accent); background: var(--ph-accent-soft); color: var(--ph-accent); font-weight: 600; }
 .cloud-count {
   min-width: 18px; padding: 0 5px; border-radius: 999px;
-  background: var(--ph-panel-2); color: var(--ph-text-3); font-size: 11px; text-align: center;
+  background: var(--ph-panel-2); color: var(--ph-text-3); font-size: 12px; text-align: center;
 }
 .title-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1100px) { .title-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
@@ -557,11 +557,11 @@ onMounted(async () => {
 .title-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .title-cover-fallback { font-size: 18px; font-weight: 700; color: var(--ph-text-3); }
 .title-type {
-  position: absolute; top: 6px; left: 6px; font-size: 10px;
+  position: absolute; top: 6px; left: 6px; font-size: 12.5px;
   border-radius: 4px; padding: 1px 6px; background: rgba(0,0,0,.6); color: #fff;
 }
 .title-local {
-  position: absolute; bottom: 6px; left: 6px; right: 6px; font-size: 10px;
+  position: absolute; bottom: 6px; left: 6px; right: 6px; font-size: 12.5px;
   text-align: center; border-radius: 4px; padding: 2px 0; color: #fff;
 }
 .title-local.ok { background: var(--ph-success, #2e7d32); }
@@ -569,7 +569,7 @@ onMounted(async () => {
 .title-local.none { background: rgba(0,0,0,.55); }
 .title-meta { padding: 8px 10px 10px; }
 .title-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.title-sub { font-size: 11px; color: var(--ph-text-3); margin-top: 3px; }
+.title-sub { font-size: 12px; color: var(--ph-text-3); margin-top: 3px; }
 
 .res-row {
   display: flex; align-items: center; gap: 14px;

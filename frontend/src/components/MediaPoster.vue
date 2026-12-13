@@ -93,7 +93,7 @@ const initials = computed(() => {
   border-radius: 5px;
   background: rgba(10, 14, 22, 0.72);
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -128,7 +128,7 @@ const initials = computed(() => {
 }
 .poster-sub {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: rgba(255, 255, 255, 0.82);
   display: flex;
   align-items: center;

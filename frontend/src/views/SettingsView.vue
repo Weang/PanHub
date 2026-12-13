@@ -79,7 +79,7 @@
                 <div class="setting-label">
                   <div>{{ item.label }}</div>
                   <div v-if="item.description" class="ph-muted">{{ item.description }}</div>
-                  <div class="ph-mono" style="font-size: 10.5px; color: var(--ph-text-3); margin-top: 2px">{{ item.key }}</div>
+                  <div class="ph-mono" style="font-size: 12px; color: var(--ph-text-3); margin-top: 2px">{{ item.key }}</div>
                 </div>
 
                 <div class="setting-control">
@@ -344,7 +344,7 @@ onMounted(load);
   min-width: 0;
 }
 .setting-label .ph-muted {
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.55;
   margin-top: 2px;
 }
@@ -389,7 +389,7 @@ onMounted(load);
   background: var(--ph-panel-3);
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 12px;
 }
 @media (max-width: 900px) {
   .settings-layout {

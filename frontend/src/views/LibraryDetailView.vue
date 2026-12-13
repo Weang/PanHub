@@ -110,7 +110,7 @@
             <el-table-column label="名称" min-width="180">
               <template #default="{ row }">
                 <div style="font-weight: 600">{{ row.name }}</div>
-                <div class="ph-muted ph-mono" style="font-size: 11px">{{ row.externalId }}</div>
+                <div class="ph-muted ph-mono" style="font-size: 12px">{{ row.externalId }}</div>
               </template>
             </el-table-column>
             <el-table-column label="类型" width="110">
@@ -236,7 +236,7 @@ watch(() => route.params.id, load);
   border-bottom: 1px dashed var(--ph-border);
 }
 .info-list dt {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
 }
 .info-list dd {

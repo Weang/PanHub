@@ -50,7 +50,7 @@
             </div>
             <div class="ph-row" style="gap: 6px">
               <span class="ph-dot" :class="server.status" />
-              <span class="ph-muted" style="font-size: 11.5px">{{ statusLabel(server.status) }}</span>
+              <span class="ph-muted" style="font-size: 12.5px">{{ statusLabel(server.status) }}</span>
             </div>
           </div>
 
@@ -162,7 +162,7 @@
                   <span style="font-weight: 600">{{ row.name }}</span>
                   <span v-if="!row.supported" class="ph-chip">非影视库</span>
                 </div>
-                <div class="ph-muted" style="font-size: 11.5px">{{ row.serverName }} · {{ row.serverType }}</div>
+                <div class="ph-muted" style="font-size: 12.5px">{{ row.serverName }} · {{ row.serverType }}</div>
               </template>
             </el-table-column>
             <el-table-column label="类型" width="110">

@@ -209,7 +209,7 @@ onMounted(async () => {
   white-space: nowrap;
 }
 .missing-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: rgba(255, 255, 255, 0.82);
   margin-top: 3px;
   overflow: hidden;
@@ -227,7 +227,7 @@ onMounted(async () => {
   margin-top: 8px;
 }
 .tmdb-link {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-accent);
   text-decoration: none;
 }

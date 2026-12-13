@@ -10,7 +10,7 @@
     <section class="ph-card" style="margin-bottom: 14px">
       <div class="ph-card-head">
         <span class="ph-card-title"><el-icon><Cloudy /></el-icon> 网盘账号</span>
-        <span class="ph-muted" style="font-size: 11.5px">
+        <span class="ph-muted" style="font-size: 12.5px">
           共 {{ accounts.length }} 个账号 · 同一网盘可添加多个
         </span>
       </div>
@@ -303,7 +303,7 @@
         <div><b class="danger-text">{{ transferStats.failed }}</b><span>失败</span></div>
         <div><b>{{ transferStats.active }}</b><span>进行中</span></div>
       </div>
-      <div class="ph-muted" style="font-size: 11.5px; margin-top: 10px">
+      <div class="ph-muted" style="font-size: 12.5px; margin-top: 10px">
         已转存 {{ formatBytes(transferStats.totalBytes) }}
       </div>
     </section>
@@ -1071,7 +1071,7 @@ onMounted(async () => {
   flex-wrap: wrap;
 }
 .account-sub {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
   display: flex;
   align-items: center;
@@ -1091,7 +1091,7 @@ onMounted(async () => {
   margin-top: 10px;
   padding-top: 9px;
   border-top: 1px dashed var(--ph-border);
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 .path-item {
   display: flex;
@@ -1110,7 +1110,7 @@ onMounted(async () => {
 }
 .account-warn {
   margin-top: 8px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-warn);
 }
 .provider-pick {
@@ -1152,7 +1152,7 @@ onMounted(async () => {
   font-weight: 600;
 }
 .pick-desc {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
   margin-top: 3px;
   line-height: 1.6;
@@ -1177,7 +1177,7 @@ onMounted(async () => {
   margin-bottom: 5px;
 }
 .form-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ph-text-3);
   margin-top: 5px;
   line-height: 1.6;
@@ -1251,7 +1251,7 @@ onMounted(async () => {
   font-size: 12px;
 }
 .picker-empty {
-  font-size: 11.5px;
+  font-size: 12.5px;
   padding: 6px 0;
 }
 .picker-list {
@@ -1298,7 +1298,7 @@ onMounted(async () => {
   margin-top: 9px;
   padding-top: 8px;
   border-top: 1px dashed var(--ph-border);
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
 }
 .picker-current code {
@@ -1345,7 +1345,7 @@ onMounted(async () => {
 }
 .provider-note {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.65;
   color: var(--ph-text-3);
 }
@@ -1429,7 +1429,7 @@ onMounted(async () => {
 }
 .quota-text {
   margin-top: 6px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
 }
 .mini-grid {
@@ -1447,7 +1447,7 @@ onMounted(async () => {
   font-variant-numeric: tabular-nums;
 }
 .mini-grid span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ph-text-3);
 }
 .danger-text {
@@ -1465,7 +1465,7 @@ onMounted(async () => {
   color: var(--ph-accent);
 }
 .cell-sub {
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1485,7 +1485,7 @@ onMounted(async () => {
 }
 .detail-line code {
   font-family: var(--ph-mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   word-break: break-all;
 }
 .detail-title {
@@ -1520,7 +1520,7 @@ onMounted(async () => {
   white-space: nowrap;
 }
 .file-path {
-  font-size: 10.5px;
+  font-size: 12px;
   font-family: var(--ph-mono);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1528,7 +1528,7 @@ onMounted(async () => {
 }
 .file-size {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ph-text-3);
 }
 .qr-entry {

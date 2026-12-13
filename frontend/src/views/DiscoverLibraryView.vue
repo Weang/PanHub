@@ -630,7 +630,7 @@ onMounted(async () => {
 }
 .error-block p {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
 }
 /* 榜单海报墙：桌面一行 6 个 */
@@ -679,7 +679,7 @@ onMounted(async () => {
   position: absolute;
   top: 7px;
   left: 7px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: #fff;
   background: rgba(0, 0, 0, 0.62);
@@ -690,7 +690,7 @@ onMounted(async () => {
   position: absolute;
   top: 7px;
   right: 7px;
-  font-size: 10px;
+  font-size: 12.5px;
   border-radius: 4px;
   padding: 1px 6px;
   color: #fff;
@@ -722,7 +722,7 @@ onMounted(async () => {
   white-space: nowrap;
 }
 .feed-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: rgba(255, 255, 255, 0.82);
   margin-top: 2px;
 }

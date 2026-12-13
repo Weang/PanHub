@@ -38,7 +38,7 @@
         <el-table-column label="任务" min-width="200">
           <template #default="{ row }">
             <div style="font-weight: 600">{{ row.typeLabel }}</div>
-            <div class="ph-muted" style="font-size: 11.5px">{{ row.currentStep || '—' }}</div>
+            <div class="ph-muted" style="font-size: 12.5px">{{ row.currentStep || '—' }}</div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -136,7 +136,7 @@
         <div class="ph-row" style="margin-bottom: 8px">
           <strong style="font-size: 13px">执行日志</strong>
           <span class="ph-spacer" />
-          <span class="ph-muted" style="font-size: 11.5px">实时更新</span>
+          <span class="ph-muted" style="font-size: 12.5px">实时更新</span>
         </div>
         <div class="log-box">
           <div v-if="!logs.length" class="ph-muted" style="font-size: 12px">暂无日志</div>
@@ -416,7 +416,7 @@ onBeforeUnmount(() => {
   background: var(--ph-panel-2);
   border: 1px solid var(--ph-border);
   font-family: var(--ph-mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.6;
   max-height: 240px;
   overflow: auto;
@@ -431,7 +431,7 @@ onBeforeUnmount(() => {
   max-height: 280px;
   overflow: auto;
   font-family: var(--ph-mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.7;
 }
 .log-line {

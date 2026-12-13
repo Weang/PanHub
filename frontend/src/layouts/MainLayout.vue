@@ -34,6 +34,15 @@
           <span>影视库</span>
         </router-link>
         <router-link
+          to="/missing"
+          class="ph-nav-item"
+          :class="{ 'is-active': route.path === '/missing' }"
+          @click="sidebarOpen = false"
+        >
+          <el-icon><Warning /></el-icon>
+          <span>缺失媒体</span>
+        </router-link>
+        <router-link
           to="/online"
           class="ph-nav-item"
           :class="{ 'is-active': route.path === '/online' }"
@@ -51,15 +60,6 @@
           <el-icon><Search /></el-icon>
           <span>搜索</span>
         </router-link>
-        <router-link
-          to="/missing"
-          class="ph-nav-item"
-          :class="{ 'is-active': route.path === '/missing' }"
-          @click="sidebarOpen = false"
-        >
-          <el-icon><Warning /></el-icon>
-          <span>缺失媒体</span>
-        </router-link>
 
         <div class="ph-nav-group">其他</div>
         <router-link
@@ -72,7 +72,7 @@
         >
           <el-icon><component :is="item.icon" /></el-icon>
           <span>{{ item.label }}</span>
-          <span v-if="item.stage" class="ph-chip" style="margin-left: auto; height: 18px; font-size: 10px">
+          <span v-if="item.stage" class="ph-chip" style="margin-left: auto; height: 18px; font-size: 12.5px">
             {{ item.stage }}
           </span>
         </router-link>

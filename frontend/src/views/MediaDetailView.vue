@@ -316,7 +316,7 @@
             <span class="ph-chip">{{ file.videoCodec || '编码未知' }}</span>
             <span class="ph-chip">{{ formatBytes(file.sizeBytes) }}</span>
           </div>
-          <div class="ph-mono" style="margin-top: 6px; font-size: 11.5px; color: var(--ph-text-3); word-break: break-all">
+          <div class="ph-mono" style="margin-top: 6px; font-size: 12.5px; color: var(--ph-text-3); word-break: break-all">
             {{ file.path || '服务器未返回路径' }}
           </div>
         </div>
@@ -355,7 +355,7 @@
         <el-checkbox v-model="form.downloadToLocal" :disabled="!localDir">
           下载到本地媒体目录
         </el-checkbox>
-        <div class="ph-muted" style="font-size: 11.5px; margin-top: 6px">
+        <div class="ph-muted" style="font-size: 12.5px; margin-top: 6px">
           <template v-if="localDir">下载到 <code>{{ localDir }}</code>，完成后删除网盘上对应的文件。</template>
           <template v-else>尚未配置本地目录，请在「系统设置 → 添加入库」中填写电影/电视剧目录。</template>
         </div>
@@ -960,7 +960,7 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
 }
 .hero-chip {
-  font-size: 11px;
+  font-size: 12px;
   padding: 2px 9px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.78);
@@ -1036,7 +1036,7 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   color: var(--ph-accent);
   text-decoration: none;
-  font-size: 11.5px;
+  font-size: 12.5px;
   transition: background 0.15s ease;
 }
 .hero-ext-link:hover {
@@ -1097,7 +1097,7 @@ onBeforeUnmount(() => {
   gap: 14px 20px;
 }
 .crew-job {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
   margin-bottom: 2px;
 }
@@ -1175,7 +1175,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .cast-role {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ph-text-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1218,7 +1218,7 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 6px;
   left: 6px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   color: #fff;
   background: rgba(0, 0, 0, 0.62);
@@ -1234,7 +1234,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .mini-year {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ph-text-3);
 }
 .body-side {
@@ -1317,12 +1317,12 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .season-count {
-  font-size: 10.5px;
+  font-size: 12px;
   font-family: var(--ph-mono);
   opacity: 0.8;
 }
 .season-missing {
-  font-size: 10px;
+  font-size: 12.5px;
   color: var(--ph-danger);
   background: var(--ph-danger-soft);
   border-radius: 4px;
@@ -1355,7 +1355,7 @@ onBeforeUnmount(() => {
   position: absolute;
   right: 6px;
   bottom: 6px;
-  font-size: 10px;
+  font-size: 12.5px;
   padding: 1px 5px;
   border-radius: 4px;
   color: #fff;
@@ -1370,7 +1370,7 @@ onBeforeUnmount(() => {
   left: 6px;
   bottom: 6px;
   font-family: var(--ph-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   color: #fff;
   background: rgba(0, 0, 0, 0.68);
@@ -1483,7 +1483,7 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .provider-hint {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
   margin-top: 3px;
   line-height: 1.6;
@@ -1514,7 +1514,7 @@ onBeforeUnmount(() => {
 }
 .pick-failed p {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-text-3);
 }
 .flow-note {
@@ -1532,6 +1532,6 @@ onBeforeUnmount(() => {
   background: var(--ph-panel-2);
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 12px;
 }
 </style>

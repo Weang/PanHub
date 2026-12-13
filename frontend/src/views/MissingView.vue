@@ -578,7 +578,7 @@ onBeforeUnmount(() => {
   right: 8px;
   background: var(--ph-danger);
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   border-radius: 6px;
   padding: 2px 7px;
@@ -596,7 +596,7 @@ onBeforeUnmount(() => {
 }
 .collection-missing-sub {
   margin-top: 3px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ph-text-3);
 }
 .load-more {

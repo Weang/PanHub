@@ -486,7 +486,7 @@ onBeforeUnmount(() => {
   bottom: 3px;
   left: 3px;
   right: 3px;
-  font-size: 9.5px;
+  font-size: 12px;
   text-align: center;
   border-radius: 4px;
   padding: 1px 0;
@@ -517,7 +517,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .watch-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ph-text-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -540,13 +540,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ph-text-3);
   margin-top: auto;
 }
 .watch-foot .ph-chip {
   height: 16px;
-  font-size: 9.5px;
+  font-size: 12px;
   padding: 0 5px;
 }
 .missing-mini {
@@ -565,7 +565,7 @@ onBeforeUnmount(() => {
 }
 .missing-mini .code {
   font-family: var(--ph-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ph-danger);
   flex: none;
@@ -580,13 +580,13 @@ onBeforeUnmount(() => {
   transition: color 0.15s ease;
 }
 .mini-sub {
-  font-size: 11.5px;
+  font-size: 12.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .mini-date {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ph-text-3);
   flex: none;
 }
@@ -630,7 +630,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
   margin-top: 8px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ph-accent);
 }
 .cloud-head {
@@ -662,13 +662,13 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .cloud-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ph-text-3);
   margin-top: 1px;
 }
 .cloud-status {
   flex: none;
-  font-size: 10px;
+  font-size: 12.5px;
   padding: 2px 7px;
   border-radius: 20px;
   background: var(--ph-panel-3);
@@ -687,11 +687,11 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   margin-top: 6px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ph-text-3);
 }
 .cloud-noquota {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ph-text-3);
 }
 @media (max-width: 1100px) {

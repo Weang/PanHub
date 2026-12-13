@@ -320,7 +320,7 @@ watch(() => route.params.id, load);
   margin-bottom: 10px;
 }
 .hero-chip {
-  font-size: 11px;
+  font-size: 12px;
   padding: 2px 9px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.78);
@@ -478,7 +478,7 @@ watch(() => route.params.id, load);
   position: absolute;
   top: 6px;
   left: 6px;
-  font-size: 10.5px;
+  font-size: 12px;
   border-radius: 5px;
   padding: 1px 6px;
   color: #fff;
@@ -503,7 +503,7 @@ watch(() => route.params.id, load);
   white-space: nowrap;
 }
 .member-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ph-text-3);
   margin-top: 3px;
 }
