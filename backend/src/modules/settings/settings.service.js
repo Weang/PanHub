@@ -56,6 +56,12 @@ export const SETTING_DEFS = [
   { key: 'preference.hdr', group: 'preference', type: 'boolean', default: false, label: '偏好 HDR', description: '标题含 HDR / HDR10 的资源优先' },
   { key: 'preference.highFps', group: 'preference', type: 'boolean', default: false, label: '偏好高帧率', description: '标题含 60fps / 120fps 的资源优先' },
   { key: 'preference.highBitrate', group: 'preference', type: 'boolean', default: false, label: '偏好高码率', description: '标题含高码率/Remux/Bluray，或体积 ≥8GB 的资源优先' },
+  // AI 季集映射兜底：仅当规则无法识别文件季集时调用，任何 OpenAI 兼容服务均可
+  { key: 'ai.enabled', group: 'ai', type: 'boolean', default: false, label: '启用 AI 识别兜底', description: '规则无法识别文件季集时，用 AI 比对 TMDB 季集数据给出映射。开启后文件名会发送给模型服务商' },
+  { key: 'ai.baseUrl', group: 'ai', type: 'string', default: 'https://api.kilo.ai/api/gateway', label: 'AI 模型 Base URL', description: 'OpenAI 兼容网关地址（不含 /chat/completions）。默认 Kilo 公共免费池' },
+  { key: 'ai.modelId', group: 'ai', type: 'string', default: 'nvidia/nemotron-3-ultra-550b-a55b:free', label: 'AI 模型 ID', description: '如 nvidia/nemotron-3-ultra-550b-a55b:free' },
+  { key: 'ai.apiKey', group: 'ai', type: 'secret', default: '', label: 'AI API Key', description: '可选：Kilo 公共免费池无需填写；自带模型按需填写' },
+  { key: 'ai.timeoutMs', group: 'ai', type: 'number', default: 30000, min: 5000, max: 120000, label: 'AI 请求超时（毫秒）', description: '超时后自动降级为规则结果，不影响主流程' },
 ];
 
 const DEF_MAP = new Map(SETTING_DEFS.map((def) => [def.key, def]));
