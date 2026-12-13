@@ -414,9 +414,21 @@ export async function cleanupTempLeftovers(adapter, tempFid, ctx) {
   try {
     const listing = await adapter.listDir({ pdirFid: tempFid, pageSize: 200 });
     const leftovers = (listing.items || []).map((item) => item.fid).filter(Boolean);
-    if (!leftovers.length) return 0;
-    await adapter.remove({ fids: leftovers });
-    if (ctx?.log) ctx.log('info', `已清理暂存目录 ${leftovers.length} 个未入库文件`, { tempFid });
+    if (leftovers.length) {
+      await adapter.remove({ fids: leftovers });
+      if (ctx?.log) ctx.log('info', `已清理暂存目录 ${leftovers.length} 个未入库文件`, { tempFid });
+    }
+    // 残留删完后暂存目录已空，删除目录本身（不再留下空的 _inbox/xxx 文件夹）
+    try {
+      const after = await adapter.listDir({ pdirFid: tempFid, pageSize: 200 });
+      if (!(after.items || []).length) {
+        await adapter.remove({ fids: [tempFid] });
+        if (ctx?.log) ctx.log('info', '已删除空的暂存目录', { tempFid });
+      }
+    } catch (dirError) {
+      // 删除目录失败（部分网盘不允许删非空/根目录）不影响整理结果
+      if (ctx?.log) ctx.log('warn', `删除暂存目录本身失败：${dirError.message}`, { tempFid });
+    }
     return leftovers.length;
   } catch (error) {
     if (ctx?.log) ctx.log('warn', `清理暂存目录失败：${error.message}`, { tempFid });
