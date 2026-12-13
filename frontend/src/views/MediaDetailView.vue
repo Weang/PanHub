@@ -727,7 +727,7 @@ async function subscribe() {
   if (subscribing.value) return;
   subscribing.value = true;
   try {
-    await api.settings.update({ values: prefsToValues(searchPref) });
+    await api.settings.update(prefsToValues(searchPref));
     await api.follow.createRule({ mediaItemId: Number(mediaItemId) });
     ElMessage.success('已加入自动追更列表，偏好可在「自动追更」页或「系统设置」中修改');
   } catch (error) {
@@ -828,7 +828,7 @@ async function confirmSupplement() {
   const targets = [...bySeason.entries()].map(([seasonNumber, episodeNumbers]) => ({ seasonNumber, episodeNumbers }));
   supplementing.value = true;
   try {
-    await api.settings.update({ values: prefsToValues(searchPref) });
+    await api.settings.update(prefsToValues(searchPref));
     const result = await api.follow.supplementOneshot({
       mediaItemId: Number(mediaItemId), targets, preference: { ...searchPref },
     });
@@ -897,7 +897,7 @@ async function openIngest(autoFollow = false) {
 async function confirmIngest() {
   submitting.value = true;
   try {
-    await api.settings.update({ values: prefsToValues(searchPref) });
+    await api.settings.update(prefsToValues(searchPref));
     const customId = form.cloudMode === 'custom' ? form.cloudAccountId : null;
     if (customId) rememberAccount(customId);
     const result = await api.ingest.run({

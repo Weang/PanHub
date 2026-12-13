@@ -407,7 +407,7 @@ async function saveRule() {
   }
   saving.value = true;
   try {
-    await api.settings.update({ values: prefsToValues(searchPref) });
+    await api.settings.update(prefsToValues(searchPref));
     const payload = {
       keyword: form.keyword || null,
     };
