@@ -24,13 +24,13 @@ router.get('/types', (req, res) => {
 router.get('/:id', (req, res) => {
   const task = repo.getTask(req.params.id);
   if (!task) throw Errors.notFound('任务不存在');
-  ok(res, { task, logs: repo.listLogs(req.params.id, { limit: 300 }) });
+  ok(res, { task, logs: repo.listLogs(req.params.id, { limit: 2000 }) });
 });
 
 router.get('/:id/logs', (req, res) => {
   const task = repo.getTask(req.params.id);
   if (!task) throw Errors.notFound('任务不存在');
-  ok(res, repo.listLogs(req.params.id, { afterId: req.query.after || 0, limit: req.query.limit || 300 }));
+  ok(res, repo.listLogs(req.params.id, { afterId: req.query.after || 0, limit: req.query.limit || 2000 }));
 });
 
 router.post('/:id/retry', (req, res) => {

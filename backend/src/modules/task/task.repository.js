@@ -217,10 +217,10 @@ export function addLog(taskId, level, message, data = null) {
     .run(taskId, level, String(message), data ? JSON.stringify(data) : null, now());
 }
 
-export function listLogs(taskId, { afterId = 0, limit = 300 } = {}) {
+export function listLogs(taskId, { afterId = 0, limit = 2000 } = {}) {
   return getDb()
     .prepare('SELECT * FROM task_log WHERE task_id = ? AND id > ? ORDER BY id ASC LIMIT ?')
-    .all(taskId, Number(afterId) || 0, Math.min(Number(limit) || 300, 1000));
+    .all(taskId, Number(afterId) || 0, Math.min(Number(limit) || 2000, 5000));
 }
 
 export function listTasks({ status, type, page = 1, pageSize = 20 } = {}) {

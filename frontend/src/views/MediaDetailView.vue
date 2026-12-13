@@ -449,11 +449,7 @@
         </div>
         <TransferDetailTable :details="activeTask.result?.organizeDetails || []" />
         <div class="ph-divider" />
-        <div class="ph-row" style="margin-bottom: 8px">
-          <strong style="font-size: 13px">执行日志</strong>
-          <span class="ph-spacer" />
-          <TaskLogDialog :logs="taskLogs" />
-        </div>
+        <TaskLogPanel :logs="taskLogs" />
       </template>
     </el-drawer>
   </div>
@@ -468,7 +464,7 @@ import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import SearchPreference from '../components/SearchPreference.vue';
 import TransferDetailTable from '../components/TransferDetailTable.vue';
-import TaskLogDialog from '../components/TaskLogDialog.vue';
+import TaskLogPanel from '../components/TaskLogPanel.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog } from '../utils/format.js';
 import { prefsFromSettings, prefsToValues, getLastAccountId, rememberAccount } from '../utils/preference.js';

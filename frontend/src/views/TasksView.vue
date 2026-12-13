@@ -140,11 +140,7 @@
         </div>
 
         <div class="ph-divider" />
-        <div class="ph-row" style="margin-bottom: 8px">
-          <strong style="font-size: 13px">执行日志</strong>
-          <span class="ph-spacer" />
-          <TaskLogDialog :logs="logs" />
-        </div>
+        <TaskLogPanel :logs="logs" />
 
         <div class="ph-row" style="margin-top: 16px; gap: 8px">
           <el-button
@@ -176,7 +172,7 @@ import PageHeader from '../components/PageHeader.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import EmptyState from '../components/EmptyState.vue';
 import TransferDetailTable from '../components/TransferDetailTable.vue';
-import TaskLogDialog from '../components/TaskLogDialog.vue';
+import TaskLogPanel from '../components/TaskLogPanel.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { formatDateTime, linkifyLog } from '../utils/format.js';
