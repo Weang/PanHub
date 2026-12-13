@@ -707,13 +707,15 @@ export async function runSupplementOneshot(ctx) {
   // 选优顶层可能包含「标题日期匹配但未进预览前50」的资源（如分享已失效的旧资源），
   // 这里对最终候选再做一次分享可用性校验，剔除列不出文件的，改用备选，避免必然失败的转存。
   const verified = [];
-  const flatCandidates = selections.flatMap((selection) => [selection.best, ...(selection.alternatives || [])]);
+  const flatCandidates = selections.flatMap((selection) =>
+    [selection.best, ...(selection.alternatives || [])].map((candidate) => ({ ...selection, best: candidate })),
+  );
   for (const selection of flatCandidates) {
     if (verified.length >= 6) break;
-    const item = selection.item;
+    const item = selection.best.item;
     if (item.shareUnavailable) continue;
     // 已通过 shareMatchedEpisodes 确认覆盖的，说明预览阶段已成功列出文件，直接采用
-    if (selection.matchedFromShare) {
+    if (selection.best.matchedFromShare) {
       verified.push(selection);
       continue;
     }
@@ -741,7 +743,7 @@ export async function runSupplementOneshot(ctx) {
     usedSeasons.add(selection.seasonNumber);
     chosen.push(selection);
   }
-  ctx.log('info', `分享可用性校验后保留 ${chosen.length} 个候选`, { ids: chosen.map((c) => c.item.id) });
+  ctx.log('info', `分享可用性校验后保留 ${chosen.length} 个候选`, { ids: chosen.map((c) => c.best.item.id) });
   const run = repo.createRun({
     mediaItemId: id,
     kind: 'oneshot',
