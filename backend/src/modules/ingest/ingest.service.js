@@ -306,10 +306,16 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
   const folder = folderNameOf(title, year);
   const plan = [];
   const skipped = [];
+  // 逐文件整理决策，写入任务日志让用户看清每个文件是怎么被识别/处理的
+  const decisions = [];
+  const note = (file, action, detail) => decisions.push({ name: file.name, action, detail });
   const dateIndex = episodes.length ? buildAirDateIndex(episodes) : null;
 
   const videos = files.filter((file) => isVideoFile(file.name));
-  if (!videos.length) return { plan, skipped: files, folder, reason: '临时目录里没有视频文件' };
+  if (!videos.length) {
+    for (const file of files) note(file, '跳过', '不是视频文件，无法作为入库正片');
+    return { plan, skipped: files, folder, reason: '临时目录里没有视频文件', decisions };
+  }
 
   if (type === 'movie') {
     // 主文件 = 最大的视频；其余保持原名，避免把花絮当成正片
@@ -317,8 +323,10 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
     const main = sorted[0];
     const ext = main.name.slice(main.name.lastIndexOf('.'));
     plan.push({ file: main, targetDir: folder, newName: `${folder}${ext}` });
+    note(main, '重命名', `识别为正片（体积最大的视频）→ ${folder}${ext}`);
     for (const extra of sorted.slice(1)) {
       plan.push({ file: extra, targetDir: folder, newName: safeName(extra.name, extra.name) });
+      note(extra, '保留原名', '非最大视频，按花絮/附加视频保留原名，不覆盖正片');
     }
   } else {
     // 同一集常有多个版本（正片/4K/纯享/花絮）：按季集分组后每组只保留一个最优。
@@ -340,11 +348,13 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
         } else {
           // ambiguous / none 一律跳过，绝不猜
           skipped.push(file);
+          note(file, '跳过', `播出日期 ${parsed.airDate?.iso || ''} 对应的集不唯一或不在缺失清单，为避免猜集号跳过`);
           continue;
         }
       }
       if (!parsed.episodeNumber) {
         skipped.push(file);
+        note(file, '跳过', '文件名里解析不到季集号，也没有可匹配的播出日期，不猜集号');
         continue;
       }
       const seasonNumber = parsed.seasonNumber ?? 1;
@@ -352,6 +362,7 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
       // 补缺场景：只把目标缺失集整理进正式目录，已存在的集留在暂存目录（不重复入库）
       if (onlyEpisodes && !onlyEpisodes.has(key)) {
         skipped.push(file);
+        note(file, '跳过', `识别为 S${pad2(seasonNumber)}E${pad2(parsed.episodeNumber)}，不在本次补缺范围内`);
         continue;
       }
       const quality = qualityFromFileName(file.name);
@@ -376,11 +387,15 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
       pool.sort((a, b) => b.score - a.score || a.order - b.order);
       const best = pool[0];
       for (const extra of entries) {
-        if (extra !== best) skipped.push(extra.file);
+        if (extra !== best) {
+          skipped.push(extra.file);
+          note(extra.file, '跳过', `与 S${pad2(extra.seasonNumber)}E${pad2(extra.episodeNumber)} 的其它版本重复${extra.nonFeature ? '（且是花絮/纯享等非正片）' : ''}，本集只保留最优的一个`);
+        }
       }
       const ext = best.file.name.slice(best.file.name.lastIndexOf('.'));
       const newName = `${safeName(title, '未命名')} - S${pad2(best.seasonNumber)}E${pad2(best.episodeNumber)}${ext}`;
       plan.push({ file: best.file, targetDir: `${folder}/Season ${pad2(best.seasonNumber)}`, newName });
+      note(best.file, '重命名', `识别为 S${pad2(best.seasonNumber)}E${pad2(best.episodeNumber)}${best.nonFeature ? '（组内仅此版本，按花絮兜底保留）' : '（正片）'} → ${newName}`);
     }
   }
 
@@ -394,17 +409,22 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
     });
     if (!match) {
       skipped.push(sub);
+      note(sub, '跳过', '找不到对应的同名视频，字幕无法跟随重命名');
       continue;
     }
     const ext = sub.name.slice(sub.name.lastIndexOf('.'));
     const newStem = match.newName.slice(0, match.newName.lastIndexOf('.'));
     plan.push({ file: sub, targetDir: match.targetDir, newName: `${newStem}${ext}` });
+    note(sub, '重命名', `字幕跟随视频「${match.file.name}」→ ${newStem}${ext}`);
   }
 
   const others = files.filter((file) => !isVideoFile(file.name) && !isSubtitleFile(file.name));
-  skipped.push(...others);
+  for (const file of others) {
+    skipped.push(file);
+    note(file, '跳过', '既不是视频也不是字幕，不属于入库文件');
+  }
 
-  return { plan, skipped, folder, reason: null };
+  return { plan, skipped, folder, reason: null, decisions };
 }
 
 /**
@@ -468,7 +488,7 @@ export async function cleanupTempLeftovers(adapter, tempFid, ctx, keepFids = new
 }
 
 export async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot, episodes = [], onlyEpisodes = null }) {
-  const { plan, skipped, folder, reason } = buildOrganizePlan(files, { title, year, type, episodes, onlyEpisodes });
+  const { plan, skipped, folder, reason, decisions = [] } = buildOrganizePlan(files, { title, year, type, episodes, onlyEpisodes });
   if (reason) {
     return { moved: 0, skipped: files.length, folder, reason };
   }
@@ -480,6 +500,10 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
     skipped: skipped.length,
     skippedNames: skipped.slice(0, 20).map((file) => file.name),
   });
+  // 逐文件输出整理决策：识别成什么、怎么处理、为什么跳过，全部可见
+  for (const decision of decisions) {
+    ctx.log('info', `整理·${decision.action}：${decision.name} —— ${decision.detail}`);
+  }
 
   // 目标目录按需创建，缓存 fid
   const dirFids = new Map();

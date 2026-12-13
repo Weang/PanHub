@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseResourceTitle } from '../src/modules/resource/resource.parser.js';
-import { pickResource } from '../src/modules/ingest/ingest.service.js';
+import { pickResource, buildOrganizePlan } from '../src/modules/ingest/ingest.service.js';
 
 test('综艺按日期/期数更新的资源识别为整季包', () => {
   for (const title of [
@@ -45,4 +45,21 @@ test('剧集年份按季放宽，电影仍严格±1', () => {
   // 电影：差3年排除，差1年可用
   assert.equal(pickResource([movieItem], { type: 'movie', minResolution: '1080p', year: 2023 }).total, 0);
   assert.equal(pickResource([movieItem], { type: 'movie', minResolution: '1080p', year: 2021 }).total, 1);
+});
+
+test('整理计划输出逐文件决策：识别成什么、为何跳过', () => {
+  const files = [
+    { name: '某剧.S04E01.4K.mp4', fid: 'a', sizeBytes: 6e9 },
+    { name: '某剧.S04E01.1080p.mp4', fid: 'b', sizeBytes: 2e9 },
+    { name: '某剧.S04E01.4K.srt', fid: 'c', sizeBytes: 100 },
+    { name: 'poster.jpg', fid: 'd', sizeBytes: 100 },
+  ];
+  const result = buildOrganizePlan(files, { title: '某剧', year: 2020, type: 'series' });
+  assert.equal(result.decisions.length, files.length, '每个文件都有一条决策');
+  const byName = Object.fromEntries(result.decisions.map((d) => [d.name, d]));
+  assert.equal(byName['某剧.S04E01.4K.mp4'].action, '重命名');
+  assert.match(byName['某剧.S04E01.4K.mp4'].detail, /S04E01/);
+  assert.equal(byName['某剧.S04E01.1080p.mp4'].action, '跳过');
+  assert.match(byName['某剧.S04E01.4K.srt'].detail, /字幕跟随/);
+  assert.equal(byName['poster.jpg'].action, '跳过');
 });
