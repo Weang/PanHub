@@ -2,7 +2,7 @@ import path from 'node:path';
 import * as repo from './ingest.repository.js';
 import * as transferRepo from '../transfer/transfer.repository.js';
 import { runTransferTask } from '../transfer/transfer.service.js';
-import { searchResources } from '../resource/resource.service.js';
+import { searchResources, previewShareFiles } from '../resource/resource.service.js';
 import { getTmdbTitle, findLocalByTmdbId, fetchTmdbEpisodes } from '../resource/tmdbSearch.service.js';
 import { ensureDirPath, adapterForAccount, resolveAccountPath, pickTransferAccount } from '../cloud/cloud.service.js';
 import * as cloudRepo from '../cloud/cloud.repository.js';
@@ -406,6 +406,40 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
 }
 
 /**
+ * 从选中的候选（best + alternatives）里挑第一个「分享内确实有视频文件」的资源。
+ * 标题打分再高，如果分享里没有视频（如全是图片/文档/空目录），转存也是白费——跳过换下一个。
+ */
+export async function pickWithVideoFiles(picked, ctx, previewFn = previewShareFiles) {
+  const candidates = [picked.best, ...(picked.alternatives || [])].filter(Boolean);
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    const item = candidate.item;
+    try {
+      const preview = await previewFn({
+        resourceId: item.id || null,
+        shareUrl: item.shareUrl,
+        accessCode: item.accessCode || '',
+      });
+      const videos = (preview.files || []).filter((file) => isVideoFile(file.name));
+      if (videos.length) {
+        if (i > 0 && ctx?.log) {
+          ctx.log('info', `跳过前 ${i} 个无视频文件的资源，改用：${item.title}`, { resourceId: item.id });
+        }
+        return candidate;
+      }
+      if (ctx?.log) {
+        ctx.log('warn', `资源分享内没有视频文件，跳过：${item.title}`);
+      }
+    } catch (error) {
+      if (ctx?.log) {
+        ctx.log('warn', `预览资源文件失败，跳过：${item.title} —— ${error.message}`);
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * 整理后清理暂存目录残留：删除本次转存未入库的文件（花絮/重复集/非目标集等）。
  * 删除走网盘回收站，失败只 warn 不影响整理结果。返回清理条数。
  */
@@ -597,7 +631,17 @@ export async function runIngest(ctx, {
       return { status: 'skipped', reason: picked.reason, candidates: picked.total };
     }
 
-    const resource = picked.best.item;
+    // 选中的资源先验证分享内有视频文件，没有就依次换备选，避免转存一堆非视频文件白忙
+    ctx.update({ progress: 26, step: '检查候选资源是否含视频文件' });
+    const usablePick = await pickWithVideoFiles(picked, ctx);
+    ctx.throwIfCancelled();
+    if (!usablePick) {
+      const message = '候选中均没有可转存的视频文件（分享内为空或只有非视频文件）';
+      repo.updateRun(runId, { status: 'skipped', message, candidates: picked.total, finishedAt: new Date().toISOString() });
+      ctx.log('warn', message);
+      return { status: 'skipped', reason: message, candidates: picked.total };
+    }
+    const resource = usablePick.item;
     repo.updateRun(runId, {
       resourceId: resource.id || null,
       candidates: picked.total,
