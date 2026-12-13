@@ -703,8 +703,45 @@ export async function runSupplementOneshot(ctx) {
     return { skipped: true, reason: 'no_candidate', message: '没有能确认覆盖缺失集的夸克资源', searched: search.items.length };
   }
 
-  // 多匹配几个候选：最多 6 个资源，逐个转存直到覆盖足够
-  const chosen = selections.slice(0, 6);
+  // 多匹配几个候选：最多 6 个资源，逐个转存直到覆盖足够。
+  // 选优顶层可能包含「标题日期匹配但未进预览前50」的资源（如分享已失效的旧资源），
+  // 这里对最终候选再做一次分享可用性校验，剔除列不出文件的，改用备选，避免必然失败的转存。
+  const verified = [];
+  const flatCandidates = selections.flatMap((selection) => [selection.best, ...(selection.alternatives || [])]);
+  for (const selection of flatCandidates) {
+    if (verified.length >= 6) break;
+    const item = selection.item;
+    if (item.shareUnavailable) continue;
+    // 已通过 shareMatchedEpisodes 确认覆盖的，说明预览阶段已成功列出文件，直接采用
+    if (selection.matchedFromShare) {
+      verified.push(selection);
+      continue;
+    }
+    try {
+      const preview = await previewShareFiles({
+        resourceId: item.id,
+        shareUrl: item.shareUrl,
+        accessCode: item.accessCode || '',
+      });
+      if (!(preview.files || []).length) continue;
+    } catch {
+      continue;
+    }
+    verified.push(selection);
+  }
+  ctx.throwIfCancelled();
+  if (!verified.length) {
+    return { skipped: true, reason: 'no_candidate', message: '候选资源的分享均已失效，暂无可转存的资源', searched: search.items.length };
+  }
+  // 每个季只取第一个可用候选，避免同一季重复转存多个资源
+  const chosen = [];
+  const usedSeasons = new Set();
+  for (const selection of verified) {
+    if (usedSeasons.has(selection.seasonNumber)) continue;
+    usedSeasons.add(selection.seasonNumber);
+    chosen.push(selection);
+  }
+  ctx.log('info', `分享可用性校验后保留 ${chosen.length} 个候选`, { ids: chosen.map((c) => c.item.id) });
   const run = repo.createRun({
     mediaItemId: id,
     kind: 'oneshot',
