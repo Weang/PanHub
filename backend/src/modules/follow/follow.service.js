@@ -12,6 +12,7 @@ import * as libraryRepo from '../library/library.repository.js';
 import { taskQueue } from '../task/task.queue.js';
 import * as taskRepo from '../task/task.repository.js';
 import { getSetting } from '../settings/settings.service.js';
+import { readQualityPreference, qualityPreferenceBonus } from '../../utils/qualityPreference.js';
 import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
 import { logger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
@@ -244,8 +245,9 @@ function effectiveKeyword(rule, mediaItem) {
  * 日期命名（2026-01-01 / 01-01）的资源在没有数字集号时用 TMDB air_date 兜底匹配；
  * 显式 SxxEyy 永远优先，同一天多集判定歧义并跳过。
  */
-export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem = {}, episodeIndex = null } = {}) {
+export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem = {}, episodeIndex = null, qualityPrefs = null } = {}) {
   const selections = [];
+  const prefs = qualityPrefs === null ? readQualityPreference() : qualityPrefs;
   for (const group of groups) {
     const candidates = [];
     for (const item of items) {
@@ -309,6 +311,7 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
       let score = ratio * 0.5 + Number(item.matchScore || 0) * 0.25 + resRank(item.resolution) * 0.03;
       if (rule.preferredCodec && item.codec === rule.preferredCodec) score += 0.08;
       if (item.isSeasonPack) score += 0.03;
+      score += qualityPreferenceBonus(item, prefs);
       if (score > 1) score = 1;
       candidates.push({
         item,

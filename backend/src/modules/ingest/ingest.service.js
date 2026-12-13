@@ -9,6 +9,7 @@ import * as cloudRepo from '../cloud/cloud.repository.js';
 import { getCloudProviderMeta } from '../../adapters/cloud/index.js';
 import { shareIdFromUrl } from '../resource/resource.parser.js';
 import { getSetting } from '../settings/settings.service.js';
+import { readQualityPreference, qualityPreferenceBonus } from '../../utils/qualityPreference.js';
 import { taskQueue } from '../task/task.queue.js';
 import {
   isVideoFile, isSubtitleFile, parseEpisodeFromFileName, safeName, pad2,
@@ -85,8 +86,9 @@ function folderNameOf(title, year) {
  * 自动选优：为「整部添加」挑一个资源。
  * 与追更不同，这里要的是能覆盖整季的包，而不是零散单集。
  */
-export function pickResource(items = [], { type = 'movie', minResolution = '1080p', year = null } = {}) {
+export function pickResource(items = [], { type = 'movie', minResolution = '1080p', year = null, qualityPrefs = null } = {}) {
   const minRank = resRank(minResolution);
+  const prefs = qualityPrefs === null ? readQualityPreference() : qualityPrefs;
   const usable = items.filter((item) => {
     if (String(item.cloudType || '').toLowerCase() !== 'quark') return false;
     if (!item.shareUrl) return false;
@@ -110,7 +112,8 @@ export function pickResource(items = [], { type = 'movie', minResolution = '1080
         codecNorm(item.codec) * 0.05 +
         matchNorm(item.matchScore) * 0.5 +
         (item.isComplete ? 0.05 : 0) +
-        (item.sizeBytes ? 0.05 : 0),
+        (item.sizeBytes ? 0.05 : 0) +
+        qualityPreferenceBonus(item, prefs),
     }));
     scored.sort((a, b) => b.score - a.score);
     return {
@@ -133,7 +136,8 @@ export function pickResource(items = [], { type = 'movie', minResolution = '1080
       resNorm(item.resolution) * 0.35 +
       codecNorm(item.codec) * 0.05 +
       matchNorm(item.matchScore) * 0.5 +
-      (item.isComplete ? 0.1 : 0),
+      (item.isComplete ? 0.1 : 0) +
+      qualityPreferenceBonus(item, prefs),
   }));
   scored.sort((a, b) => b.score - a.score);
   if (!scored.length) {

@@ -60,6 +60,13 @@ export const SETTING_DEFS = [
   { key: 'ingest.minResolution', group: 'ingest', type: 'select', options: ['2160p', '1080p', '720p'], default: '1080p', label: '自动选片最低分辨率', description: '低于该分辨率的资源不会被自动选中' },
   { key: 'ingest.autoOrganize', group: 'ingest', type: 'boolean', default: true, label: '转存后自动整理重命名', description: '关闭则只转存到临时目录，保持原文件名' },
   { key: 'ingest.notifyScan', group: 'ingest', type: 'boolean', default: true, label: '整理后通知媒体库扫描', description: '通知后由媒体服务器自行刮削；入库结果以媒体库同步为准' },
+  // 搜寻/选片画质偏好：只作加分偏好，不做硬过滤（硬下限仍由各场景的 minResolution 决定）
+  { key: 'preference.enabled', group: 'preference', type: 'boolean', default: false, label: '启用画质偏好', description: '开启后，搜索到的资源会按下面的偏好优先排序（不强制过滤）' },
+  { key: 'preference.resolution', group: 'preference', type: 'select', options: ['', '2160p', '1080p', '720p'], default: '', label: '优先分辨率', description: '如偏好 4K 选 2160p；命中加分但不排除其它分辨率' },
+  { key: 'preference.dolbyVision', group: 'preference', type: 'boolean', default: false, label: '偏好杜比视界', description: '标题含 Dolby Vision / 杜比视界 / DV 的资源优先' },
+  { key: 'preference.hdr', group: 'preference', type: 'boolean', default: false, label: '偏好 HDR', description: '标题含 HDR / HDR10 的资源优先' },
+  { key: 'preference.highFps', group: 'preference', type: 'boolean', default: false, label: '偏好高帧率', description: '标题含 60fps / 120fps 的资源优先' },
+  { key: 'preference.highBitrate', group: 'preference', type: 'boolean', default: false, label: '偏好高码率', description: '标题含高码率/Remux/Bluray，或体积 ≥8GB 的资源优先' },
 ];
 
 const DEF_MAP = new Map(SETTING_DEFS.map((def) => [def.key, def]));
