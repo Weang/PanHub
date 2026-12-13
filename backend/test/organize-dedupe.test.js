@@ -69,3 +69,44 @@ test('字幕跟随保留的集：不因同集去重丢失', () => {
   assert.equal(result.plan.length, 2, '一个视频 + 一个字幕');
   assert.ok(result.plan.some((p) => p.newName.endsWith('.ass')));
 });
+
+test('某集只有花絮一个文件：仍当正片保留，不跳过', () => {
+  const files = [
+    { name: '20261211(花絮特辑).mp4', size: 300 },
+  ];
+  const result = buildOrganizePlan(files, { title: '喜人奇妙夜', year: 2024, type: 'series', episodes: EPISODES });
+  assert.equal(result.plan.length, 1, '只有一个文件时即使带花絮字样也保留');
+  assert.equal(result.skipped.length, 0);
+  assert.match(result.plan[0].newName, /S03E01\.mp4$/);
+});
+
+test('某集只有纯享一个文件：仍当正片保留', () => {
+  const files = [
+    { name: '20261211(第1期上纯享版).mp4', size: 500 },
+  ];
+  const result = buildOrganizePlan(files, { title: '喜人奇妙夜', year: 2024, type: 'series', episodes: EPISODES });
+  assert.equal(result.plan.length, 1);
+  assert.equal(result.skipped.length, 0);
+});
+
+test('同集有正片和花絮：保留正片，跳过花絮（即使花絮分辨率更高）', () => {
+  const files = [
+    { name: '20261211 第1期上.mp4', size: 800 },
+    { name: '20261211(花絮特辑) 4K.mkv', size: 2200 },
+  ];
+  const result = buildOrganizePlan(files, { title: '喜人奇妙夜', year: 2024, type: 'series', episodes: EPISODES });
+  assert.equal(result.plan.length, 1);
+  assert.equal(result.plan[0].file.name, '20261211 第1期上.mp4', '正片优先于花絮，即便花絮是4K');
+  assert.equal(result.skipped.length, 1);
+});
+
+test('同集全是花絮（无正片）：保留最优一个，不整集丢弃', () => {
+  const files = [
+    { name: '20261211(花絮特辑).mp4', size: 300 },
+    { name: '20261211(幕后花絮) 4K.mkv', size: 900 },
+  ];
+  const result = buildOrganizePlan(files, { title: '喜人奇妙夜', year: 2024, type: 'series', episodes: EPISODES });
+  assert.equal(result.plan.length, 1);
+  assert.equal(result.plan[0].file.name, '20261211(幕后花絮) 4K.mkv', '全是衍生版时保留最优的一个');
+  assert.equal(result.skipped.length, 1);
+});

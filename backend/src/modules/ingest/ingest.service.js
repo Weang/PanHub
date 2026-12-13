@@ -308,15 +308,12 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
       plan.push({ file: extra, targetDir: folder, newName: safeName(extra.name, extra.name) });
     }
   } else {
-    // 同一集常有多个版本（正片/4K/纯享/花絮），先跳过衍生版，再按季集分组只保留一个最优文件
+    // 同一集常有多个版本（正片/4K/纯享/花絮）：按季集分组后每组只保留一个最优。
+    // 花絮/纯享等衍生版仅在「同组有其它正片可选」时才降权跳过；
+    // 若某集只有这一个文件（哪怕带花絮字样），仍当正片保留。
     const byEpisode = new Map();
     const episodeEntries = [];
     for (const file of videos) {
-      // 纯享/花絮/幕后/彩蛋等非正片版本：跳过，不做日期/集号匹配
-      if (isNonFeatureVersion(file.name)) {
-        skipped.push(file);
-        continue;
-      }
       let parsed = parseEpisodeFromFileName(file.name);
       // 综艺常以播出日期命名；只有没有明确集号时才用 TMDB air_date 兜底
       if (!parsed.episodeNumber && parsed.airDate && dateIndex) {
@@ -340,10 +337,12 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
       const seasonNumber = parsed.seasonNumber ?? 1;
       const key = `${seasonNumber}:${parsed.episodeNumber}`;
       const quality = qualityFromFileName(file.name);
+      const nonFeature = isNonFeatureVersion(file.name);
       const entry = {
         file,
         seasonNumber,
         episodeNumber: parsed.episodeNumber,
+        nonFeature,
         score: (quality?.score || 0) * 1000 + (file.sizeBytes || file.size || 0),
         order: episodeEntries.length,
       };
@@ -351,11 +350,16 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
       if (!byEpisode.has(key)) byEpisode.set(key, []);
       byEpisode.get(key).push(entry);
     }
-    // 每组选一个最优（质量分高 > 文件大 > 先出现），其余标记跳过
+    // 每组选一个最优：正片优先 > 质量分高 > 文件大 > 先出现；其余标记跳过。
+    // 组内全是衍生版（无正片）时，退而求其次保留最优的一个，不整集丢弃。
     for (const entries of byEpisode.values()) {
-      entries.sort((a, b) => b.score - a.score || a.order - b.order);
-      const best = entries[0];
-      for (const extra of entries.slice(1)) skipped.push(extra.file);
+      const features = entries.filter((entry) => !entry.nonFeature);
+      const pool = features.length ? features : entries;
+      pool.sort((a, b) => b.score - a.score || a.order - b.order);
+      const best = pool[0];
+      for (const extra of entries) {
+        if (extra !== best) skipped.push(extra.file);
+      }
       const ext = best.file.name.slice(best.file.name.lastIndexOf('.'));
       const newName = `${safeName(title, '未命名')} - S${pad2(best.seasonNumber)}E${pad2(best.episodeNumber)}${ext}`;
       plan.push({ file: best.file, targetDir: `${folder}/Season ${pad2(best.seasonNumber)}`, newName });
