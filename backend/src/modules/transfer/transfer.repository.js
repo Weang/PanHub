@@ -1,4 +1,5 @@
 import { getDb } from '../../database/client.js';
+import { randomTempDir } from '../../utils/randomDir.js';
 
 function now() {
   return new Date().toISOString();
@@ -58,9 +59,11 @@ export function resetTransferForRetry(id) {
   const db = getDb();
   const numericId = Number(id);
   db.prepare('DELETE FROM transfer_file WHERE transfer_id = ?').run(numericId);
+  // 旧暂存目录可能已被清理，重试时换新的根目录随机文件夹
+  const stagingPath = randomTempDir();
   return db
-    .prepare("UPDATE transfer SET status = 'pending', error = NULL, task_id = NULL, file_count = NULL, total_bytes = NULL, started_at = NULL, finished_at = NULL, saved_names = NULL, updated_at = ? WHERE id = ?")
-    .run(now(), numericId).changes;
+    .prepare("UPDATE transfer SET status = 'pending', error = NULL, task_id = NULL, file_count = NULL, total_bytes = NULL, started_at = NULL, finished_at = NULL, saved_names = NULL, staging_path = ?, updated_at = ? WHERE id = ?")
+    .run(stagingPath, now(), numericId).changes;
 }
 
 export function updateTransfer(id, patch = {}) {

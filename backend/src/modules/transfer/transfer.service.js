@@ -10,6 +10,7 @@ import { parseEpisodeFromFileName, isVideoFile } from '../../utils/fileNaming.js
 import { getSetting } from '../settings/settings.service.js';
 import { taskQueue } from '../task/task.queue.js';
 import { Errors } from '../../utils/errors.js';
+import { randomTempDir } from '../../utils/randomDir.js';
 import { logger } from '../../utils/logger.js';
 
 const DEFAULT_TARGET_PATH = '/PanHub';
@@ -29,11 +30,9 @@ function resolveTargetPath(input) {
   return normalized.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || DEFAULT_TARGET_PATH;
 }
 
-/** 暂存目录：统一落在 /PanHub/_tmp 下，每个分享独立子目录避免串文件 */
-function resolveStagingPath({ shareId = '', dedupeKey = '' } = {}) {
-  const root = resolveTargetPath(getSetting('transfer.tempPath') || '/PanHub/_tmp');
-  const suffix = String(dedupeKey || shareId || 'share').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12) || 'share';
-  return `${root}/${suffix}`;
+/** 暂存目录：网盘根目录下的 16 位随机文件夹，整理完整体删除；不再生成 _tmp/_inbox 目录 */
+function resolveStagingPath() {
+  return randomTempDir();
 }
 
 /**
@@ -109,7 +108,7 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
       continue;
     }
 
-    const stagingPath = resolveStagingPath({ shareId, dedupeKey });
+    const stagingPath = resolveStagingPath();
     const transfer = repo.createTransfer({
       resourceId: resource?.id || null,
       cloudAccountId: cloudAccountIdOrNull(cloudType, item.cloudAccountId),

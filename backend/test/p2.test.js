@@ -247,17 +247,14 @@ test('转存：只转分享内子目录，落库真实文件清单，网盘出�
     detail.body.data.files.map((file) => file.name).sort(),
     ['S01E01.mp4', 'S01E02.mp4'],
   );
-  // 两段式：先落 /PanHub/_tmp，再识别整理到正式目录
-  assert.ok(detail.body.data.stagingPath?.startsWith('/PanHub/_tmp/'));
+  // 两段式：先落网盘根目录下的 16 位随机文件夹，再识别整理到正式目录；不再生成 _tmp
+  assert.match(detail.body.data.stagingPath || '', /^\/[0-9a-f]{16}$/);
   assert.ok(detail.body.data.targetPath?.startsWith('/PanHub'));
 
-  const panhub = quark.findByName('PanHub');
-  assert.ok(panhub, '目标目录应被创建');
-  const tmp = quark.findByName('_tmp');
-  assert.ok(tmp, '应先落到暂存目录');
+  assert.equal(quark.findByName('_tmp'), null, '不应再创建固定 _tmp 目录');
   const stagingName = detail.body.data.stagingPath.split('/').pop();
-  const stagingDir = quark.list(tmp.fid).find((node) => node.name === stagingName);
-  assert.ok(stagingDir, '暂存子目录应存在');
+  const stagingDir = quark.findByName(stagingName);
+  assert.ok(stagingDir, '根目录随机暂存文件夹应存在');
   assert.ok(quark.list(stagingDir.fid).some((node) => node.name === '1080P'), '分享内目录应出现在暂存目录');
 });
 

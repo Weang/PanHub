@@ -26,7 +26,7 @@ function insertResource(title, shareUrl, shareId) {
   );
 }
 
-test('两段式转存：先落 /PanHub/_tmp，用资源标题兜底识别，再按 air_date 整理到正式目录', async () => {
+test('两段式转存：先落根目录随机文件夹，用资源标题兜底识别，再按 air_date 整理到正式目录', async () => {
   const tmdb = await createMockTmdb({ apiKey: 'test-tmdb-key' });
   const quark = await createMockQuark({
     cookie: 'staging-cookie',
@@ -79,7 +79,7 @@ test('两段式转存：先落 /PanHub/_tmp，用资源标题兜底识别，再�
   const transferId = body.data.transfers[0].id;
   const detail = await h.api(`/api/transfers/${transferId}`);
   assert.equal(detail.body.data.status, 'completed');
-  assert.ok(detail.body.data.stagingPath.startsWith('/PanHub/_tmp/'));
+  assert.match(detail.body.data.stagingPath, /^\/[0-9a-f]{16}$/, '暂存目录是网盘根目录的16位随机文件夹');
   assert.equal(detail.body.data.finalPath, finalPath);
   assert.equal(detail.body.data.targetPath, finalPath);
   assert.equal(detail.body.data.cloudProviderLabel, '夸克网盘');
@@ -98,4 +98,9 @@ test('两段式转存：先落 /PanHub/_tmp，用资源标题兜底识别，再�
   const seasonDir = quark.list(targetDir.fid).find((node) => node.name === 'Season 01');
   assert.ok(seasonDir, `应创建 Season 01，实际：${JSON.stringify(quark.list(targetDir.fid).map((node) => node.name))}`);
   assert.equal(quark.list(seasonDir.fid).length, 2, JSON.stringify(quark.list(seasonDir.fid).map((node) => node.name)));
+
+  // 整理完成后，根目录的随机暂存文件夹应被整体移除
+  const stagingName = detail.body.data.stagingPath.split('/').pop();
+  assert.equal(quark.findByName(stagingName), null, '随机暂存文件夹应被删除');
+  assert.equal(quark.findByName('_tmp'), null, '不应创建固定 _tmp 目录');
 });
