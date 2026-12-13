@@ -175,12 +175,18 @@
                 >
                   <div class="episode-cover">
                     <img v-if="episodeCover(episode)" :src="episodeCover(episode)" :alt="episode.title || '剧照'" loading="lazy" />
-                    <span class="episode-code">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</span>
+                    <div v-else class="episode-cover-fallback">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</div>
                     <span v-if="episode.status === 'missing'" class="episode-tag missing">缺失</span>
                     <span v-else-if="episode.status === 'transfer_pending'" class="episode-tag pending">待更新</span>
                     <span v-else-if="episode.status === 'unaired'" class="episode-tag">未播出</span>
                   </div>
-                  <div class="episode-name" :title="episode.title">{{ episode.title || '未命名' }}</div>
+                  <div class="episode-line">
+                    <span class="episode-code">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</span>
+                    <span class="episode-name" :class="{ 'is-missing': episode.status === 'missing' }" :title="episode.title">
+                      {{ episode.status === 'missing' ? '缺失' : (episode.title || '未命名') }}
+                    </span>
+                  </div>
+                  <div class="episode-air">{{ episode.airDate || '播出时间未知' }}</div>
                 </div>
               </div>
               <div v-else class="ph-muted" style="padding: 12px 0">
@@ -1569,20 +1575,36 @@ onBeforeUnmount(() => {
 }
 .episode-cell {
   flex: none;
-  width: 158px;
-  border: 1px solid var(--ph-border);
-  border-radius: 9px;
-  overflow: hidden;
-  background: var(--ph-panel);
+  width: 190px;
   cursor: pointer;
-  transition: border-color 0.15s ease;
+  transition: transform 0.15s ease;
+}
+.episode-cell:hover {
+  transform: translateY(-2px);
 }
 .episode-cover {
   position: relative;
   aspect-ratio: 16 / 9;
+  border-radius: 9px;
+  overflow: hidden;
   background: var(--ph-panel-2);
+  border: 1px solid var(--ph-border);
+}
+.episode-cell:hover .episode-cover {
+  border-color: var(--ph-accent);
 }
 .episode-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.episode-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--ph-mono);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ph-text-3);
+}
 /* 集详情抽屉顶部封面横幅 */
 .drawer-cover {
   position: relative;
@@ -1653,37 +1675,38 @@ onBeforeUnmount(() => {
 .supp-ep-code { font-family: var(--ph-mono); color: var(--ph-accent); margin-right: 6px; }
 .supp-ep-title { color: var(--ph-text-2); }
 @media (max-width: 560px) { .supp-episodes { grid-template-columns: 1fr; } }
-.episode-cell:hover {
-  border-color: var(--ph-accent);
+.episode-line {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-top: 7px;
 }
 .episode-code {
-  position: absolute;
-  left: 6px;
-  bottom: 6px;
   font-family: var(--ph-mono);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.68);
-  padding: 1px 5px;
-  border-radius: 4px;
+  color: var(--ph-accent);
+  flex: none;
 }
 .episode-name {
-  font-size: 12px;
-  padding: 7px 9px 0;
+  font-size: 12.5px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.episode-cell.state-missing {
-  border-style: dashed;
-  border-color: var(--ph-danger);
+.episode-name.is-missing {
+  color: var(--ph-danger);
+}
+.episode-air {
+  font-size: 11.5px;
+  color: var(--ph-text-3);
+  margin-top: 2px;
 }
 .episode-cell.state-unaired {
   opacity: 0.62;
-  border-style: dashed;
 }
-.episode-cell.state-special {
+.episode-cell.state-special .episode-cover {
   border-color: var(--ph-warn);
 }
 .danger-text {
