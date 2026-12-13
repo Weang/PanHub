@@ -81,6 +81,38 @@ function rating(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+/**
+ * 从飞牛条目的原始字段提取文件信息。
+ * 飞牛 episode/list 不返回文件路径/大小，但 media_stream.resolutions 带分辨率（如 4k / 1080p），
+ * file_name（部分版本有值）可当路径展示。取不到就留 null，绝不伪造。
+ */
+export function extractMediaFile(raw = {}) {
+  const stream = raw.media_stream || {};
+  const resolutions = Array.isArray(stream.resolutions) ? stream.resolutions : [];
+  let resolution = null;
+  for (const value of resolutions) {
+    const text = String(value || '').toLowerCase();
+    if (/2160p|4k|uhd/.test(text)) { resolution = '2160p'; break; }
+    if (/1080p|1080i|fhd/.test(text)) { resolution = resolution || '1080p'; }
+    if (/720p|720i/.test(text)) { resolution = resolution || '720p'; }
+  }
+  const fileName = String(raw.file_name || '').trim() || null;
+  const container = fileName && /\.[a-z0-9]+$/i.test(fileName)
+    ? fileName.slice(fileName.lastIndexOf('.') + 1).toLowerCase()
+    : null;
+  return {
+    path: raw.path || raw.file_path || fileName,
+    sizeBytes: toNumber(raw.size ?? raw.size_bytes),
+    container,
+    videoCodec: null,
+    audioCodec: stream.audio_type && String(stream.audio_type) !== 'null' ? String(stream.audio_type) : null,
+    width: null,
+    height: null,
+    resolution,
+    addedAt: raw.ts ? new Date(Number(raw.ts) * 1000).toISOString() : null,
+  };
+}
+
 export class FnosAdapter extends MediaServerAdapter {
   constructor(options = {}) {
     super({ ...options, apiKey: options.apiKey || CLIENT_KEY });
@@ -496,17 +528,7 @@ export class FnosAdapter extends MediaServerAdapter {
           overview: raw.overview || null,
           airDate: raw.air_date || null,
           runtimeMinutes: duration ? Math.round(duration / 60) : null,
-          file: {
-            path: null,
-            sizeBytes: null,
-            container: null,
-            videoCodec: null,
-            audioCodec: null,
-            width: null,
-            height: null,
-            resolution: null,
-            addedAt: null,
-          },
+          file: extractMediaFile(raw),
         };
       })
       .filter(Boolean);
@@ -532,17 +554,7 @@ export class FnosAdapter extends MediaServerAdapter {
       posterUrl: this.posterProxy(raw.guid, raw.poster || raw.posters, 480),
       backdropUrl: this.posterProxy(raw.guid, raw.backdrops, 720, 'Backdrop'),
       runtimeMinutes: duration ? Math.round(duration / 60) : null,
-      file: {
-        path: null,
-        sizeBytes: null,
-        container: null,
-        videoCodec: null,
-        audioCodec: null,
-        width: null,
-        height: null,
-        resolution: null,
-        addedAt: null,
-      },
+      file: extractMediaFile(raw),
     };
   }
 
