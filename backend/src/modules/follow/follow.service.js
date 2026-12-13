@@ -710,6 +710,7 @@ export async function runSupplementOneshot(ctx) {
   // 选优顶层可能包含「标题日期匹配但未进预览前50」的资源（如分享已失效的旧资源），
   // 这里对最终候选再做一次分享可用性校验，剔除列不出文件的，改用备选，避免必然失败的转存。
   const verified = [];
+  const previewFailures = [];
   const flatCandidates = selections.flatMap((selection) =>
     [selection.best, ...(selection.alternatives || [])].map((candidate) => ({ ...selection, best: candidate })),
   );
@@ -728,15 +729,27 @@ export async function runSupplementOneshot(ctx) {
         shareUrl: item.shareUrl,
         accessCode: item.accessCode || '',
       });
-      if (!(preview.files || []).length) continue;
-    } catch {
+      if (!(preview.files || []).length) {
+        previewFailures.push(`资源 ${item.id} 分享内没有文件`);
+        continue;
+      }
+    } catch (error) {
+      // 区分网络错误与分享失效：网络抖动（DNS/超时）时重试往往能恢复，不能笼统报"分享失效"
+      const networkError = /fetch failed|ENOTFOUND|ETIMEDOUT|ECONN|network|timeout/i.test(error.message || '');
+      previewFailures.push(`资源 ${item.id} 预览失败（${networkError ? '网络错误' : '分享失效'}）：${error.message}`);
+      if (networkError) ctx.log('warn', `预览分享时网络异常，可能临时网络问题：${error.message}`);
       continue;
     }
     verified.push(selection);
   }
   ctx.throwIfCancelled();
   if (!verified.length) {
-    return { skipped: true, reason: 'no_candidate', message: '候选资源的分享均已失效，暂无可转存的资源', searched: search.items.length };
+    const networkIssue = previewFailures.some((line) => line.includes('网络错误'));
+    const message = networkIssue
+      ? '预览资源时网络异常，未能读取分享文件；请检查网络后重试'
+      : '候选资源的分享均已失效，暂无可转存的资源';
+    ctx.log('warn', `没有可用候选：${message}`, { previewFailures: previewFailures.slice(0, 8) });
+    return { skipped: true, reason: networkIssue ? 'network_error' : 'no_candidate', message, searched: search.items.length, previewFailures: previewFailures.slice(0, 8) };
   }
   // 每个季只取第一个可用候选，避免同一季重复转存多个资源
   const chosen = [];
