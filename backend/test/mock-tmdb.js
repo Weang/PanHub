@@ -148,6 +148,22 @@ const COLLECTIONS = {
 };
 
 const TV = {
+  // 片名尾部数字是季号：资源常写「喜人奇妙夜3」，TMDB 正式名不带数字
+  257161: {
+    id: 257161,
+    name: '喜人奇妙夜',
+    original_name: '喜人奇妙夜',
+    first_air_date: '2024-06-28',
+    overview: '喜剧综艺。',
+    poster_path: '/tv-xiren.jpg',
+    vote_average: 8.0,
+    genres: [{ id: 35, name: '喜剧' }],
+    status: 'Returning Series',
+    in_production: true,
+    number_of_seasons: 3,
+    number_of_episodes: 12,
+    seasons: [{ season_number: 3, name: '第 3 季', episode_count: 12, air_date: '2026-12-11', poster_path: null }],
+  },
   108545: {
     id: 108545,
     name: '三体',
@@ -196,7 +212,7 @@ function json(res, status, body) {
 }
 
 export function createMockTmdb(options = {}) {
-  const { apiKey = 'test-tmdb-key', port = 0, host = '127.0.0.1' } = options;
+  const { apiKey = 'test-tmdb-key', port = 0, host = '127.0.0.1', strictSearch = false } = options;
   const requests = [];
 
   const server = http.createServer((req, res) => {
@@ -228,7 +244,16 @@ export function createMockTmdb(options = {}) {
       const results = pool
         .filter((item) => {
           const names = [item.title, item.name, item.original_title, item.original_name].filter(Boolean).map((n) => n.toLowerCase());
-          return names.some((name) => name.includes(query) || query.includes(name));
+          return names.some((name) => {
+            if (!name.includes(query) && !query.includes(name)) return false;
+            // strictSearch 模拟 TMDB 精确搜索：query 带尾部季数（喜人奇妙夜3）时，
+            // 正式名不带该数字（喜人奇妙夜）不应命中，必须靠候选词剥离后再搜。
+            if (strictSearch) {
+              const tail = query.match(/(\d{1,2})$/);
+              if (tail && !new RegExp(`${tail[1]}$`).test(name)) return false;
+            }
+            return true;
+          });
         })
         .filter((item) => {
           if (!year) return true;

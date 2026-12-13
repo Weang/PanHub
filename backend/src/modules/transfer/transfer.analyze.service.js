@@ -40,27 +40,36 @@ function looksRelated(query, title) {
   return a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a));
 }
 
-/** 从资源标题与文件夹名生成候选查询，先原词，再去掉「第N季 / 尾部数字」 */
+/**
+ * 从资源标题与文件夹名生成候选查询。
+ * 原词一定排在最前：只有原词在 TMDB 搜不到时才会退到削季号的候选，
+ * 这样「唐人街探案3 / 流浪地球2」这类真片名数字不会被误删（原词就能命中）。
+ * 综艺常被写成「喜人奇妙夜3」——尾部季数紧贴片名且无空格，TMDB 搜全称是 0 结果，
+ * 因此额外补一个「剥离紧贴尾数」的低优先级候选（喜人奇妙夜3 → 喜人奇妙夜）。
+ */
 function candidateQueries(titles) {
   const queries = [];
+  const push = (candidate) => {
+    if (candidate && candidate.length >= 2 && !queries.includes(candidate)) queries.push(candidate);
+  };
   for (const raw of titles) {
     const base = cleanTitle(raw);
     if (!base) continue;
-    for (const candidate of [
-      base,
-      base.replace(/第[一二三四五六七八九十\d]+季/g, ' ').trim(),
-      base.replace(/\s+\d{1,2}$/, '').trim(),
-    ]) {
-      if (candidate && !queries.includes(candidate)) queries.push(candidate);
-    }
+    push(base);
+    push(base.replace(/第[一二三四五六七八九十\d]+季/g, ' ').trim());
+    push(base.replace(/\s+\d{1,2}$/, '').trim());
+    push(base.replace(/\d{1,2}$/, '').trim());
   }
   return queries.slice(0, 8);
 }
 
-/** 文件里有集号或日期就按剧集处理，否则按电影 */
-function inferType(files) {
+/** 文件里有集号、日期或综艺「第N期」标记就按剧集处理，否则按电影 */
+export function inferType(files) {
   for (const file of files) {
-    const parsed = parseEpisodeFromFileName(file.name);
+    const name = String(file.name || '');
+    // 综艺常用「第1期 / 第01期 / 20261211第1期」命名，解析不出集号但是明确的分集
+    if (/第\s*\d+\s*期/.test(name)) return 'series';
+    const parsed = parseEpisodeFromFileName(name);
     if (parsed.episodeNumber || parsed.airDate) return 'series';
   }
   return 'movie';
@@ -87,7 +96,8 @@ export async function identifyMedia({ titles = [], typeHint = 'series' } = {}) {
           type: hit.type,
           title: local?.title || detail.title,
           year: local?.year || detail.year,
-          mediaItemId: local?.id || null,
+          // findLocalByTmdbId 返回的是 mediaItemId，不是 id
+          mediaItemId: local?.mediaItemId || local?.id || null,
         };
       } catch (error) {
         logger.warn('转存后识别影视失败，继续尝试下一个候选', { query, type, error: error.message });
