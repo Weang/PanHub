@@ -9,6 +9,9 @@ const {
   parseAirDateFromName,
   buildAirDateIndex,
   matchEpisodeByAirDate,
+  parseIssueFromFileName,
+  buildIssueIndex,
+  matchEpisodeByIssue,
 } = await import('../src/utils/airDate.js');
 const { parseResourceTitle } = await import('../src/modules/resource/resource.parser.js');
 const { parseEpisodeFromFileName } = await import('../src/utils/fileNaming.js');
@@ -157,6 +160,85 @@ test('整理命名：日期文件按 TMDB air_date 命名，歧义文件跳过',
   });
   assert.equal(ambiguous.plan.length, 0);
   assert.equal(ambiguous.skipped.length, 1);
+});
+
+/* ---------------------------- 综艺期数映射 ---------------------------- */
+
+const ISSUE_EPISODES = [
+  // 每季都有「第N期上/下」，用来验证跨季歧义必须靠季号消歧
+  { seasonNumber: 3, episodeNumber: 11, title: '第6期上：上季的同名期' },
+  { seasonNumber: 4, episodeNumber: 11, title: '第6期上：长城脚下的我们' },
+  { seasonNumber: 4, episodeNumber: 12, title: '第6期下：长城脚下的我们' },
+  { seasonNumber: 4, episodeNumber: 13, title: '第7期上：sabai sabai的泰北兴趣班' },
+  { seasonNumber: 4, episodeNumber: 21, title: '第 21 集' },
+];
+
+test('期数解析：认第N期上/下，不认第N集、无上下、先导片', () => {
+  assert.deepEqual(parseIssueFromFileName('第6期上：笨蛋杀手2.0，白敬亭“枪杀”老板.mkv'), { issueNumber: 6, half: '上' });
+  assert.deepEqual(parseIssueFromFileName('2026.11.21.第10期下：天塌了.mkv'), { issueNumber: 10, half: '下' });
+  assert.deepEqual(parseIssueFromFileName('第01期上.mkv'), { issueNumber: 1, half: '上' });
+  assert.deepEqual(parseIssueFromFileName('第6期加更：xxx.mkv'), { issueNumber: 6, half: null }, '加更无上下，half=null');
+  assert.equal(parseIssueFromFileName('某剧 第6集.mp4'), null, '第N集是剧集不是综艺期');
+  assert.equal(parseIssueFromFileName('先导片上：沈腾沙滩十八滚.mkv'), null);
+});
+
+test('期数索引：从 TMDB 集名建 (期号,上下) → 季集，忽略「第N集」占位名', () => {
+  const index = buildIssueIndex(ISSUE_EPISODES);
+  assert.deepEqual([...index.keys()].sort(), ['6:上', '6:下', '7:上']);
+  assert.equal(index.get('7:上')[0].episodeNumber, 13);
+});
+
+test('期数映射：跨季同名靠季号消歧，无季号判 ambiguous，缺集判 none', () => {
+  const index = buildIssueIndex(ISSUE_EPISODES);
+  // 无季号 → 第6期上命中 S03E11 + S04E11，歧义
+  assert.equal(matchEpisodeByIssue({ issueNumber: 6, half: '上' }, index).status, 'ambiguous');
+  // 传季号 → 唯一命中
+  const hit = matchEpisodeByIssue({ issueNumber: 6, half: '上' }, index, { seasonNumber: 4 });
+  assert.equal(hit.status, 'matched');
+  assert.equal(hit.episode.episodeNumber, 11);
+  assert.equal(matchEpisodeByIssue({ issueNumber: 99, half: '上' }, index).status, 'none');
+  assert.equal(matchEpisodeByIssue({ issueNumber: 6, half: null }, index).status, 'none', '无上下不猜');
+  // 「第21集」不是期数，不能被索引/命中
+  assert.equal(matchEpisodeByIssue({ issueNumber: 21, half: '上' }, index).status, 'none');
+});
+
+test('整理命名：无日期的「第N期上/下」靠路径季号+TMDB集名定位，不再错配成纯数字', () => {
+  const files = [
+    // 路径带「第4季」，文件名无日期、无 SxxEyy —— 旧逻辑会把「第6期上」的 6 当 E06
+    { name: '第6期上：笨蛋杀手2.0，白敬亭“枪杀”老板.mkv', path: '/tmp/X综艺 第4季/第6期上.mkv', sizeBytes: 100 },
+    { name: '第6期下：沈腾刀人被多人目击.mkv', path: '/tmp/X综艺 第4季/第6期下.mkv', sizeBytes: 90 },
+    { name: '第7期上：泰国限定皮肤.mkv', path: '/tmp/X综艺 第4季/第7期上.mkv', sizeBytes: 80 },
+    // 加更无上下，TMDB 集名无对应 → 跳过不猜
+    { name: '第6期加更：笨狼沈腾乱开枪.mkv', path: '/tmp/X综艺 第4季/第6期加更.mkv', sizeBytes: 70 },
+  ];
+  const result = buildOrganizePlan(files, { title: '现在就出发', year: 2023, type: 'series', episodes: ISSUE_EPISODES });
+  assert.deepEqual(result.plan.map((e) => e.newName), [
+    '现在就出发 - S04E11.mkv',
+    '现在就出发 - S04E12.mkv',
+    '现在就出发 - S04E13.mkv',
+  ]);
+  assert.deepEqual(result.skipped.map((f) => f.name), ['第6期加更：笨狼沈腾乱开枪.mkv']);
+  const issueDecision = result.decisions.find(
+    (d) => d.name.startsWith('第6期上') && d.action === '期数识别',
+  );
+  assert.ok(issueDecision, '应有期数识别决策');
+  assert.match(issueDecision.detail, /第6期上.*S04E11/);
+});
+
+test('整理命名：显式 SxxEyy 与日期命中不会被期数映射覆盖', () => {
+  const files = [
+    { name: '第6期上 S04E99 明确集号.mkv', path: '/tmp/X综艺 第4季/a.mkv', sizeBytes: 100 },
+    { name: '2026.11.21.第7期上：日期命中.mkv', path: '/tmp/X综艺 第4季/b.mkv', sizeBytes: 90 },
+  ];
+  const episodes = [
+    ...ISSUE_EPISODES,
+    { seasonNumber: 4, episodeNumber: 13, airDate: '2026-11-21', title: '第7期上：sabai sabai的泰北兴趣班' },
+  ];
+  const result = buildOrganizePlan(files, { title: '现在就出发', year: 2023, type: 'series', episodes });
+  assert.deepEqual(result.plan.map((e) => e.newName), [
+    '现在就出发 - S04E99.mkv', // 显式 SxxEyy 优先
+    '现在就出发 - S04E13.mkv', // 日期命中优先（且恰好与期数一致）
+  ]);
 });
 
 /* ---------------------------- 选优接入 ---------------------------- */

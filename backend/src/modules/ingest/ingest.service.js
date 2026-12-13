@@ -15,7 +15,10 @@ import {
   isVideoFile, isSubtitleFile, parseEpisodeFromFileName, inferSeasonFromPath, safeName, pad2,
   isNonFeatureVersion, qualityFromFileName,
 } from '../../utils/fileNaming.js';
-import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
+import {
+  buildAirDateIndex, matchEpisodeByAirDate,
+  parseIssueFromFileName, buildIssueIndex, matchEpisodeByIssue,
+} from '../../utils/airDate.js';
 import { Errors } from '../../utils/errors.js';
 import { logSearchResult } from '../../utils/searchLog.js';
 import { randomTempDir } from '../../utils/randomDir.js';
@@ -319,6 +322,7 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
   // 规则无法定位季集的视频：留给 AI 兜底比对（有文件但没识别出来）
   const unresolvedVideos = [];
   const dateIndex = episodes.length ? buildAirDateIndex(episodes) : null;
+  const issueIndex = episodes.length ? buildIssueIndex(episodes) : null;
 
   const videos = files.filter((file) => isVideoFile(file.name));
   if (!videos.length) {
@@ -385,14 +389,9 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
           continue;
         }
       }
-      if (!parsed.episodeNumber) {
-        skipped.push(file);
-        unresolvedVideos.push(file);
-        note(file, '跳过', '文件名里解析不到季集号，也没有可匹配的播出日期，规则不猜集号（已交 AI 比对）');
-        continue;
-      }
       // 文件名没明示季号（如 001.mp4 / 第5集）时，从上层文件夹名推断季（S01/Season 01/第1季），
       // 避免多季合集里各季的 001.mp4 都被当成 S01E01 而相互当作重复跳过。
+      // 季号推断提前，也供下面的期数映射消歧（每季都有「第N期上」，需靠季号定位唯一集）。
       let seasonNumber = parsed.seasonNumber;
       if (seasonNumber == null) {
         const folderSeason = inferSeasonFromPath(file.path || file.fullPath || '');
@@ -402,6 +401,34 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
         } else {
           seasonNumber = 1; // 既无文件名季也无文件夹季，仍按第1季（保持旧行为）
         }
+      }
+      // 综艺期数：文件名含明确「第N期上/下」时，用 TMDB 集名索引（形如「第7期上：…」）定位季集。
+      // 只在集号是纯数字兜底猜出来的时候启用——避免「第6期上」里的 6 被当成 E06。
+      // 每季都有「第N期上/下」，用已推断的季号过滤消歧；无季号线索时按 ambiguous 跳过，绝不猜。
+      // 显式 SxxEyy（inferredSeason=false）与上面日期命中的结果都不受影响，优先级最高。
+      const issue = issueIndex ? parseIssueFromFileName(file.name) : null;
+      if (issue && parsed.inferredSeason && issueIndex) {
+        const match = matchEpisodeByIssue(issue, issueIndex, { seasonNumber });
+        if (match.status === 'matched') {
+          parsed = {
+            seasonNumber: match.episode.seasonNumber,
+            episodeNumber: match.episode.episodeNumber,
+            inferredSeason: false,
+          };
+          note(file, '期数识别', `第${issue.issueNumber}期${issue.half} → S${pad2(match.episode.seasonNumber)}E${pad2(match.episode.episodeNumber)}（TMDB 集名比对）`);
+        } else {
+          // 索引里查不到或不唯一：不猜集号，交给 AI 兜底
+          skipped.push(file);
+          unresolvedVideos.push(file);
+          note(file, '跳过', `第${issue.issueNumber}期${issue.half} 在 TMDB 集名索引里${match.status === 'ambiguous' ? '不唯一（缺少季号线索）' : '找不到'}，规则不猜集号（已交 AI 比对）`);
+          continue;
+        }
+      }
+      if (!parsed.episodeNumber) {
+        skipped.push(file);
+        unresolvedVideos.push(file);
+        note(file, '跳过', '文件名里解析不到季集号，也没有可匹配的播出日期，规则不猜集号（已交 AI 比对）');
+        continue;
       }
       const key = `${seasonNumber}:${parsed.episodeNumber}`;
       // 补缺场景：只把目标缺失集整理进正式目录，已存在的集留在暂存目录（不重复入库）

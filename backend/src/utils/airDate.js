@@ -131,3 +131,69 @@ export function matchEpisodeByAirDate(parsed, index, { yearHint = null, seasonNu
   if (unique.length > 1) return { status: 'ambiguous', candidates: unique };
   return { status: 'none', candidates: [] };
 }
+
+/* ---------------- 综艺「第N期上/下」→ 季集 ---------------- */
+
+/**
+ * 从文件名解析综艺期号与上下半期。
+ * 只认明确的「第N期…」，区别于「第N集/话/回」（那是剧集）；
+ * half 为 '上'/'下'，或 null（如「第6期加更」无上下，此时无法用期数定位唯一集，后续会跳过不猜）。
+ * 文件名常带日期前缀（2026.11.21.第7期上…），本函数只看期号部分，不依赖日期。
+ * @returns {{issueNumber:number, half:'上'|'下'|null}|null}
+ */
+export function parseIssueFromFileName(name) {
+  const text = String(name || '').replace(/\.[^.]+$/, '');
+  const m = text.match(/第\s*(\d{1,3})\s*期/);
+  if (!m) return null;
+  const issueNumber = Number(m[1]);
+  if (!Number.isInteger(issueNumber) || issueNumber < 1 || issueNumber > 999) return null;
+  const halfMatch = text.match(/第\s*\d{1,3}\s*期\s*([上下])/);
+  return { issueNumber, half: halfMatch ? halfMatch[1] : null };
+}
+
+/**
+ * 建立「期号+上下 → 季集」索引，数据来自 TMDB 集名（形如「第7期上：…」）。
+ * 兼容集名里带空格（「第 7 期上」）与全角冒号。
+ * 同一 (期号, 上下) 若映射到多个季集（跨季重名），视为歧义保留全部候选，交给匹配函数裁决。
+ */
+export function buildIssueIndex(episodes = []) {
+  const index = new Map();
+  const seen = new Set();
+  for (const episode of episodes) {
+    const seasonNumber = Number(episode?.seasonNumber ?? episode?.season_number);
+    const episodeNumber = Number(episode?.episodeNumber ?? episode?.episode_number);
+    const title = String(episode?.title ?? episode?.name ?? '');
+    if (!Number.isFinite(seasonNumber) || !Number.isFinite(episodeNumber)) continue;
+    const m = title.match(/第\s*(\d{1,3})\s*期\s*([上下])/);
+    if (!m) continue;
+    const key = `${Number(m[1])}:${m[2]}`;
+    const id = `${seasonNumber}:${episodeNumber}`;
+    if (seen.has(`${key}|${id}`)) continue;
+    seen.add(`${key}|${id}`);
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push({ seasonNumber, episodeNumber, title, issueNumber: Number(m[1]), half: m[2] });
+  }
+  return index;
+}
+
+/**
+ * 把解析出的 (期号, 上下) 映射到具体季集。
+ * @param {{issueNumber:number, half:'上'|'下'}} parsed
+ * @param {Map} index buildIssueIndex 的产物
+ * @param {{seasonNumber?:number}} options 可选：已知季号时过滤，避免跨季重名歧义
+ * @returns {{status:'matched'|'ambiguous'|'none', episode?:object, candidates:object[]}}
+ */
+export function matchEpisodeByIssue(parsed, index, { seasonNumber = null } = {}) {
+  if (!parsed || !index) return { status: 'none', candidates: [] };
+  // 没有上/下半期标记时，一个期号对应多集，无法唯一定位，直接判 none（不猜）。
+  if (parsed.half !== '上' && parsed.half !== '下') return { status: 'none', candidates: [] };
+  const key = `${parsed.issueNumber}:${parsed.half}`;
+  let candidates = index.get(key) || [];
+  if (seasonNumber !== null && seasonNumber !== undefined) {
+    candidates = candidates.filter((entry) => entry.seasonNumber === Number(seasonNumber));
+  }
+  const unique = [...new Map(candidates.map((entry) => [`${entry.seasonNumber}:${entry.episodeNumber}`, entry])).values()];
+  if (unique.length === 1) return { status: 'matched', episode: unique[0], candidates: unique };
+  if (unique.length > 1) return { status: 'ambiguous', candidates: unique };
+  return { status: 'none', candidates: [] };
+}
