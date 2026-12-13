@@ -460,7 +460,7 @@ async function openItem(item) {
 
 onMounted(async () => {
   await loadOptions();
-  // 支持从其它页面带关键词直达（例如影视详情 → 搜索资源）
+  // 支持从其它页面带关键词直达
   const initial = String(route.query.q || '').trim();
   if (initial) {
     keyword.value = initial;

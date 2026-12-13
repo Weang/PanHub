@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="网盘管理" description="各网盘账号状态与转存记录。当前只有夸克支持真实转存。">
+    <PageHeader title="网盘管理" description="管理各网盘账号的凭据、状态与转存路径。">
       <template #actions>
         <el-button size="small" :loading="refreshingAll" :icon="Refresh" @click="refreshAllAccounts">全部重新检测</el-button>
         <el-button size="small" type="primary" :icon="Plus" @click="openAddAccount">添加网盘账号</el-button>
@@ -295,101 +295,6 @@
       </template>
     </el-dialog>
 
-    <section class="ph-card pad" style="margin-bottom: 14px">
-      <div class="ph-card-title" style="margin-bottom: 10px">转存任务</div>
-      <div class="mini-grid">
-        <div><b>{{ transferStats.total }}</b><span>累计</span></div>
-        <div><b>{{ transferStats.completed }}</b><span>成功</span></div>
-        <div><b class="danger-text">{{ transferStats.failed }}</b><span>失败</span></div>
-        <div><b>{{ transferStats.active }}</b><span>进行中</span></div>
-      </div>
-      <div class="ph-muted" style="font-size: 12.5px; margin-top: 10px">
-        已转存 {{ formatBytes(transferStats.totalBytes) }}
-      </div>
-    </section>
-
-    <div class="ph-card">
-        <div class="ph-card-head">
-          <span class="ph-card-title"><el-icon><Tickets /></el-icon> 转存记录</span>
-          <div class="ph-row" style="gap: 8px">
-            <el-select v-model="statusFilter" size="small" style="width: 120px" @change="loadTransfers">
-              <el-option label="全部状态" value="" />
-              <el-option label="已完成" value="completed" />
-              <el-option label="失败" value="failed" />
-              <el-option label="进行中" value="running" />
-              <el-option label="待执行" value="pending" />
-            </el-select>
-            <el-button size="small" :icon="Refresh" @click="loadTransfers">刷新</el-button>
-          </div>
-        </div>
-        <div class="ph-card-body" style="padding: 0">
-          <el-table :data="transfers" style="width: 100%" :empty-text="transfersLoading ? '加载中…' : '还没有转存记录'">
-            <el-table-column label="整理后的文件 / 路径" min-width="280">
-              <template #default="{ row }">
-                <div class="cell-title" @click="openDetail(row)">{{ finalName(row) }}</div>
-                <div class="ph-muted cell-sub">{{ finalPath(row) }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column label="网盘" width="140">
-              <template #default="{ row }">{{ row.cloudName || row.cloudProviderLabel || '未知' }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="110">
-              <template #default="{ row }">
-                <TaskStatusTag :status="row.status" />
-              </template>
-            </el-table-column>
-            <el-table-column label="文件" width="90">
-              <template #default="{ row }">
-                <span class="ph-mono">{{ row.fileTotal || row.fileCount || 0 }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="大小" width="100">
-              <template #default="{ row }">{{ row.totalBytes ? formatBytes(row.totalBytes) : '未知' }}</template>
-            </el-table-column>
-            <el-table-column label="时间" width="150">
-              <template #default="{ row }">{{ row.finishedAt ? fromNow(row.finishedAt) : fromNow(row.createdAt) }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="150" align="right">
-              <template #default="{ row }">
-                <el-button size="small" link @click="openDetail(row)">详情</el-button>
-                <el-button v-if="row.status === 'failed'" size="small" link type="primary" @click="retry(row)">重试</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </div>
-    </div>
-
-    <el-drawer v-model="detailVisible" title="转存详情" size="520px">
-      <div v-if="detail">
-        <div class="ph-row" style="gap: 8px; flex-wrap: wrap">
-          <TaskStatusTag :status="detail.status" />
-          <span class="ph-chip">{{ detail.shareTitle || detail.shareId }}</span>
-          <span class="ph-chip">{{ detail.fileCount || 0 }} 个视频</span>
-          <span class="ph-chip">{{ detail.totalBytes ? formatBytes(detail.totalBytes) : '大小未知' }}</span>
-        </div>
-        <div class="detail-line"><span>网盘</span><span>{{ detail.cloudName || detail.cloudProviderLabel || '未知' }}</span></div>
-        <div class="detail-line"><span>分享链接</span><code>{{ detail.shareUrl }}</code></div>
-        <div class="detail-line"><span>分享内路径</span><code>{{ detail.sharePath || '根目录' }}</code></div>
-        <div class="detail-line"><span>目标目录</span><code>{{ detail.targetPath }}</code></div>
-        <div v-if="detail.error" class="detail-line"><span>错误</span><span class="danger-text">{{ detail.error }}</span></div>
-
-        <div class="detail-title">真实文件清单</div>
-        <div v-if="!(detail.files || []).length" class="ph-muted" style="font-size: 12px">
-          没有记录到文件。若转存被跳过（目标目录已存在同名内容），这里会为空。
-        </div>
-        <div v-else class="file-list">
-          <div v-for="file in detail.files" :key="file.id" class="file-row">
-            <el-icon :size="13"><VideoPlay /></el-icon>
-            <div class="file-main">
-              <div class="file-name">{{ file.name }}</div>
-              <div class="ph-muted file-path">{{ file.path }}</div>
-            </div>
-            <span class="file-size">{{ file.size ? formatBytes(file.size) : '未知' }}</span>
-          </div>
-        </div>
-      </div>
-    </el-drawer>
-
     <FileBrowserDialog
       v-model="browserVisible"
       :account-id="browserAccount.id"
@@ -411,16 +316,13 @@ import {
   Link,
   Plus,
   Refresh,
-  Tickets,
-  VideoPlay,
   Warning,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
-import TaskStatusTag from '../components/TaskStatusTag.vue';
 import FileBrowserDialog from '../components/FileBrowserDialog.vue';
 import { api } from '../api/index.js';
-import { formatBytes, fromNow } from '../utils/format.js';
+import { formatBytes } from '../utils/format.js';
 
 const providers = ref([]);
 const browserVisible = ref(false);
@@ -647,14 +549,6 @@ const savingAccount = ref(false);
 const refreshingId = ref(null);
 const refreshingAll = ref(false);
 
-const transferStats = ref({ total: 0, completed: 0, failed: 0, active: 0, totalBytes: 0 });
-const transfers = ref([]);
-const transfersLoading = ref(false);
-const statusFilter = ref('');
-
-const detailVisible = ref(false);
-const detail = ref(null);
-
 const PROVIDER_LABELS = { quark: '夸克', uc: 'UC', 115: '115', 123: '123', guangya: '光鸭', tianyi: '天翼' };
 
 function providerLabel(provider) {
@@ -673,21 +567,6 @@ const PROVIDER_ICONS = {
 
 function providerIcon(provider) {
   return PROVIDER_ICONS[provider] || { mark: '云', color: 'var(--ph-accent)', bg: 'var(--ph-accent-soft)' };
-}
-
-/** 整理后的文件名：优先 savedNames（转存扫描到的实际文件名） */
-function finalName(row) {
-  const names = row.savedNames || [];
-  return names[0] || row.shareTitle || row.resourceTitle || row.shareId || '—';
-}
-
-/** 整理后的完整路径：目标目录 + 文件名 */
-function finalPath(row) {
-  const name = finalName(row);
-  const base = String(row.targetPath || '').replace(/\/+$/, '');
-  if (!base) return name;
-  if (name.startsWith('/')) return name;
-  return `${base}/${name}`;
 }
 
 function statusText(status) {
@@ -949,49 +828,6 @@ async function loadAccounts() {
   }
 }
 
-async function loadStats() {
-  try {
-    transferStats.value = await api.transfers.stats();
-  } catch (error) {
-    ElMessage.error(error.message);
-  }
-}
-
-async function loadTransfers() {
-  transfersLoading.value = true;
-  try {
-    const result = await api.transfers.list({
-      status: statusFilter.value || undefined,
-      pageSize: 20,
-    });
-    transfers.value = result.items || [];
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    transfersLoading.value = false;
-  }
-}
-
-async function openDetail(row) {
-  detailVisible.value = true;
-  detail.value = null;
-  try {
-    detail.value = await api.transfers.detail(row.id);
-  } catch (error) {
-    ElMessage.error(error.message);
-  }
-}
-
-async function retry(row) {
-  try {
-    await api.transfers.retry(row.id);
-    ElMessage.success('已重新排队，可在任务中心查看进度');
-    await loadTransfers();
-  } catch (error) {
-    ElMessage.error(error.message);
-  }
-}
-
 onBeforeUnmount(stopQrPolling);
 
 onMounted(async () => {
@@ -1004,7 +840,6 @@ onMounted(async () => {
   } catch {
     /* 读取失败时用默认 /PanHub */
   }
-  await Promise.all([loadStats(), loadTransfers()]);
 });
 </script>
 
@@ -1430,105 +1265,6 @@ onMounted(async () => {
 .quota-text {
   margin-top: 6px;
   font-size: 12.5px;
-  color: var(--ph-text-3);
-}
-.mini-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-}
-.mini-grid > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.mini-grid b {
-  font-size: 17px;
-  font-variant-numeric: tabular-nums;
-}
-.mini-grid span {
-  font-size: 12px;
-  color: var(--ph-text-3);
-}
-.danger-text {
-  color: var(--ph-danger);
-}
-.cell-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cell-title:hover {
-  color: var(--ph-accent);
-}
-.cell-sub {
-  font-size: 12px;
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.detail-line {
-  display: flex;
-  gap: 10px;
-  padding: 7px 0;
-  border-bottom: 1px dashed var(--ph-border);
-  font-size: 12.5px;
-}
-.detail-line > span:first-child {
-  width: 84px;
-  flex: none;
-  color: var(--ph-text-3);
-}
-.detail-line code {
-  font-family: var(--ph-mono);
-  font-size: 12.5px;
-  word-break: break-all;
-}
-.detail-title {
-  margin: 16px 0 8px;
-  font-size: 13px;
-  font-weight: 650;
-}
-.file-list {
-  border: 1px solid var(--ph-border);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.file-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--ph-border);
-  font-size: 12px;
-}
-.file-row:last-child {
-  border-bottom: none;
-}
-.file-main {
-  flex: 1;
-  min-width: 0;
-}
-.file-name {
-  font-weight: 550;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file-path {
-  font-size: 12px;
-  font-family: var(--ph-mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file-size {
-  flex: none;
-  font-size: 12px;
   color: var(--ph-text-3);
 }
 .qr-entry {

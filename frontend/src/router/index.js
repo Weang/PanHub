@@ -80,7 +80,7 @@ const routes = [
         path: 'search',
         name: 'search',
         component: () => import('../views/ResourceSearchView.vue'),
-        meta: { title: '搜索', crumb: ['搜索'] },
+        meta: { title: '搜索影视', crumb: ['搜索影视'] },
       },
       {
         path: 'cloud',

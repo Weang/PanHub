@@ -1,143 +1,58 @@
 <template>
   <div>
-    <PageHeader title="搜索">
+    <PageHeader title="搜索影视">
       <template #actions>
-        <el-button size="small" :icon="Setting" @click="openSearchConfig">搜索配置</el-button>
-        <router-link to="/cloud">
-          <el-button size="small">网盘与转存</el-button>
+        <router-link to="/settings">
+          <el-button size="small" :icon="Setting">TMDB 设置</el-button>
         </router-link>
       </template>
     </PageHeader>
 
-    <!-- 搜索模式切换：影视 / 资源 -->
-    <div class="mode-tabs">
-      <button type="button" class="mode-tab" :class="{ 'is-active': mode === 'title' }" @click="switchMode('title')">
-        <span class="mode-mark">影</span>
-        <span class="mode-text"><b>搜索影视</b></span>
-      </button>
-      <button type="button" class="mode-tab" :class="{ 'is-active': mode === 'resource' }" @click="switchMode('resource')">
-        <span class="mode-mark res">资</span>
-        <span class="mode-text"><b>搜索资源</b></span>
-      </button>
+    <div v-if="!tmdbConfigured" class="ph-card pad notice-block">
+      <el-icon :size="18"><InfoFilled /></el-icon>
+      <div>
+        <strong>还没有配置 TMDB</strong>
+        <p class="ph-muted">
+          搜索按 TMDB 影视条目进行，需要先配置 TMDB API Key。
+          请到「系统设置 → 元数据（TMDB）」填写后返回。
+        </p>
+        <router-link to="/settings"><el-button size="small" type="primary">去配置</el-button></router-link>
+      </div>
     </div>
 
-    <!-- ============ 影视搜索 ============ -->
-    <template v-if="mode === 'title'">
-      <div v-if="!tmdbConfigured" class="ph-card pad notice-block">
-        <el-icon :size="18"><InfoFilled /></el-icon>
-        <div>
-          <strong>还没有配置 TMDB</strong>
-          <p class="ph-muted">
-            搜索按 TMDB 影视条目进行，需要先配置 TMDB API Key。
-            请到「系统设置 → 元数据（TMDB）」填写后返回。
-          </p>
-          <router-link to="/settings"><el-button size="small" type="primary">去配置</el-button></router-link>
-        </div>
-      </div>
-
-      <template v-else>
-        <div class="ph-card pad">
-          <div class="search-row">
-            <el-input
-              v-model="keyword"
-              placeholder="搜索影视名称，例如：沙丘 / 三体 / 飞驰人生"
-              size="large"
-              clearable
-              @keyup.enter="searchTitles"
-            >
-              <template #prefix><el-icon><Search /></el-icon></template>
-            </el-input>
-            <el-select v-model="typeFilter" size="large" style="width: 120px" @change="searchTitles">
-              <el-option label="全部" value="" />
-              <el-option label="电影" value="movie" />
-              <el-option label="电视剧" value="series" />
-            </el-select>
-            <el-button type="primary" size="large" :loading="searchingTitles" @click="searchTitles">搜索</el-button>
-          </div>
-        </div>
-
-        <div v-if="searchingTitles" class="ph-card pad" style="margin-top: 14px">
-          <el-skeleton :rows="4" animated />
-        </div>
-
-        <section v-else-if="titles.length" class="ph-card" style="margin-top: 14px">
-          <div class="ph-card-head">
-            <span class="ph-card-title"><el-icon><Film /></el-icon>TMDB 匹配结果</span>
-            <span class="ph-muted" style="font-size: 12px">共 {{ titles.length }} 条 · 点击进入影视详情</span>
-          </div>
-          <div class="ph-card-body">
-            <div class="title-grid">
-              <div v-for="item in titles" :key="`${item.type}-${item.tmdbId}`" class="title-card" @click="openTitle(item)">
-                <div class="title-cover">
-                  <img
-                    v-if="item.posterUrl"
-                    :src="item.posterUrl"
-                    :alt="item.title"
-                    loading="lazy"
-                    @error="$event.target.style.display = 'none'"
-                  />
-                  <div class="title-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
-                  <span class="title-type">{{ item.type === 'movie' ? '电影' : '剧集' }}</span>
-                  <span v-if="item.local" class="title-local" :class="item.local.missingEpisodeCount ? 'miss' : 'ok'">
-                    {{ item.local.missingEpisodeCount ? `本地缺 ${item.local.missingEpisodeCount} 集` : '本地已有' }}
-                  </span>
-                  <span v-else class="title-local none">未入库</span>
-                </div>
-                <div class="title-meta">
-                  <div class="title-name" :title="item.title">{{ item.title }}</div>
-                  <div class="title-sub">{{ item.year || '年份未知' }}<template v-if="item.rating"> · ★ {{ item.rating.toFixed(1) }}</template></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <EmptyState
-          v-if="!searchingTitles && hasSearchedTitles && !titles.length"
-          :icon="Search"
-          title="TMDB 没有匹配的影视"
-          description="换个片名试试，或去掉年份/季数等额外信息。"
-        />
-
-      </template>
-    </template>
-
-    <!-- ============ PanSou 资源搜索 ============ -->
     <template v-else>
       <div class="ph-card pad">
         <div class="search-row">
           <el-input
-            v-model="resKeyword"
-            placeholder="搜索网盘资源，例如：沙丘 2021 1080p"
+            v-model="keyword"
+            placeholder="搜索影视名称，例如：沙丘 / 三体 / 飞驰人生"
             size="large"
             clearable
-            @keyup.enter="searchResources"
+            @keyup.enter="searchTitles"
           >
             <template #prefix><el-icon><Search /></el-icon></template>
           </el-input>
-          <el-button type="primary" size="large" :loading="searchingResources" @click="searchResources">搜索资源</el-button>
-        </div>
-        <div class="quick-filters">
-          <span class="quick-label">快捷筛选</span>
-          <el-checkbox-group v-model="quickKeywords" size="small" class="quick-checks">
-            <el-checkbox v-for="word in quickOptions" :key="word" :value="word" border>{{ word }}</el-checkbox>
-          </el-checkbox-group>
+          <el-select v-model="typeFilter" size="large" style="width: 120px" @change="searchTitles">
+            <el-option label="全部" value="" />
+            <el-option label="电影" value="movie" />
+            <el-option label="电视剧" value="series" />
+          </el-select>
+          <el-button type="primary" size="large" :loading="searchingTitles" @click="searchTitles">搜索</el-button>
         </div>
       </div>
 
-      <div v-if="searchingResources" class="ph-card pad" style="margin-top: 14px">
-        <el-skeleton :rows="5" animated />
+      <div v-if="searchingTitles" class="ph-card pad" style="margin-top: 14px">
+        <el-skeleton :rows="4" animated />
       </div>
 
-      <!-- 本地已有：与输入片名匹配的本地影视，置顶显示 -->
-      <section v-if="localMatches.length && !searchingResources" class="ph-card" style="margin-top: 14px">
+      <section v-else-if="titles.length" class="ph-card" style="margin-top: 14px">
         <div class="ph-card-head">
-          <span class="ph-card-title"><el-icon><Folder /></el-icon>本地已有</span>
-          <span class="ph-muted" style="font-size: 12px">匹配到 {{ localMatches.length }} 部本地影视 · 点击查看详情</span>
+          <span class="ph-card-title"><el-icon><Film /></el-icon>TMDB 匹配结果</span>
+          <span class="ph-muted" style="font-size: 12px">共 {{ titles.length }} 条 · 点击进入影视详情</span>
         </div>
         <div class="ph-card-body">
           <div class="title-grid">
-            <div v-for="item in localMatches" :key="item.id" class="title-card" @click="openLocal(item)">
+            <div v-for="item in titles" :key="`${item.type}-${item.tmdbId}`" class="title-card" @click="openTitle(item)">
               <div class="title-cover">
                 <img
                   v-if="item.posterUrl"
@@ -148,166 +63,48 @@
                 />
                 <div class="title-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
                 <span class="title-type">{{ item.type === 'movie' ? '电影' : '剧集' }}</span>
-                <span class="title-local ok">本地已有</span>
+                <span v-if="item.local" class="title-local" :class="item.local.missingEpisodeCount ? 'miss' : 'ok'">
+                  {{ item.local.missingEpisodeCount ? `本地缺 ${item.local.missingEpisodeCount} 集` : '本地已有' }}
+                </span>
+                <span v-else class="title-local none">未入库</span>
               </div>
               <div class="title-meta">
                 <div class="title-name" :title="item.title">{{ item.title }}</div>
-                <div class="title-sub">{{ item.year || '年份未知' }}<template v-if="item.fileCount"> · {{ item.fileCount }} 个文件</template></div>
+                <div class="title-sub">{{ item.year || '年份未知' }}<template v-if="item.rating"> · ★ {{ item.rating.toFixed(1) }}</template></div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <section v-if="resources.length && !searchingResources" class="ph-card" style="margin-top: 14px">
-        <div class="ph-card-head">
-          <span class="ph-card-title"><el-icon><Tickets /></el-icon>PanSou 资源</span>
-          <span class="ph-muted" style="font-size: 12px">共 {{ resources.length }} 条 · 按网盘分组</span>
-        </div>
-        <div class="cloud-tabs">
-          <button type="button" class="cloud-tab" :class="{ 'is-active': activeCloud === '' }" @click="activeCloud = ''">
-            全部 <span class="cloud-count">{{ resources.length }}</span>
-          </button>
-          <button
-            v-for="group in cloudGroups"
-            :key="group.value"
-            type="button"
-            class="cloud-tab"
-            :class="{ 'is-active': activeCloud === group.value }"
-            @click="activeCloud = group.value"
-          >
-            {{ group.label }} <span class="cloud-count">{{ group.count }}</span>
-          </button>
-        </div>
-        <div class="ph-card-body">
-          <article v-for="item in visibleResources" :key="item.id" class="res-row">
-            <div class="res-main">
-              <div class="res-title">{{ item.title }}</div>
-              <div class="res-sub">
-                <span class="ph-chip">{{ cloudLabel(item.cloudType) }}</span>
-                <span v-if="item.resolution" class="ph-chip accent">{{ item.resolution }}</span>
-                <span v-if="item.sizeBytes" class="ph-chip">{{ formatBytes(item.sizeBytes) }}</span>
-                <span v-if="item.seasonRange" class="ph-chip">{{ item.seasonRange }}</span>
-                <span v-if="item.episodeRange" class="ph-chip">{{ item.episodeRange }}</span>
-              </div>
-            </div>
-            <div class="res-actions">
-              <el-button size="small" @click="openShare(item)">查看文件</el-button>
-              <el-button size="small" type="primary" plain :loading="transferringId === item.id" @click="transferOne(item)">一键转存</el-button>
-            </div>
-          </article>
-          <div v-if="!visibleResources.length" class="ph-muted" style="padding: 16px 0">该网盘下没有结果。</div>
-        </div>
-      </section>
-
       <EmptyState
-        v-if="hasSearchedResources && !searchingResources && !resources.length && !localMatches.length"
+        v-if="!searchingTitles && hasSearched && !titles.length"
         :icon="Search"
-        title="没有搜到匹配结果"
-        description="换个关键词试试，或检查 PanSou 配置。"
+        title="TMDB 没有匹配的影视"
+        description="换个片名试试，或去掉年份/季数等额外信息。"
       />
-
     </template>
-
-    <!-- 搜索配置弹窗 -->
-    <el-dialog v-model="configVisible" title="搜索配置" width="min(520px, 94vw)">
-      <el-form :model="searchConfig" label-width="150px">
-        <el-form-item label="PanSou 服务地址">
-          <el-input v-model="searchConfig.pansouBaseUrl" placeholder="http://192.168.1.10:8085" />
-        </el-form-item>
-        <el-form-item label="默认搜索源">
-          <el-select v-model="searchConfig.pansouDefaultSources" style="width: 100%">
-            <el-option label="全部（频道+插件）" value="all" />
-            <el-option label="频道 tg" value="tg" />
-            <el-option label="插件 plugin" value="plugin" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="结果上限">
-          <el-input-number v-model="searchConfig.resourceMaxResults" :min="20" :max="500" />
-        </el-form-item>
-        <el-form-item label="片库搜索">
-          <el-switch v-model="searchConfig.resourcePiankuEnabled" disabled />
-          <span class="ph-muted" style="font-size: 12px; margin-left: 10px">待接入，暂不生效</span>
-        </el-form-item>
-        <el-form-item label="Seedhub 搜索">
-          <el-switch v-model="searchConfig.resourceSeedhubEnabled" disabled />
-          <span class="ph-muted" style="font-size: 12px; margin-left: 10px">待接入，暂不生效</span>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="configVisible = false">取消</el-button>
-        <el-button type="primary" :loading="savingConfig" @click="saveSearchConfig">保存</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import {
-  Film, Folder, InfoFilled, Search, Setting, Tickets,
-} from '@element-plus/icons-vue';
+import { Film, InfoFilled, Search, Setting } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
-import { formatBytes } from '../utils/format.js';
 
 const route = useRoute();
 const router = useRouter();
 
-const mode = ref(route.query.mode === 'resource' ? 'resource' : 'title');
 const keyword = ref('');
 const typeFilter = ref('');
 const titles = ref([]);
-const hasSearchedTitles = ref(false);
+const hasSearched = ref(false);
 const searchingTitles = ref(false);
 const tmdbConfigured = ref(false);
-
-const resKeyword = ref('');
-const resources = ref([]);
-const localMatches = ref([]);   // 搜索资源时同时匹配的本地影视（在库）
-const hasSearchedResources = ref(false);
-const searchingResources = ref(false);
-const transferringId = ref(null);
-const quickKeywords = ref([]);
-const quickOptions = ['4k', '1080p', 'HDR', '杜比视界', 'H265', '国英双语', '中字'];
-const activeCloud = ref('');
-
-const configVisible = ref(false);
-const savingConfig = ref(false);
-const searchConfig = reactive({
-  pansouBaseUrl: '',
-  pansouDefaultSources: 'all',
-  resourceMaxResults: 200,
-  resourcePiankuEnabled: false,
-  resourceSeedhubEnabled: false,
-});
-
-function cloudLabel(type) {
-  return { quark: '夸克', uc: 'UC', p115: '115', p123: '123', guangya: '光鸭', tianyi: '天翼' }[type] || type || '未知';
-}
-
-/** 按网盘类型分组，供结果页切换查看 */
-const cloudGroups = computed(() => {
-  const counts = new Map();
-  for (const item of resources.value) {
-    const key = item.cloudType || 'unknown';
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([value, count]) => ({ value, label: cloudLabel(value), count }))
-    .sort((a, b) => b.count - a.count);
-});
-
-const visibleResources = computed(() =>
-  activeCloud.value ? resources.value.filter((item) => (item.cloudType || 'unknown') === activeCloud.value) : resources.value,
-);
-
-watch(resources, () => {
-  if (activeCloud.value && !cloudGroups.value.some((group) => group.value === activeCloud.value)) activeCloud.value = '';
-});
 
 async function loadConfig() {
   try {
@@ -316,41 +113,9 @@ async function loadConfig() {
     const item = byKey['tmdb.apiKey'];
     // secret 类型的 value 恒为空，必须看 configured
     tmdbConfigured.value = item?.type === 'secret' ? Boolean(item.configured) : Boolean(item?.value);
-    searchConfig.pansouBaseUrl = byKey['pansou.baseUrl']?.value || '';
-    searchConfig.pansouDefaultSources = byKey['pansou.defaultSources']?.value || 'all';
-    searchConfig.resourceMaxResults = Number(byKey['resource.maxResults']?.value) || 200;
-    searchConfig.resourcePiankuEnabled = Boolean(byKey['resource.piankuEnabled']?.value);
-    searchConfig.resourceSeedhubEnabled = Boolean(byKey['resource.seedhubEnabled']?.value);
   } catch (error) {
     ElMessage.error(error.message);
   }
-}
-
-async function openSearchConfig() {
-  await loadConfig();
-  configVisible.value = true;
-}
-
-async function saveSearchConfig() {
-  savingConfig.value = true;
-  try {
-    await api.settings.update({
-      'pansou.baseUrl': searchConfig.pansouBaseUrl,
-      'pansou.defaultSources': searchConfig.pansouDefaultSources,
-      'resource.maxResults': searchConfig.resourceMaxResults,
-    });
-    configVisible.value = false;
-    ElMessage.success('搜索配置已保存');
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    savingConfig.value = false;
-  }
-}
-
-function switchMode(next) {
-  mode.value = next;
-  router.replace({ path: '/search', query: next === 'resource' ? { mode: 'resource' } : {} });
 }
 
 async function searchTitles() {
@@ -363,7 +128,7 @@ async function searchTitles() {
   try {
     const result = await api.resources.tmdbSearch({ q, type: typeFilter.value || undefined });
     titles.value = result.items || [];
-    hasSearchedTitles.value = true;
+    hasSearched.value = true;
     if (!titles.value.length) ElMessage.info('TMDB 没有返回结果');
   } catch (error) {
     ElMessage.error(error.message);
@@ -382,95 +147,9 @@ function openTitle(item) {
   router.push(`/media/tmdb/${item.type}/${item.tmdbId}`);
 }
 
-function openLocal(item) {
-  router.push(`/media/${item.id}`);
-}
-
-/** 用原始片名搜索本地媒体库，只保留确有文件的在库条目 */
-async function searchLocalMedia(q) {
-  try {
-    const result = await api.media.list({ q, pageSize: 20 });
-    return (result.items || []).filter((item) => Number(item.fileCount || 0) > 0);
-  } catch {
-    // 本地搜索失败不影响 PanSou 资源搜索
-    return [];
-  }
-}
-
-async function searchResources() {
-  const q = resKeyword.value.trim();
-  if (!q) {
-    ElMessage.warning('请输入资源关键词');
-    return;
-  }
-  searchingResources.value = true;
-  localMatches.value = [];
-  // 本地匹配与 PanSou 资源搜索并发且互不影响：任一失败都不吞掉另一方的结果
-  // 本地用原始片名（不带 4k 等快捷词），避免在库条目匹配不到
-  const localPromise = searchLocalMedia(q);
-  let searchError = null;
-  try {
-    const fullKeyword = [q, ...quickKeywords.value].filter(Boolean).join(' ');
-    const result = await api.resources.search({ keyword: fullKeyword });
-    resources.value = result.items || result.resources || [];
-  } catch (error) {
-    searchError = error;
-    resources.value = [];
-  }
-  localMatches.value = await localPromise;
-  hasSearchedResources.value = true;
-  if (searchError) {
-    if (localMatches.value.length) ElMessage.warning(`资源搜索失败，仅显示本地匹配：${searchError.message}`);
-    else ElMessage.error(searchError.message);
-  } else if (!resources.value.length && !localMatches.value.length) {
-    ElMessage.info('没有搜到匹配结果');
-  }
-  searchingResources.value = false;
-}
-
-/** 查看文件：直接跳到网盘分享页，由网盘展示真实文件列表 */
-function openShare(item) {
-  const url = String(item.shareUrl || '').trim();
-  if (!url) {
-    ElMessage.warning('该资源没有分享链接');
-    return;
-  }
-  window.open(url, '_blank', 'noopener,noreferrer');
-}
-
-async function transferOne(item) {
-  if (transferringId.value) return;
-  transferringId.value = item.id;
-  try {
-    const result = await api.transfers.create({ items: [{ resourceId: item.id }] });
-    const created = result.transfers?.length || 0;
-    const duplicates = result.duplicates || [];
-    if (created) {
-      ElMessage.success('转存任务已创建，可在「网盘管理 → 转存记录」查看');
-      if (duplicates.length) ElMessage.info(`另有 ${duplicates.length} 个资源之前已转存过，已跳过`);
-    } else if (duplicates.length) {
-      // 命中去重：资源已转存过，不能笼统说「没有可转存的资源」
-      ElMessage.info('该资源之前已转存过，已跳过重复转存；可在「网盘管理 → 转存记录」查看');
-    } else {
-      ElMessage.info(result.rejected?.[0]?.reason || '没有可转存的资源');
-    }
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    transferringId.value = null;
-  }
-}
-
 onMounted(async () => {
   await loadConfig();
   const q = route.query.q ? String(route.query.q) : '';
-  if (mode.value === 'resource') {
-    if (q) {
-      resKeyword.value = q;
-      await searchResources();
-    }
-    return;
-  }
   const type = route.query.type ? String(route.query.type) : '';
   if (q) {
     keyword.value = q;
@@ -481,72 +160,10 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.mode-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.mode-tab {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 13px 16px;
-  border: 1px solid var(--ph-border);
-  border-radius: 12px;
-  background: var(--ph-panel);
-  color: var(--ph-text);
-  text-align: left;
-  cursor: pointer;
-  box-shadow: var(--ph-shadow-sm);
-  transition: border-color 0.16s ease, transform 0.16s ease;
-}
-.mode-tab:hover { transform: translateY(-2px); border-color: var(--ph-accent); }
-.mode-tab.is-active { border-color: var(--ph-accent); background: var(--ph-accent-soft); }
-.mode-mark {
-  width: 38px; height: 38px; flex: none; border-radius: 10px;
-  display: grid; place-items: center; color: #fff;
-  font-size: 16px; font-weight: 800;
-  background: linear-gradient(135deg, #1b3fa8, #3d6bff);
-}
-.mode-mark.res { background: linear-gradient(135deg, #a8671b, #ff9f3d); }
-.mode-text { display: flex; flex-direction: column; min-width: 0; }
-.mode-text b { font-size: 15px; font-weight: 700; }
-.mode-text small { margin-top: 2px; font-size: 12.5px; color: var(--ph-text-3); }
-
-.notice-block,
-.hint-block { display: flex; gap: 12px; align-items: flex-start; font-size: 13px; }
-.notice-block p,
-.hint-block p { margin: 6px 0 10px; font-size: 12.5px; line-height: 1.7; }
+.notice-block { display: flex; gap: 12px; align-items: flex-start; font-size: 13px; }
+.notice-block p { margin: 6px 0 10px; font-size: 12.5px; line-height: 1.7; }
 .search-row { display: flex; gap: 10px; }
 .search-row .el-input { flex: 1; }
-.quick-filters {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--ph-border);
-}
-.quick-label { font-size: 12.5px; font-weight: 600; color: var(--ph-text-2); }
-.quick-checks { display: flex; flex-wrap: wrap; gap: 6px 10px; }
-.quick-checks :deep(.el-checkbox) { margin-right: 0; height: 26px; }
-.cloud-tabs {
-  display: flex; flex-wrap: wrap; gap: 8px;
-  padding: 10px 16px; border-bottom: 1px solid var(--ph-border);
-}
-.cloud-tab {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 12px; border: 1px solid var(--ph-border); border-radius: 999px;
-  background: var(--ph-panel); color: var(--ph-text-2); font-size: 12px; cursor: pointer;
-}
-.cloud-tab:hover { border-color: var(--ph-accent); }
-.cloud-tab.is-active { border-color: var(--ph-accent); background: var(--ph-accent-soft); color: var(--ph-accent); font-weight: 600; }
-.cloud-count {
-  min-width: 18px; padding: 0 5px; border-radius: 999px;
-  background: var(--ph-panel-2); color: var(--ph-text-3); font-size: 12px; text-align: center;
-}
 .title-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1100px) { .title-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .title-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -578,18 +195,5 @@ onMounted(async () => {
 .title-meta { padding: 8px 10px 10px; }
 .title-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .title-sub { font-size: 12px; color: var(--ph-text-3); margin-top: 3px; }
-
-.res-row {
-  display: flex; align-items: center; gap: 14px;
-  padding: 12px 0; border-bottom: 1px solid var(--ph-border);
-}
-.res-row:last-child { border-bottom: none; }
-.res-main { flex: 1; min-width: 0; }
-.res-title { font-size: 13.5px; font-weight: 600; word-break: break-all; }
-.res-sub { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.res-actions { display: flex; gap: 6px; flex: none; }
-@media (max-width: 640px) {
-  .search-row { flex-direction: column; }
-  .res-row { flex-direction: column; align-items: flex-start; }
-}
+@media (max-width: 640px) { .search-row { flex-direction: column; } }
 </style>

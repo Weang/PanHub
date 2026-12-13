@@ -102,7 +102,7 @@
           </template>
         </el-table-column>
         <template #empty>
-          <EmptyState :icon="Tickets" title="暂无任务" description="同步媒体库、搜索资源等操作都会生成任务记录。" />
+          <EmptyState :icon="Tickets" title="暂无任务" description="同步媒体库、补缺失集等操作都会生成任务记录。" />
         </template>
       </el-table>
 

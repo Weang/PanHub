@@ -58,7 +58,7 @@
           @click="sidebarOpen = false"
         >
           <el-icon><Search /></el-icon>
-          <span>搜索</span>
+          <span>搜索影视</span>
         </router-link>
 
         <div class="ph-nav-group">其他</div>

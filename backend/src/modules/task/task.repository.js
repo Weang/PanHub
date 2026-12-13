@@ -228,8 +228,11 @@ export function listTasks({ status, type, page = 1, pageSize = 20 } = {}) {
   if (type) {
     where.push('type = @type');
     params.type = type;
+  } else {
+    // 转存是底层入库步骤，不再作为用户可见的「转存任务」展示
+    where.push("type NOT IN ('transfer.run', 'transfer.create')");
   }
-  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const clause = `WHERE ${where.join(' AND ')}`;
   const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 200);
   const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
   const db = getDb();

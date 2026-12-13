@@ -58,10 +58,6 @@
                   <el-icon><Plus /></el-icon>
                   <span>{{ isOngoing ? '入库并添加追更' : '添加入库' }}</span>
                 </el-button>
-                <el-button size="large" @click="searchResources">
-                  <el-icon><Search /></el-icon>
-                  <span>搜索资源</span>
-                </el-button>
               </template>
               <!-- 已入库：显示「播放」跳媒体服务器；未完结剧集另显示「添加追更」 -->
               <template v-else>
@@ -79,10 +75,6 @@
                 >
                   <el-icon><Star /></el-icon>
                   <span>{{ hasFollowRule ? '追更中' : '添加追更' }}</span>
-                </el-button>
-                <el-button size="large" @click="searchResources">
-                  <el-icon><Search /></el-icon>
-                  <span>搜索资源</span>
                 </el-button>
                 <el-button
                   v-if="isSeries && local.missingEpisodeCount"
@@ -383,7 +375,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Back, Link, Plus, Search, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
+import { Back, Link, Plus, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel } from '../utils/format.js';
@@ -621,9 +613,6 @@ async function subscribe() {
   } finally {
     subscribing.value = false;
   }
-}
-function searchResources() {
-  router.push({ path: '/search', query: { mode: 'resource', q: title.value } });
 }
 async function supplementMissing() {
   const mediaItemId = detail.value?.item?.id;

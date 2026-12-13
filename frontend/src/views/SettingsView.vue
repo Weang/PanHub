@@ -138,7 +138,6 @@ import {
   Collection,
   Download,
   Files,
-  List,
   Refresh,
   Setting,
   Tickets,
@@ -167,7 +166,6 @@ const GROUP_META = {
     icon: Collection,
     description: '缺失集检测用 TMDB 的完整剧集与播出日期作为基准。配置后可到「缺失剧集」页扫描。',
   },
-  resource: { label: '资源搜索（PanSou）', icon: List, description: 'PanSou 提供影视资源搜索能力。填好地址后可在「资源搜索」页直接搜索。' },
   cloud: { label: '网盘（夸克）', icon: Cloudy, description: '夸克网盘 Cookie 用于分享解析与转存，加密存储，不写入日志。' },
   storage: { label: '存储', icon: Files, description: '挂载服务的地址提示，仅作文档参考，不参与文件读写。' },
   follow: {
@@ -185,6 +183,8 @@ const GROUP_META = {
 const groups = computed(() => {
   const map = new Map();
   for (const item of settings.value) {
+    // resource 分组（PanSou）仅供底层自动补缺/追更使用，不再暴露给用户
+    if (item.group === 'resource') continue;
     if (!map.has(item.group)) {
       const metaInfo = GROUP_META[item.group] || { label: item.group, icon: Setting, description: '' };
       map.set(item.group, { key: item.group, ...metaInfo, items: [] });
