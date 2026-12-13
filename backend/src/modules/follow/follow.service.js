@@ -164,21 +164,39 @@ export function getMissingDateIndex(mediaItemId) {
  * 显式 SxxEyy 用集号，日期命名用 TMDB air_date；同日多集仍按歧义跳过。
  * 只读预览，不转存；单个分享失败不影响其它候选。
  */
-export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex = null, groups = [], maxPreview = 50 } = {}) {
+export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex = null, groups = [], maxPreview = 80 } = {}) {
   if (!episodeIndex || !Array.isArray(items) || !items.length || !groups.length) return items;
 
   const missingBySeason = new Map(
     groups.map((group) => [Number(group.seasonNumber), new Set((group.numbers || []).map(Number))]),
   );
+  // 排序：优先预览「可能覆盖缺失集」的资源——只有它们能确认覆盖。
+  // 原来纯按 matchScore 排序时，泛标题（如「喜人奇妙夜（2024）」）刷屏占据前50，
+  // 真正的带集号资源排在后面被截断，导致选不出候选。
+  // 权重：3=标题集号命中缺失集且季匹配，2=有集号/日期信号，1=泛标题。
+  const priority = (item) => {
+    const season = item.seasonNumber === null || item.seasonNumber === undefined ? null : Number(item.seasonNumber);
+    const target = groups.some((group) => season === null || season === Number(group.seasonNumber));
+    const start = Number(item.episodeStart);
+    const end = item.episodeEnd === null || item.episodeEnd === undefined ? start : Number(item.episodeEnd);
+    const hitMissing = target && Number.isFinite(start) && groups.some((group) => {
+      const wanted = new Set((group.numbers || []).map(Number));
+      const seasonOk = season === null || season === Number(group.seasonNumber);
+      if (!seasonOk) return false;
+      for (let n = start; n <= end && n <= start + 50; n += 1) if (wanted.has(n)) return true;
+      return false;
+    });
+    if (hitMissing) return 3;
+    if ((item.episodeStart !== null && item.episodeStart !== undefined) || Boolean(item.parsed?.airDate || item.airDate)) return 2;
+    return 1;
+  };
   const candidates = items
     .filter((item) => String(item.cloudType || '').toLowerCase() === 'quark' && item.shareUrl)
-    // 所有夸克候选都预览：既验证分享是否仍可用（失效分享标记 shareUnavailable，选优时排除），
-    // 也能用分享内文件名日期确认覆盖集。已用显式集号确认的候选同样要验证分享可用性。
-    .sort((a, b) => Number(b.matchScore || 0) - Number(a.matchScore || 0))
-    .slice(0, Math.min(Math.max(Number(maxPreview) || 50, 1), 80));
+    .sort((a, b) => priority(b) - priority(a) || Number(b.matchScore || 0) - Number(a.matchScore || 0))
+    .slice(0, Math.min(Math.max(Number(maxPreview) || 80, 1), 150));
 
   const cache = new Map();
-  for (const item of candidates) {
+  async function inspectItem(item) {
     const resourceId = typeof item.id === 'number' ? item.id : null;
     const cacheKey = `${resourceId || item.shareUrl}|${item.accessCode || ''}`;
     let share = cache.get(cacheKey);
@@ -231,6 +249,12 @@ export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex 
       if (!matched.has(key)) matched.set(key, episode);
     }
     if (matched.size) item.shareMatchedEpisodes = [...matched.values()];
+  }
+
+  // 并发分批预览：串行逐个预览 80~150 条要 1~3 分钟，8 并发可缩到十几秒。
+  const concurrency = 8;
+  for (let i = 0; i < candidates.length; i += concurrency) {
+    await Promise.all(candidates.slice(i, i + concurrency).map(inspectItem));
   }
   return items;
 }
