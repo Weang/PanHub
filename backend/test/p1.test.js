@@ -176,8 +176,8 @@ test('首页统计来自真实缺失数据', async () => {
   assert.equal(dashboard.body.data.missing.available, true);
   assert.equal(dashboard.body.data.missing.total, 1);
   assert.equal(dashboard.body.data.missing.seriesWithMissing, 1);
-  assert.equal(dashboard.body.data.recentMissing.length, 1);
-  assert.equal(dashboard.body.data.recentMissing[0].episodeNumber, 4);
+  // 最近发现的缺失剧集区块已从首页移除，dashboard 不再返回 recentMissing
+  assert.equal(dashboard.body.data.recentMissing, undefined);
 });
 
 test('再次同步媒体库不会删除 TMDB 的预期集（缺失集必须保留）', async () => {

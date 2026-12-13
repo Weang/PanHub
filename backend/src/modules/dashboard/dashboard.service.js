@@ -46,7 +46,6 @@ export function getDashboard() {
       matched: counts.matchedItems,
       total: counts.totalItems,
     },
-    recentMissing: mediaRepo.recentMissing(6),
     follow: {
       available: true,
       active: db
