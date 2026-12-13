@@ -19,6 +19,7 @@ export function readQualityPreference() {
     getSetting('preference.enabled') === true;
   return {
     enabled,
+    strategy: getSetting('preference.strategy') === 'space' ? 'space' : 'quality',
     resolution: String(getSetting('preference.resolution') || ''),
     dolbyVision: String(getSetting('preference.dolbyVision') ?? 'false') === 'true' ||
       getSetting('preference.dolbyVision') === true,
@@ -30,12 +31,32 @@ export function readQualityPreference() {
 }
 
 /**
+ * 归一化调用方传入的偏好（弹窗里临时选的），与系统设置合并。
+ * strategy: 'quality'（画质优先）| 'space'（空间优先）。
+ */
+export function normalizePreference(input = null) {
+  const base = readQualityPreference();
+  if (!input || typeof input !== 'object') return { ...base, strategy: 'quality' };
+  const pick = (key) => input[key] === undefined ? base[key] : (input[key] === true || input[key] === 'true');
+  return {
+    enabled: pick('enabled'),
+    resolution: input.resolution !== undefined ? String(input.resolution || '') : base.resolution,
+    dolbyVision: pick('dolbyVision'),
+    hdr: pick('hdr'),
+    highFps: pick('highFps'),
+    highBitrate: pick('highBitrate'),
+    strategy: ['quality', 'space'].includes(input.strategy) ? input.strategy : (base.strategy || 'quality'),
+  };
+}
+
+/**
  * 计算某个资源相对用户偏好的加分（0 ~ 0.3）。
  * item 需有 title / tags / resolution / sizeBytes 中的若干字段。
  */
 export function qualityPreferenceBonus(item = {}, prefs = null) {
   const p = prefs || readQualityPreference();
-  if (!p.enabled) return 0;
+  // 空间优先不依赖 enabled 开关，选了就生效；画质项仍需 enabled
+  if (!p.enabled && p.strategy !== 'space') return 0;
   const text = String(item.title || '');
   const tags = Array.isArray(item.tags) ? item.tags.join(' ') : '';
   const hay = `${text} ${tags}`;
@@ -50,6 +71,11 @@ export function qualityPreferenceBonus(item = {}, prefs = null) {
   if (p.highFps && RE.highFps.test(hay)) bonus += 0.05;
   if (p.highBitrate) {
     if (RE.highBitrate.test(hay) || Number(item.sizeBytes) >= 8 * 1024 * 1024 * 1024) bonus += 0.05;
+  }
+  // 空间优先：体积越小加分越高（对比 1GB 与 20GB，最多 ±0.1）
+  if (p.strategy === 'space') {
+    const gb = Number(item.sizeBytes) / (1024 ** 3);
+    if (Number.isFinite(gb) && gb > 0) bonus += Math.max(-0.1, Math.min(0.1, (10 - gb) / 100));
   }
   return Math.min(0.3, bonus);
 }

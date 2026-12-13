@@ -14,7 +14,7 @@ export function listAccounts() {
 
 export function listAccountsByProvider(provider) {
   return getDb()
-    .prepare('SELECT * FROM cloud_account WHERE provider = ? ORDER BY is_default DESC, id ASC')
+    .prepare('SELECT * FROM cloud_account WHERE provider = ? ORDER BY id ASC')
     .all(String(provider))
     .map(hydrate);
 }

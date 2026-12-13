@@ -115,6 +115,7 @@ router.post('/supplement-oneshot', (req, res) => {
       mediaItemId: Number(body.mediaItemId),
       // 用户勾选的季/集；不传则补全部缺失
       targets: Array.isArray(body.targets) ? body.targets : null,
+      preference: body.preference && typeof body.preference === 'object' ? body.preference : null,
     },
     priority: 5,
     dedupeKey: `follow.supplement.oneshot:${body.mediaItemId}`,

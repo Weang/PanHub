@@ -213,16 +213,22 @@ export function resolveAccountPath(provider = 'quark', mediaType = null, account
   return byType || configured;
 }
 
-/** 自动选择网盘：取该网盘下第一个已配置的账号，不依赖「默认账号」概念 */
+/** 自动选择网盘：剩余空间最大的已配置账号优先，不依赖「默认账号」概念 */
 export function pickTransferAccount(provider = 'quark') {
   const meta = getCloudProviderMeta(provider);
   if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
   if (!meta.capabilities.transfer) {
     throw Errors.unsupported(`${meta.label} 暂不支持转存：接口尚未接入`);
   }
-  const account = repo.listAccountsByProvider(provider)[0];
-  if (!account) throw Errors.validation(`尚未配置${meta.label}账号：请到「网盘管理」添加`);
-  return account;
+  const accounts = repo.listAccountsByProvider(provider);
+  if (!accounts.length) throw Errors.validation(`尚未配置${meta.label}账号：请到「网盘管理」添加`);
+  const remaining = (account) => {
+    const total = Number(account.quotaTotal) || 0;
+    const used = Number(account.quotaUsed) || 0;
+    return total > 0 ? total - used : -1;
+  };
+  accounts.sort((a, b) => remaining(b) - remaining(a));
+  return accounts[0];
 }
 
 /**

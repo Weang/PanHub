@@ -12,7 +12,7 @@ import * as libraryRepo from '../library/library.repository.js';
 import { taskQueue } from '../task/task.queue.js';
 import * as taskRepo from '../task/task.repository.js';
 import { getSetting } from '../settings/settings.service.js';
-import { readQualityPreference, qualityPreferenceBonus } from '../../utils/qualityPreference.js';
+import { readQualityPreference, qualityPreferenceBonus, normalizePreference } from '../../utils/qualityPreference.js';
 import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
 import { logger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
@@ -738,7 +738,10 @@ export async function runSupplementOneshot(ctx) {
   const episodeIndex = getMissingDateIndex(id);
   await attachShareDateInfo(search.items, { mediaItem, episodeIndex, groups });
   ctx.throwIfCancelled();
-  const selections = selectCandidates({ items: search.items, groups, rule: {}, mediaItem, episodeIndex });
+  const selections = selectCandidates({
+    items: search.items, groups, rule: {}, mediaItem, episodeIndex,
+    qualityPrefs: normalizePreference(payload.preference),
+  });
   if (!selections.length) {
     return { skipped: true, reason: 'no_candidate', message: '没有能确认覆盖缺失集的夸克资源', searched: search.items.length };
   }
