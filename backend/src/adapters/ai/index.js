@@ -14,6 +14,6 @@ export function createLlmAdapter({ enabled = null } = {}) {
     baseUrl: getSetting('ai.baseUrl') || DEFAULT_AI_BASE_URL,
     modelId: getSetting('ai.modelId') || DEFAULT_AI_MODEL,
     apiKey: getSetting('ai.apiKey') || '',
-    timeoutMs: Number(getSetting('ai.timeoutMs')) || 300000,
+    timeoutMs: Number(getSetting('ai.timeoutMs')) || 1200000,
   });
 }

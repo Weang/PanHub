@@ -62,7 +62,7 @@ export const SETTING_DEFS = [
   { key: 'ai.baseUrl', group: 'ai', type: 'string', default: 'https://api.kilo.ai/api/gateway', label: 'AI 模型 Base URL', description: 'OpenAI 兼容网关地址（不含 /chat/completions）。默认 Kilo 公共免费池' },
   { key: 'ai.modelId', group: 'ai', type: 'string', default: 'nvidia/nemotron-3-ultra-550b-a55b:free', label: 'AI 模型 ID', description: '如 nvidia/nemotron-3-ultra-550b-a55b:free' },
   { key: 'ai.apiKey', group: 'ai', type: 'secret', default: '', label: 'AI API Key', description: '可选：Kilo 公共免费池无需填写；自带模型按需填写' },
-  { key: 'ai.timeoutMs', group: 'ai', type: 'number', default: 300000, min: 5000, max: 600000, label: 'AI 请求超时（毫秒）', description: '一次性提交全部文件与 TMDB 季集，免费模型较慢，默认 300 秒；超时后降级为规则结果' },
+  { key: 'ai.timeoutMs', group: 'ai', type: 'number', default: 1200000, min: 5000, max: 1800000, label: 'AI 请求超时（毫秒）', description: '一次性提交全部文件与 TMDB 季集，免费模型较慢，默认 20 分钟；超时后降级为规则结果' },
 ];
 
 const DEF_MAP = new Map(SETTING_DEFS.map((def) => [def.key, def]));
