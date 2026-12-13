@@ -17,7 +17,7 @@ function validMonthDay(month, day) {
 
 /**
  * 从标题 / 文件名里提取播出日期。
- * 支持：2026.01.01、2026-01-01、2026_01_01、01-01、01.01、01_01。
+ * 支持：2026.01.01、2026-01-01、2026_01_01、20261211、01-01、01.01、01_01。
  *
  * @returns {{iso:string, year:number|null, month:number, day:number, hasYear:boolean, monthDay:string}|null}
  */
@@ -30,6 +30,17 @@ export function parseAirDateFromName(text, { yearHint = null } = {}) {
     const year = Number(full[1]);
     const month = Number(full[2]);
     const day = Number(full[3]);
+    if (!validMonthDay(month, day)) return null;
+    const monthDay = `${pad2(month)}-${pad2(day)}`;
+    return { iso: `${year}-${monthDay}`, year, month, day, hasYear: true, monthDay };
+  }
+
+  // 无分隔符的紧凑年月日，如 20261211 / 20261211第1期上；后面不能紧跟数字
+  const compact = source.match(/(?:^|[^0-9a-z])((?:19|20)\d{2})(\d{2})(\d{2})(?![0-9])/i);
+  if (compact) {
+    const year = Number(compact[1]);
+    const month = Number(compact[2]);
+    const day = Number(compact[3]);
     if (!validMonthDay(month, day)) return null;
     const monthDay = `${pad2(month)}-${pad2(day)}`;
     return { iso: `${year}-${monthDay}`, year, month, day, hasYear: true, monthDay };

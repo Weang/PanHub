@@ -71,6 +71,11 @@ test('日期解析：三种写法都识别，非法月日不返回结果', () =>
   assert.equal(parseAirDateFromName('综艺 2026-01-01')?.iso, '2026-01-01');
   assert.equal(parseAirDateFromName('综艺 01-01')?.monthDay, '01-01');
   assert.equal(parseAirDateFromName('综艺 01.01')?.monthDay, '01-01');
+  // 无分隔符紧凑日期
+  assert.equal(parseAirDateFromName('20261211')?.iso, '2026-12-11');
+  assert.equal(parseAirDateFromName('20261211第1期上')?.iso, '2026-12-11');
+  assert.equal(parseAirDateFromName('综艺 20261212 4K')?.iso, '2026-12-12');
+  assert.equal(parseAirDateFromName('20261301'), null, '非法月份不返回');
   assert.equal(parseAirDateFromName('S01E01-01'), null, '显式 S01E01 不能被当成日期');
   assert.equal(parseAirDateFromName('综艺 01-32'), null);
   assert.equal(parseAirDateFromName('综艺 13-01'), null);
@@ -94,11 +99,12 @@ test('日期不再被当成集号或整季包', () => {
 });
 
 test('文件名：日期返回 airDate 而不是 E01，显式集号不受影响', () => {
-  for (const name of ['2026-01-01.mp4', '2026.01.01.mp4', '01-01.mp4']) {
+  for (const name of ['2026-01-01.mp4', '2026.01.01.mp4', '01-01.mp4', '20261211第1期上.mkv', '20261212第1期下.mkv']) {
     const parsed = parseEpisodeFromFileName(name);
     assert.equal(parsed.episodeNumber, null, name);
     assert.ok(parsed.airDate, name);
   }
+  assert.equal(parseEpisodeFromFileName('20261211第1期上.mkv').airDate.iso, '2026-12-11');
   assert.equal(parseEpisodeFromFileName('01 4k.mp4').episodeNumber, 1);
   assert.deepEqual(
     { s: parseEpisodeFromFileName('S01E02_4k.mp4').seasonNumber, e: parseEpisodeFromFileName('S01E02_4k.mp4').episodeNumber },
