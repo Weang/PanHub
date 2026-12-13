@@ -168,10 +168,26 @@ export class QuarkAdapter extends CloudStorageAdapter {
         if (response.status === 429) {
           lastError = Errors.upstream(`${this.familyLabel}触发访问频率限制，请稍后重试`, { status: 429 });
         } else if (!response.ok) {
-          lastError = Errors.upstream(`${this.familyLabel}请求失败 HTTP ${response.status}`, {
+          // 夸克把「分享已取消 / 失效」等业务错误也放在 404 的响应体里，
+          // 若只报 HTTP 状态码，用户完全看不出原因。尽量透出 message。
+          let bizMessage = '';
+          let bizCode = null;
+          try {
+            const parsed = JSON.parse(text);
+            bizMessage = String(parsed?.message || '');
+            bizCode = parsed?.code ?? null;
+          } catch {
+            /* 非 JSON 响应体，保持原样 */
+          }
+          const detail = bizMessage ? `：${bizMessage}` : '';
+          const error = Errors.upstream(`${this.familyLabel}请求失败 HTTP ${response.status}${detail}`, {
             status: response.status,
+            code: bizCode,
             body: text.slice(0, 200),
           });
+          // 4xx 且带明确业务消息（如好友已取消分享）属于确定性失败，重试无意义
+          if (response.status >= 400 && response.status < 500 && bizMessage) throw error;
+          lastError = error;
         } else {
           let payload;
           try {
