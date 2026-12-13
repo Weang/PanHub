@@ -129,6 +129,7 @@
 
         <div v-if="activeTask.error" class="error-box">{{ activeTask.error }}</div>
         <div v-if="activeTask.result?.message" class="result-box">{{ activeTask.result.message }}</div>
+        <TransferDetailTable :details="activeTask.result?.organizeDetails || []" />
 
         <div class="ph-divider" />
         <div class="kv">
@@ -181,6 +182,7 @@ import { Delete, Refresh, Tickets } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import EmptyState from '../components/EmptyState.vue';
+import TransferDetailTable from '../components/TransferDetailTable.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { formatDateTime, linkifyLog } from '../utils/format.js';

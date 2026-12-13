@@ -447,6 +447,7 @@
         <div v-if="activeTask.result?.message" class="ph-muted" style="font-size: 12.5px; margin-top: 8px">
           {{ activeTask.result.message }}
         </div>
+        <TransferDetailTable :details="activeTask.result?.organizeDetails || []" />
         <div class="ph-divider" />
         <div class="ph-row" style="margin-bottom: 8px">
           <strong style="font-size: 13px">执行日志</strong>
@@ -473,6 +474,7 @@ import { ArrowRight, Back, Link, Plus, Star, VideoPlay, Warning } from '@element
 import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import SearchPreference from '../components/SearchPreference.vue';
+import TransferDetailTable from '../components/TransferDetailTable.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog } from '../utils/format.js';
 import { prefsFromSettings, prefsToValues, getLastAccountId, rememberAccount } from '../utils/preference.js';
