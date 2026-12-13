@@ -40,12 +40,12 @@ export function embeddedErrorStatus(parsed) {
 }
 
 export class LlmAdapter {
-  constructor({ baseUrl = '', modelId = '', apiKey = '', fetchImpl = null, timeoutMs = 120000, retries = 1 } = {}) {
+  constructor({ baseUrl = '', modelId = '', apiKey = '', fetchImpl = null, timeoutMs = 300000, retries = 1 } = {}) {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.modelId = String(modelId || '').trim();
     this.apiKey = String(apiKey || '').trim();
     this.fetch = fetchImpl || globalThis.fetch;
-    this.timeoutMs = Math.max(5000, Number(timeoutMs) || 30000);
+    this.timeoutMs = Math.max(5000, Number(timeoutMs) || 300000);
     this.retries = Math.min(3, Math.max(0, Number(retries) || 0));
   }
 
