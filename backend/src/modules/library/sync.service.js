@@ -41,8 +41,9 @@ function shouldSyncMovies(collectionType) {
  * - Emby/Jellyfin：按库批量拉取电影/剧集/季/集
  * - 飞牛影视：只能逐部剧查询季与集（协议没有按库批量接口）
  */
-export async function runLibrarySync(ctx) {
-  const payload = ctx.task.payload || {};
+export async function runLibrarySync(ctx, options = {}) {
+  // 任务队列调用从 ctx.task.payload 取参；oneshot 等直接调用可显式传 serverId 覆盖
+  const payload = { ...(ctx.task?.payload || {}), ...options };
   const serverId = Number(payload.serverId);
   const onlyLibraries = Array.isArray(payload.libraryExternalIds)
     ? payload.libraryExternalIds.map(String)

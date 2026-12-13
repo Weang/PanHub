@@ -765,8 +765,20 @@ export async function runSupplementOneshot(ctx) {
     // 补缺是自动重试场景：旧的失败转存记录（如"同名跳过"）应重置复用，不能挡住重新转存
     retryFailedTransfers: true,
   });
+  // 命中的「已成功转存」记录（completed）不是失败：复用它继续确认流程，不重新转存。
+  // 失败终态记录已被 retryFailedTransfers 重置进 transfers；这里只剩成功/活跃记录。
+  const freshIds = transferResult.transfers.map((item) => item.id);
+  const reusedIds = (transferResult.duplicates || [])
+    .filter((dup) => {
+      if (dup.status !== 'completed') return false;
+      const existing = transferRepo.getTransfer(Number(dup.transferId));
+      // 只有真正成功（无 error）的转存才算可复用；completed+error 是失败终态
+      return Boolean(existing && !existing.error);
+    })
+    .map((dup) => Number(dup.transferId));
+  const effectiveTransferIds = [...new Set([...freshIds, ...reusedIds])];
   repo.updateRun(run.id, {
-    transferIds: transferResult.transfers.map((item) => item.id),
+    transferIds: effectiveTransferIds,
     transferTaskId: transferResult.task?.id || null,
   });
 
@@ -790,17 +802,18 @@ export async function runSupplementOneshot(ctx) {
     for (const number of group.numbers) onlyEpisodes.add(`${Number(group.seasonNumber)}:${Number(number)}`);
   }
   let transferSummary = { completed: 0, failed: 0, files: 0 };
-  if (transferResult.transfers.length) {
+  if (freshIds.length) {
     // 同步执行转存+识别整理（runTransferTask 内部已包含 analyzeAndOrganizeTransfer）
     transferSummary = await runTransferTask(ctx, {
-      transferIds: transferResult.transfers.map((item) => item.id),
+      transferIds: freshIds,
       targetPath,
       onlyEpisodes,
     });
   }
   ctx.throwIfCancelled();
 
-  const succeeded = Number(transferSummary?.completed) || 0;
+  // 新转存成功的 + 复用的已成功转存，都算「已有可用资源」
+  const succeeded = (Number(transferSummary?.completed) || 0) + reusedIds.length;
   if (!succeeded) {
     repo.updateRun(run.id, { status: 'failed', error: '转存或整理未成功', finishedAt: now() });
     return { runId: run.id, confirmed: false, reason: 'transfer_failed', message: '转存或整理未成功' };
