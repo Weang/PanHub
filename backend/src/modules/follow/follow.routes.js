@@ -111,7 +111,11 @@ router.post('/supplement-oneshot', (req, res) => {
   }
   const { task, deduplicated } = taskQueue.enqueue({
     type: 'follow.supplement.oneshot',
-    payload: { mediaItemId: Number(body.mediaItemId) },
+    payload: {
+      mediaItemId: Number(body.mediaItemId),
+      // 用户勾选的季/集；不传则补全部缺失
+      targets: Array.isArray(body.targets) ? body.targets : null,
+    },
     priority: 5,
     dedupeKey: `follow.supplement.oneshot:${body.mediaItemId}`,
     maxAttempts: 1,

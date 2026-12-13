@@ -78,3 +78,29 @@ test('补缺失集任务类型已注册并有中文标签', async () => {
   assert.equal(result.status, 200);
   assert.ok(result.body.data.some((item) => item.value === 'follow.supplement.oneshot'));
 });
+
+test('补缺目标过滤：按勾选的季/集裁剪缺失组', async () => {
+  const { filterGroupsByTargets } = await import('../src/modules/follow/follow.service.js');
+  const groups = [
+    { seasonNumber: 3, numbers: [1, 2, 3, 4] },
+    { seasonNumber: 2, numbers: [5, 6] },
+  ];
+  // 不传 targets → 全部
+  assert.deepEqual(filterGroupsByTargets(groups, null), groups);
+  // 整季（空 episodeNumbers）
+  assert.deepEqual(filterGroupsByTargets(groups, [{ seasonNumber: 2, episodeNumbers: [] }]),
+    [{ seasonNumber: 2, numbers: [5, 6] }]);
+  // 指定集
+  assert.deepEqual(filterGroupsByTargets(groups, [{ seasonNumber: 3, episodeNumbers: [2, 4] }]),
+    [{ seasonNumber: 3, numbers: [2, 4] }]);
+  // 多季混合
+  const mixed = filterGroupsByTargets(groups, [
+    { seasonNumber: 3, episodeNumbers: [1] },
+    { seasonNumber: 2, episodeNumbers: [] },
+  ]);
+  assert.equal(mixed.length, 2);
+  assert.deepEqual(mixed[0].numbers, [1]);
+  assert.deepEqual(mixed[1].numbers, [5, 6]);
+  // 未命中的季被丢弃
+  assert.deepEqual(filterGroupsByTargets(groups, [{ seasonNumber: 9, episodeNumbers: [] }]), []);
+});

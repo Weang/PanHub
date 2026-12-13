@@ -617,6 +617,32 @@ export async function runSupplement(ctx) {
 }
 
 /**
+ * 按用户勾选的季/集过滤缺失组。
+ * targets = [{ seasonNumber, episodeNumbers: [] }]，episodeNumbers 为空表示该季全补。
+ * 未传 targets 时返回全部（兼容旧的调用）。
+ */
+export function filterGroupsByTargets(groups = [], targets = null) {
+  if (!Array.isArray(targets) || !targets.length) return groups;
+  const allowed = new Map();
+  for (const target of targets) {
+    const season = Number(target?.seasonNumber);
+    if (!Number.isInteger(season)) continue;
+    const numbers = (target.episodeNumbers || []).map(Number).filter(Number.isInteger);
+    allowed.set(season, numbers);
+  }
+  const filtered = [];
+  for (const group of groups) {
+    if (!allowed.has(group.seasonNumber)) continue;
+    const numbers = allowed.get(group.seasonNumber);
+    const picked = numbers.length
+      ? group.numbers.filter((number) => numbers.includes(number))
+      : [...group.numbers];
+    if (picked.length) filtered.push({ seasonNumber: group.seasonNumber, numbers: picked });
+  }
+  return filtered;
+}
+
+/**
  * supplement.oneshot：影视详情「补缺失集」专用。
  * 一次补缺 = 一条任务：在同一任务内同步完成 搜索 → 选优 → 转存+整理 → 标记待更新 → 媒体库同步 → 重算，
  * 不再入队 transfer.run / follow.confirm / library.scan 等子任务，任务中心只看到这一条。
@@ -632,10 +658,14 @@ export async function runSupplementOneshot(ctx) {
     throw Errors.badRequest('该剧尚未匹配 TMDB 元数据，无法计算缺失集');
   }
 
-  const groups = getMissingGroups(id);
+  const allGroups = getMissingGroups(id);
+  const groups = filterGroupsByTargets(allGroups, payload.targets);
   const beforeMissing = groups.reduce((sum, group) => sum + group.numbers.length, 0);
   ctx.update({ status: 'searching', progress: 4, step: `读取缺失集（${beforeMissing} 集）` });
-  if (!groups.length) return { skipped: true, reason: 'no_missing', message: '没有已播出且缺文件的剧集' };
+  if (!groups.length) {
+    return { skipped: true, reason: 'no_missing', message: payload.targets?.length
+      ? '所选的季/集当前没有缺失，或已提交补缺' : '没有已播出且缺文件的剧集' };
+  }
 
   const keyword = effectiveKeyword(repo.getRuleByMediaItem(id), mediaItem);
   if (!keyword) throw Errors.validation('请在追更规则中填写搜索关键词');
@@ -704,10 +734,9 @@ export async function runSupplementOneshot(ctx) {
     return { runId: run.id, confirmed: false, reason: 'transfer_failed', message: '转存或整理未成功' };
   }
 
-  // 转存成功：把当前仍缺失的集标记为「已转存待媒体库更新」
-  const freshMissing = getMissingGroups(id);
+  // 转存成功：把本次选中且仍缺失的集标记为「已转存待媒体库更新」
   const pendingIds = [];
-  for (const group of freshMissing) {
+  for (const group of groups) {
     const rows = mediaRepo.listEpisodes(id, group.seasonNumber)
       .filter((episode) => group.numbers.includes(Number(episode.episode_number)) && !episode.available);
     for (const episode of rows) pendingIds.push(episode.id);

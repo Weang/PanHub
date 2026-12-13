@@ -79,8 +79,7 @@
                 <el-button
                   v-if="isSeries && local.missingEpisodeCount"
                   size="large"
-                  :loading="supplementing"
-                  @click="supplementMissing"
+                  @click="openSupplementDialog"
                 >
                   <el-icon><Warning /></el-icon>
                   <span>补缺失集</span>
@@ -368,6 +367,46 @@
         >开始添加</el-button>
       </template>
     </el-dialog>
+
+    <!-- 补缺失集：勾选要补齐的季/集 -->
+    <el-dialog v-model="supplementDialog" title="选择要补齐的季集" width="min(620px, 94vw)" append-to-body>
+      <div v-if="supplementLoading" class="ph-muted" style="padding: 16px 0">加载缺失集…</div>
+      <template v-else-if="supplementSeasons.length">
+        <div class="supp-tip ph-muted">勾选整季，或只勾选其中几集；只会补齐勾选的集。</div>
+        <div v-for="season in supplementSeasons" :key="season.seasonNumber" class="supp-season">
+          <div class="supp-season-head">
+            <el-checkbox
+              :model-value="isSeasonChecked(season)"
+              :indeterminate="isSeasonIndeterminate(season)"
+              @change="toggleSeason(season, $event)"
+            >
+              <b>{{ season.seasonNumber === 0 ? '特别篇' : `第 ${season.seasonNumber} 季` }}</b>
+              <span class="ph-muted">（{{ season.missing.length }} 集缺失）</span>
+            </el-checkbox>
+          </div>
+          <div class="supp-episodes">
+            <el-checkbox
+              v-for="ep in season.missing"
+              :key="ep.episodeNumber"
+              :model-value="isEpisodeChecked(season.seasonNumber, ep.episodeNumber)"
+              @change="toggleEpisode(season.seasonNumber, ep.episodeNumber, $event)"
+            >
+              <span class="supp-ep-code">{{ episodeCode(season.seasonNumber, ep.episodeNumber) }}</span>
+              <span class="supp-ep-title">{{ ep.title || '未命名' }}</span>
+              <span v-if="ep.transferPending" class="ph-chip warn">待更新</span>
+            </el-checkbox>
+          </div>
+        </div>
+      </template>
+      <EmptyState v-else title="没有可补的缺失集" description="该剧已播出的集都已入库，或尚未执行缺失检测。" />
+      <template #footer>
+        <span class="ph-muted" style="font-size: 12.5px; margin-right: auto">已选 {{ selectedEpisodeCount }} 集</span>
+        <el-button @click="supplementDialog = false">取消</el-button>
+        <el-button type="primary" :disabled="!selectedEpisodeCount" :loading="supplementing" @click="confirmSupplement">
+          开始补齐
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -403,6 +442,11 @@ const form = reactive({ cloudMode: 'auto', cloudAccountId: null, downloadToLocal
 const activeTask = ref(null);
 const subscribing = ref(false);
 const supplementing = ref(false);
+// 补缺失集选择弹窗
+const supplementDialog = ref(false);
+const supplementLoading = ref(false);
+const supplementSeasons = ref([]);          // [{seasonNumber, missing:[{episodeNumber,title,airDate,transferPending}]}]
+const selectedEpisodes = ref(new Set());    // `${season}:${episode}`
 const pendingFollow = ref(false);   // 入库完成后自动建追更规则
 let pollTimer = null;
 let followTimer = null;
@@ -614,13 +658,79 @@ async function subscribe() {
     subscribing.value = false;
   }
 }
-async function supplementMissing() {
+function epKey(seasonNumber, episodeNumber) {
+  return `${Number(seasonNumber)}:${Number(episodeNumber)}`;
+}
+
+async function openSupplementDialog() {
   const mediaItemId = detail.value?.item?.id;
-  if (!mediaItemId || supplementing.value) return;
+  if (!mediaItemId) return;
+  supplementDialog.value = true;
+  supplementLoading.value = true;
+  selectedEpisodes.value = new Set();
+  try {
+    const result = await api.missing.detail(Number(mediaItemId));
+    // 只保留有缺失集且已播出的季；缺省视为无缺失
+    supplementSeasons.value = (result.seasons || [])
+      .map((season) => ({ ...season, missing: season.missing || [] }))
+      .filter((season) => season.missing.length);
+  } catch (error) {
+    ElMessage.error(error.message);
+    supplementSeasons.value = [];
+  } finally {
+    supplementLoading.value = false;
+  }
+}
+
+const selectedEpisodeCount = computed(() => selectedEpisodes.value.size);
+
+function isEpisodeChecked(seasonNumber, episodeNumber) {
+  return selectedEpisodes.value.has(epKey(seasonNumber, episodeNumber));
+}
+
+function isSeasonChecked(season) {
+  return season.missing.length > 0 && season.missing.every((episode) => isEpisodeChecked(season.seasonNumber, episode.episodeNumber));
+}
+
+function isSeasonIndeterminate(season) {
+  const count = season.missing.filter((episode) => isEpisodeChecked(season.seasonNumber, episode.episodeNumber)).length;
+  return count > 0 && count < season.missing.length;
+}
+
+function toggleSeason(season, checked) {
+  const next = new Set(selectedEpisodes.value);
+  for (const episode of season.missing) {
+    const key = epKey(season.seasonNumber, episode.episodeNumber);
+    if (checked) next.add(key);
+    else next.delete(key);
+  }
+  selectedEpisodes.value = next;
+}
+
+function toggleEpisode(seasonNumber, episodeNumber, checked) {
+  const next = new Set(selectedEpisodes.value);
+  const key = epKey(seasonNumber, episodeNumber);
+  if (checked) next.add(key);
+  else next.delete(key);
+  selectedEpisodes.value = next;
+}
+
+async function confirmSupplement() {
+  const mediaItemId = detail.value?.item?.id;
+  if (!mediaItemId || !selectedEpisodes.value.size || supplementing.value) return;
+  // 按季分组传给后端：每季的集号列表
+  const bySeason = new Map();
+  for (const key of selectedEpisodes.value) {
+    const [season, episode] = key.split(':').map(Number);
+    if (!bySeason.has(season)) bySeason.set(season, []);
+    bySeason.get(season).push(episode);
+  }
+  const targets = [...bySeason.entries()].map(([seasonNumber, episodeNumbers]) => ({ seasonNumber, episodeNumbers }));
   supplementing.value = true;
   try {
-    const result = await api.follow.supplementOneshot({ mediaItemId: Number(mediaItemId) });
+    const result = await api.follow.supplementOneshot({ mediaItemId: Number(mediaItemId), targets });
     ElMessage.success(result.deduplicated ? '已有补缺任务在执行，可在任务中心查看' : '补缺任务已开始，可在任务中心查看进度');
+    supplementDialog.value = false;
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
@@ -1373,6 +1483,18 @@ onBeforeUnmount(() => {
 }
 .episode-tag.missing { background: var(--ph-danger); }
 .episode-tag.pending { background: var(--ph-warn, #b8860b); }
+/* 补缺失集选择弹窗 */
+.supp-tip { font-size: 12.5px; margin-bottom: 12px; }
+.supp-season { border: 1px solid var(--ph-border); border-radius: 9px; margin-bottom: 10px; overflow: hidden; }
+.supp-season-head {
+  padding: 10px 12px; background: var(--ph-panel-2); border-bottom: 1px solid var(--ph-border);
+}
+.supp-season-head b { font-size: 13px; }
+.supp-episodes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; padding: 10px 12px; }
+.supp-episodes :deep(.el-checkbox) { margin-right: 0; height: 26px; }
+.supp-ep-code { font-family: var(--ph-mono); color: var(--ph-accent); margin-right: 6px; }
+.supp-ep-title { color: var(--ph-text-2); }
+@media (max-width: 560px) { .supp-episodes { grid-template-columns: 1fr; } }
 .episode-cell:hover {
   border-color: var(--ph-accent);
 }
