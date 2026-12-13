@@ -381,19 +381,31 @@
     <el-dialog v-model="supplementDialog" title="选择要补齐的季集" width="min(620px, 94vw)" append-to-body>
       <div v-if="supplementLoading" class="ph-muted" style="padding: 16px 0">加载缺失集…</div>
       <template v-else-if="supplementSeasons.length">
-        <div class="supp-tip ph-muted">勾选整季，或只勾选其中几集；只会补齐勾选的集。</div>
+        <div class="supp-tip ph-muted">点击季可展开/收起；勾选整季或其中几集，只会补齐勾选的集。</div>
         <div v-for="season in supplementSeasons" :key="season.seasonNumber" class="supp-season">
-          <div class="supp-season-head">
+          <div class="supp-season-head" @click="toggleSeasonExpand(season.seasonNumber)">
+            <div class="supp-season-cover">
+              <img v-if="seasonCover(season)" :src="seasonCover(season)" :alt="seasonLabel(season.seasonNumber)" loading="lazy" />
+              <div v-else class="supp-season-cover-fallback">{{ season.seasonNumber === 0 ? 'SP' : `S${season.seasonNumber}` }}</div>
+            </div>
+            <div class="supp-season-info">
+              <div class="supp-season-title">
+                <el-icon class="supp-season-arrow" :class="{ expanded: isSeasonExpanded(season.seasonNumber) }"><ArrowRight /></el-icon>
+                <b>{{ season.seasonNumber === 0 ? '特别篇' : `第 ${season.seasonNumber} 季` }}</b>
+                <span class="ph-muted">（{{ season.missing.length }} 集缺失）</span>
+              </div>
+              <div class="supp-season-progress ph-muted">已选 {{ seasonCheckedCount(season) }}/{{ season.missing.length }}</div>
+            </div>
             <el-checkbox
               :model-value="isSeasonChecked(season)"
               :indeterminate="isSeasonIndeterminate(season)"
+              @click.stop
               @change="toggleSeason(season, $event)"
             >
-              <b>{{ season.seasonNumber === 0 ? '特别篇' : `第 ${season.seasonNumber} 季` }}</b>
-              <span class="ph-muted">（{{ season.missing.length }} 集缺失）</span>
+              全选
             </el-checkbox>
           </div>
-          <div class="supp-episodes">
+          <div v-show="isSeasonExpanded(season.seasonNumber)" class="supp-episodes">
             <el-checkbox
               v-for="ep in season.missing"
               :key="ep.episodeNumber"
@@ -423,7 +435,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Back, Link, Plus, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
+import { ArrowRight, Back, Link, Plus, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel } from '../utils/format.js';
@@ -456,6 +468,7 @@ const supplementDialog = ref(false);
 const supplementLoading = ref(false);
 const supplementSeasons = ref([]);          // [{seasonNumber, missing:[{episodeNumber,title,airDate,transferPending}]}]
 const selectedEpisodes = ref(new Set());    // `${season}:${episode}`
+const expandedSeasons = ref(new Set());     // 展开的季号集合，默认全收起
 const pendingFollow = ref(false);   // 入库完成后自动建追更规则
 let pollTimer = null;
 let followTimer = null;
@@ -677,6 +690,7 @@ async function openSupplementDialog() {
   supplementDialog.value = true;
   supplementLoading.value = true;
   selectedEpisodes.value = new Set();
+  expandedSeasons.value = new Set();
   try {
     const result = await api.missing.detail(Number(mediaItemId));
     // 只保留有缺失集且已播出的季；缺省视为无缺失
@@ -695,6 +709,22 @@ const selectedEpisodeCount = computed(() => selectedEpisodes.value.size);
 
 function isEpisodeChecked(seasonNumber, episodeNumber) {
   return selectedEpisodes.value.has(epKey(seasonNumber, episodeNumber));
+}
+
+function isSeasonExpanded(seasonNumber) {
+  return expandedSeasons.value.has(Number(seasonNumber));
+}
+
+function toggleSeasonExpand(seasonNumber) {
+  const next = new Set(expandedSeasons.value);
+  const key = Number(seasonNumber);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  expandedSeasons.value = next;
+}
+
+function seasonCheckedCount(season) {
+  return season.missing.filter((episode) => isEpisodeChecked(season.seasonNumber, episode.episodeNumber)).length;
 }
 
 function isSeasonChecked(season) {
@@ -1526,10 +1556,26 @@ onBeforeUnmount(() => {
 .supp-tip { font-size: 12.5px; margin-bottom: 12px; }
 .supp-season { border: 1px solid var(--ph-border); border-radius: 9px; margin-bottom: 10px; overflow: hidden; }
 .supp-season-head {
-  padding: 10px 12px; background: var(--ph-panel-2); border-bottom: 1px solid var(--ph-border);
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  background: var(--ph-panel-2); cursor: pointer; user-select: none;
 }
-.supp-season-head b { font-size: 13px; }
-.supp-episodes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; padding: 10px 12px; }
+.supp-season-head:hover { background: var(--ph-panel-3, var(--ph-panel-2)); }
+.supp-season-cover {
+  flex: none; width: 60px; height: 34px; border-radius: 5px; overflow: hidden;
+  background: var(--ph-panel-3, var(--ph-panel-2));
+}
+.supp-season-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.supp-season-cover-fallback {
+  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  font-family: var(--ph-mono); font-size: 11px; font-weight: 700; color: var(--ph-text-3);
+}
+.supp-season-info { flex: 1; min-width: 0; }
+.supp-season-title { display: flex; align-items: center; gap: 6px; }
+.supp-season-title b { font-size: 13px; }
+.supp-season-arrow { font-size: 12px; color: var(--ph-text-3); transition: transform 0.2s; }
+.supp-season-arrow.expanded { transform: rotate(90deg); }
+.supp-season-progress { font-size: 11.5px; margin-top: 2px; padding-left: 18px; }
+.supp-episodes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; padding: 10px 12px; border-top: 1px solid var(--ph-border); }
 .supp-episodes :deep(.el-checkbox) { margin-right: 0; height: 26px; }
 .supp-ep-code { font-family: var(--ph-mono); color: var(--ph-accent); margin-right: 6px; }
 .supp-ep-title { color: var(--ph-text-2); }
