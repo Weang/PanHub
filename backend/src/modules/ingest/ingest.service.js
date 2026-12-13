@@ -18,6 +18,7 @@ import {
 import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
 import { Errors } from '../../utils/errors.js';
 import { logSearchResult } from '../../utils/searchLog.js';
+import { randomTempDir } from '../../utils/randomDir.js';
 
 /**
  * 「添加入库」：从一个 TMDB 条目出发，全自动完成
@@ -68,7 +69,6 @@ function matchesYear(item, year) {
 
 export function ingestSettings() {
   return {
-    tempRoot: normalizeRoot(getSetting('ingest.tempPath'), '/PanHub/_inbox'),
     targetRoot: normalizeRoot(getSetting('ingest.targetPath') || getSetting('quark.targetPath'), '/PanHub'),
     minResolution: String(getSetting('ingest.minResolution') || '1080p'),
     autoOrganize: getSetting('ingest.autoOrganize') !== false,
@@ -202,7 +202,6 @@ export async function previewIngest({ tmdbId, type = 'movie', keyword = null } =
       isSeasonPack: entry.item.isSeasonPack,
     })),
     settings: {
-      tempRoot: settings.tempRoot,
       // 正式目录按媒体类型取账号级配置，前端展示的必须与实际执行一致
       targetRoot: resolveAccountPath('quark', normalizedType) || settings.targetRoot,
       minResolution: settings.minResolution,
@@ -412,8 +411,7 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
  */
 export async function pickWithVideoFiles(picked, ctx, previewFn = previewShareFiles) {
   const candidates = [picked.best, ...(picked.alternatives || [])].filter(Boolean);
-  for (let i = 0; i < candidates.length; i += 1) {
-    const candidate = candidates[i];
+  for (const candidate of candidates) {
     const item = candidate.item;
     try {
       const preview = await previewFn({
@@ -422,19 +420,9 @@ export async function pickWithVideoFiles(picked, ctx, previewFn = previewShareFi
         accessCode: item.accessCode || '',
       });
       const videos = (preview.files || []).filter((file) => isVideoFile(file.name));
-      if (videos.length) {
-        if (i > 0 && ctx?.log) {
-          ctx.log('info', `跳过前 ${i} 个无视频文件的资源，改用：${item.title}`, { resourceId: item.id });
-        }
-        return candidate;
-      }
-      if (ctx?.log) {
-        ctx.log('warn', `资源分享内没有视频文件，跳过：${item.title}`);
-      }
-    } catch (error) {
-      if (ctx?.log) {
-        ctx.log('warn', `预览资源文件失败，跳过：${item.title} —— ${error.message}`);
-      }
+      if (videos.length) return candidate;
+    } catch {
+      // 预览失败的候选静默跳过，最终由「已选中资源」日志呈现选优结果
     }
   }
   return null;
@@ -486,7 +474,7 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
     return { moved: 0, skipped: skipped.length, folder, reason: '没有可整理的文件（无法确定季集）' };
   }
 
-  ctx.log('info', `整理计划：${plan.length} 个文件 → ${targetRoot}/${folder}（每集只保留一个正片，已跳过 ${skipped.length} 个重复/花絮文件）`, {
+  ctx.log('info', `整理计划：${plan.length} 个文件 → ${targetRoot}/${folder}`, {
     skipped: skipped.length,
     skippedNames: skipped.slice(0, 20).map((file) => file.name),
   });
@@ -664,16 +652,18 @@ export async function runIngest(ctx, {
         shareUrl: resource.shareUrl,
       },
     });
-    ctx.log('info', `已选中资源：${resource.title}`, {
+    ctx.log('info', `已选中资源：${resource.title} ${resource.shareUrl || ''}`.trim(), {
       resolution: resource.resolution,
       size: resource.sizeBytes,
+      shareUrl: resource.shareUrl || null,
     });
 
     // 2. 转存到临时目录
     // 正式目录按媒体类型取账号级配置（电影/剧集可分别设置），再回退到全局设置
     const targetRoot = resolveAccountPath(provider, normalizedType, accountId) || settings.targetRoot;
     const folder = folderNameOf(detail.title, detail.year);
-    const tempPath = `${settings.tempRoot}/${folder}`;
+    // 暂存目录：网盘根目录下的 16 位随机文件夹，整理完整体删除；不再生成 _inbox 目录
+    const tempPath = randomTempDir();
     const shareId = shareIdFromUrl(resource.shareUrl);
     if (!shareId) throw Errors.validation('无法从分享链接识别分享 ID');
 
