@@ -40,7 +40,7 @@ function resolveStagingPath({ shareId = '', dedupeKey = '' } = {}) {
  * 创建转存任务。
  * 支持传入 resourceId（已入库资源）或 shareUrl（临时链接）。
  */
-export function createTransfers({ items = [], targetPath = null, mediaItemId = null } = {}) {
+export function createTransfers({ items = [], targetPath = null, mediaItemId = null, retryFailedTransfers = false } = {}) {
   if (!Array.isArray(items) || !items.length) {
     throw Errors.validation('请至少选择一个资源');
   }
@@ -96,6 +96,15 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
     const dedupeKey = dedupeKeyFor({ shareId, targetPath: resolvedTargetPath, sharePath });
     const existing = repo.findTransferByDedupe(dedupeKey);
     if (existing) {
+      // 补缺等自动场景可显式允许重试失败终态记录（completed+error / failed）：
+      // 重置后复用，避免违反 dedupe_key 唯一索引；手动转存仍按重复跳过。
+      const failedTerminal = existing.status === 'failed' || (existing.status === 'completed' && Boolean(existing.error));
+      if (retryFailedTransfers && failedTerminal) {
+        repo.resetTransferForRetry(existing.id);
+        const retried = repo.getTransfer(existing.id);
+        transfers.push({ ...retried, accessCode, title, segments });
+        continue;
+      }
       duplicates.push({ transferId: existing.id, status: existing.status, shareId, title });
       continue;
     }

@@ -45,9 +45,22 @@ export function getTransfer(id) {
 export function findTransferByDedupe(dedupeKey) {
   if (!dedupeKey) return null;
   const row = getDb()
-    .prepare("SELECT * FROM transfer WHERE dedupe_key = ? AND status IN ('pending','running','completed') ORDER BY id DESC LIMIT 1")
+    .prepare("SELECT * FROM transfer WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1")
     .get(dedupeKey);
   return row ? hydrate(row) : null;
+}
+
+/**
+ * 把一条终态失败的转存记录重置为 pending，供重新转存复用。
+ * 仅用于 completed+error / failed 这类失败记录；真正成功的 completed 不会被重置。
+ */
+export function resetTransferForRetry(id) {
+  const db = getDb();
+  const numericId = Number(id);
+  db.prepare('DELETE FROM transfer_file WHERE transfer_id = ?').run(numericId);
+  return db
+    .prepare("UPDATE transfer SET status = 'pending', error = NULL, task_id = NULL, file_count = NULL, total_bytes = NULL, started_at = NULL, finished_at = NULL, saved_names = NULL, updated_at = ? WHERE id = ?")
+    .run(now(), numericId).changes;
 }
 
 export function updateTransfer(id, patch = {}) {

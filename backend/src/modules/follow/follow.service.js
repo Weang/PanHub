@@ -712,6 +712,8 @@ export async function runSupplementOneshot(ctx) {
     items: chosen.map((selection) => ({ resourceId: selection.best.item.id })),
     targetPath,
     mediaItemId: id,
+    // 补缺是自动重试场景：旧的失败转存记录（如"同名跳过"）应重置复用，不能挡住重新转存
+    retryFailedTransfers: true,
   });
   repo.updateRun(run.id, {
     transferIds: transferResult.transfers.map((item) => item.id),
