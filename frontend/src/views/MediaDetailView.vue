@@ -353,7 +353,9 @@
           </div>
         </div>
 
-        <div class="section-label" style="margin-top: 14px">2. 下载选项</div>
+        <div class="section-label" style="margin-top: 14px">2. 搜寻偏好</div>
+        <SearchPreference v-model="searchPref" />
+        <div class="section-label" style="margin-top: 14px">3. 下载选项</div>
         <el-checkbox v-model="form.downloadToLocal" :disabled="!localDir">
           下载到本地媒体目录
         </el-checkbox>
@@ -378,6 +380,9 @@
       <div v-if="supplementLoading" class="ph-muted" style="padding: 16px 0">加载缺失集…</div>
       <template v-else-if="supplementSeasons.length">
         <div class="supp-tip ph-muted">点击季可展开/收起；勾选整季或其中几集，只会补齐勾选的集。</div>
+        <div class="section-label" style="margin: 10px 0 6px">搜寻偏好</div>
+        <SearchPreference v-model="searchPref" />
+        <div style="height: 10px" />
         <div v-for="season in supplementSeasons" :key="season.seasonNumber" class="supp-season">
           <div class="supp-season-head" @click="toggleSeasonExpand(season.seasonNumber)">
             <div class="supp-season-cover">
@@ -467,8 +472,10 @@ import { ElMessage } from 'element-plus';
 import { ArrowRight, Back, Link, Plus, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
+import SearchPreference from '../components/SearchPreference.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog } from '../utils/format.js';
+import { prefsFromSettings, prefsToValues, getLastAccountId, rememberAccount } from '../utils/preference.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -491,6 +498,7 @@ const cloudAccounts = ref([]);
 const providerMap = ref({});
 const localSettings = ref({ movieDir: '', tvDir: '' });
 const form = reactive({ cloudMode: 'auto', cloudAccountId: null, downloadToLocal: false });
+const searchPref = reactive(prefsFromSettings());
 const activeTask = ref(null);
 const taskLogs = ref([]);
 const taskDrawerVisible = ref(false);
@@ -719,6 +727,7 @@ async function subscribe() {
   if (subscribing.value) return;
   subscribing.value = true;
   try {
+    await api.settings.update({ values: prefsToValues(searchPref) });
     await api.follow.createRule({ mediaItemId: Number(mediaItemId) });
     ElMessage.success('已加入自动追更列表，偏好可在「自动追更」页或「系统设置」中修改');
   } catch (error) {
@@ -819,7 +828,10 @@ async function confirmSupplement() {
   const targets = [...bySeason.entries()].map(([seasonNumber, episodeNumbers]) => ({ seasonNumber, episodeNumbers }));
   supplementing.value = true;
   try {
-    const result = await api.follow.supplementOneshot({ mediaItemId: Number(mediaItemId), targets });
+    await api.settings.update({ values: prefsToValues(searchPref) });
+    const result = await api.follow.supplementOneshot({
+      mediaItemId: Number(mediaItemId), targets, preference: { ...searchPref },
+    });
     supplementDialog.value = false;
     ElMessage.success(result.deduplicated ? '已有补缺任务在执行' : '补缺任务已开始');
     if (result.task?.id) startPolling(result.task.id);
@@ -849,8 +861,12 @@ async function loadIngestOptions() {
       movieDir: byKey['local.movieDir']?.value || '',
       tvDir: byKey['local.tvDir']?.value || '',
     };
-    form.cloudMode = 'auto';
-    form.cloudAccountId = null;
+    Object.assign(searchPref, prefsFromSettings(settings));
+    // 上次自定义选择的网盘账号，下次自动选中
+    const lastId = getLastAccountId();
+    const known = (accounts || []).some((a) => a.id === lastId);
+    form.cloudMode = known ? 'custom' : 'auto';
+    form.cloudAccountId = known ? lastId : null;
     form.downloadToLocal = false;
   } catch (error) {
     ElMessage.error(error.message);
@@ -881,11 +897,14 @@ async function openIngest(autoFollow = false) {
 async function confirmIngest() {
   submitting.value = true;
   try {
+    await api.settings.update({ values: prefsToValues(searchPref) });
+    const customId = form.cloudMode === 'custom' ? form.cloudAccountId : null;
+    if (customId) rememberAccount(customId);
     const result = await api.ingest.run({
       tmdbId: String(tmdbId.value),
       type: isSeries.value ? 'series' : 'movie',
-      provider: form.cloudMode === 'custom' ? transferableAccounts.value.find((item) => item.id === form.cloudAccountId)?.provider : 'quark',
-      cloudAccountId: form.cloudMode === 'custom' ? form.cloudAccountId : null,
+      provider: customId ? transferableAccounts.value.find((item) => item.id === customId)?.provider : 'quark',
+      cloudAccountId: customId,
       downloadToLocal: form.downloadToLocal,
     });
     ingestDialog.value = false;

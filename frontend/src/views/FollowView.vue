@@ -147,8 +147,10 @@
           <el-input v-model="form.keyword" placeholder="留空则自动使用剧名" maxlength="200" />
         </el-form-item>
       </el-form>
-      <div class="ph-muted" style="font-size: 12px">
-        分辨率、编码、合集等偏好统一在上方「追更偏好设置」中配置，新建规则自动继承。
+      <div class="section-label" style="margin: 4px 0 8px">搜寻偏好</div>
+      <SearchPreference v-model="searchPref" />
+      <div class="ph-muted" style="font-size: 12px; margin-top: 8px">
+        偏好保存后，新建规则会自动采用；也可在「系统设置 → 搜寻偏好」中统一修改。
       </div>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -238,9 +240,11 @@ import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import MediaPoster from '../components/MediaPoster.vue';
+import SearchPreference from '../components/SearchPreference.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { fromNow } from '../utils/format.js';
+import { prefsFromSettings, prefsToValues } from '../utils/preference.js';
 
 const router = useRouter();
 const loading = ref(true);
@@ -269,6 +273,7 @@ const savingPrefs = ref(false);
 const dialogVisible = ref(false);
 const editing = ref(null);
 const form = reactive(emptyForm());
+const searchPref = reactive(prefsFromSettings());
 const previewVisible = ref(false);
 const previewLoading = ref(false);
 const preview = ref(null);
@@ -402,6 +407,7 @@ async function saveRule() {
   }
   saving.value = true;
   try {
+    await api.settings.update({ values: prefsToValues(searchPref) });
     const payload = {
       keyword: form.keyword || null,
     };
@@ -501,8 +507,16 @@ function scheduleRefresh() {
   }, 1000);
 }
 
+async function loadPrefs() {
+  try {
+    const settings = await api.settings.list();
+    Object.assign(searchPref, prefsFromSettings(settings));
+  } catch { /* 偏好读取失败时用默认值 */ }
+}
+
 onMounted(() => {
   load();
+  loadPrefs();
   unsubscribe = onServerEvent((type) => {
     if (type === 'task.updated' || type === 'library.synced') scheduleRefresh();
   });
