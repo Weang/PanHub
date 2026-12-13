@@ -183,7 +183,7 @@
             </template>
           </section>
 
-          <!-- 推荐 / 类似 -->
+          <!-- 推荐：同国家 + 同类型的热门条目 -->
           <section v-if="recommendations.length" class="block">
             <div class="block-head">
               <h2 class="block-title">推荐</h2>
@@ -201,22 +201,6 @@
             </div>
           </section>
 
-          <section v-if="similar.length" class="block">
-            <div class="block-head">
-              <h2 class="block-title">类似</h2>
-            </div>
-            <div class="poster-row">
-              <div v-for="item in similar" :key="`sim-${item.type}-${item.tmdbId}`" class="mini-poster" @click="openTmdb(item)">
-                <div class="mini-poster-frame">
-                  <div class="mini-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
-                  <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="$event.target.style.display = 'none'" />
-                  <span v-if="item.rating" class="mini-rating">{{ item.rating.toFixed(1) }}</span>
-                </div>
-                <div class="mini-title" :title="item.title">{{ item.title }}</div>
-                <div class="mini-year">{{ item.year || '年份未知' }}</div>
-              </div>
-            </div>
-          </section>
         </div>
 
         <!-- 右侧信息卡 -->
@@ -527,7 +511,6 @@ const backdropUrl = computed(() => tmdb.value?.backdropUrl || detail.value?.item
 const posterUrl = computed(() => tmdb.value?.posterUrl || detail.value?.item?.posterUrl || null);
 const cast = computed(() => tmdb.value?.cast || []);
 const recommendations = computed(() => tmdb.value?.recommendations || []);
-const similar = computed(() => tmdb.value?.similar || []);
 
 const runtimeText = computed(() => {
   const minutes = tmdb.value?.runtimeMinutes || detail.value?.item?.runtimeMinutes;
@@ -971,7 +954,7 @@ async function load() {
       } catch {
         full = null;
       }
-      // tmdb-detail 提供 cast/recommendations/similar/seasonList，补足 tmdb-title 缺失的字段
+      // tmdb-detail 提供 cast/recommendations/seasonList，补足 tmdb-title 缺失的字段
       tmdb.value = full ? { ...full, local: info.local } : info;
       if (info.local?.mediaItemId) {
         // 本地已有条目：复用影视库详情数据（含 fileGroups 播放链接、真实季与集），与本地详情完全一致
@@ -1342,7 +1325,7 @@ onBeforeUnmount(() => {
 }
 .mini-poster {
   flex: 0 0 auto;
-  width: 116px;
+  width: 144px;
   cursor: pointer;
 }
 .mini-poster-frame {
@@ -1369,7 +1352,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 16px;
+  font-size: 19px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
@@ -1377,7 +1360,7 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 6px;
   left: 6px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: #fff;
   background: rgba(0, 0, 0, 0.62);
