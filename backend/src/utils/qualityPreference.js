@@ -13,40 +13,28 @@ const RE = {
   highBitrate: /高码率|highbitrate|(?:^|[^a-z0-9])remux(?![a-z0-9])|(?:^|[^a-z0-9])blu-?ray(?![a-z0-9])/i,
 };
 
-/** 读取画质偏好配置（每次读取，便于设置改动后立即生效） */
-export function readQualityPreference() {
-  const enabled = String(getSetting('preference.enabled') ?? 'false') === 'true' ||
-    getSetting('preference.enabled') === true;
-  return {
-    enabled,
-    strategy: getSetting('preference.strategy') === 'space' ? 'space' : 'quality',
-    resolution: String(getSetting('preference.resolution') || ''),
-    dolbyVision: String(getSetting('preference.dolbyVision') ?? 'false') === 'true' ||
-      getSetting('preference.dolbyVision') === true,
-    hdr: String(getSetting('preference.hdr') ?? 'false') === 'true' || getSetting('preference.hdr') === true,
-    highFps: String(getSetting('preference.highFps') ?? 'false') === 'true' || getSetting('preference.highFps') === true,
-    highBitrate: String(getSetting('preference.highBitrate') ?? 'false') === 'true' ||
-      getSetting('preference.highBitrate') === true,
-  };
+const PREF_FIELDS = ['resolution1080p', 'resolution4k', 'dolbyVision', 'hdr', 'highFps', 'highBitrate'];
+
+function boolSetting(key) {
+  const value = getSetting(key);
+  return value === true || String(value ?? 'false') === 'true';
 }
 
-/**
- * 归一化调用方传入的偏好（弹窗里临时选的），与系统设置合并。
- * strategy: 'quality'（画质优先）| 'space'（空间优先）。
- */
+/** 读取画质偏好配置（每次读取，便于设置改动后立即生效）；6 个勾选项，无策略/分辨率/启用开关 */
+export function readQualityPreference() {
+  const prefs = {};
+  for (const field of PREF_FIELDS) prefs[field] = boolSetting(`preference.${field}`);
+  return prefs;
+}
+
+/** 归一化调用方传入的偏好（弹窗里临时选的），与系统设置合并 */
 export function normalizePreference(input = null) {
   const base = readQualityPreference();
-  if (!input || typeof input !== 'object') return { ...base, strategy: 'quality' };
+  if (!input || typeof input !== 'object') return base;
   const pick = (key) => input[key] === undefined ? base[key] : (input[key] === true || input[key] === 'true');
-  return {
-    enabled: pick('enabled'),
-    resolution: input.resolution !== undefined ? String(input.resolution || '') : base.resolution,
-    dolbyVision: pick('dolbyVision'),
-    hdr: pick('hdr'),
-    highFps: pick('highFps'),
-    highBitrate: pick('highBitrate'),
-    strategy: ['quality', 'space'].includes(input.strategy) ? input.strategy : (base.strategy || 'quality'),
-  };
+  const prefs = {};
+  for (const field of PREF_FIELDS) prefs[field] = pick(field);
+  return prefs;
 }
 
 /**
@@ -55,27 +43,19 @@ export function normalizePreference(input = null) {
  */
 export function qualityPreferenceBonus(item = {}, prefs = null) {
   const p = prefs || readQualityPreference();
-  // 空间优先不依赖 enabled 开关，选了就生效；画质项仍需 enabled
-  if (!p.enabled && p.strategy !== 'space') return 0;
   const text = String(item.title || '');
   const tags = Array.isArray(item.tags) ? item.tags.join(' ') : '';
   const hay = `${text} ${tags}`;
   let bonus = 0;
 
-  // 分辨率偏好：标题/tags 命中期望分辨率，或结构化字段直接匹配
-  if (p.resolution && RE[p.resolution]) {
-    if (RE[p.resolution].test(hay) || item.resolution === p.resolution) bonus += 0.1;
-  }
+  // 分辨率勾选：命中加分（不强制过滤，硬下限仍由各场景 minResolution 决定）
+  if (p.resolution1080p && (RE['1080p'].test(hay) || item.resolution === '1080p')) bonus += 0.1;
+  if (p.resolution4k && (RE['2160p'].test(hay) || item.resolution === '2160p')) bonus += 0.1;
   if (p.dolbyVision && RE.dolbyVision.test(hay)) bonus += 0.05;
   if (p.hdr && RE.hdr.test(hay)) bonus += 0.05;
   if (p.highFps && RE.highFps.test(hay)) bonus += 0.05;
   if (p.highBitrate) {
     if (RE.highBitrate.test(hay) || Number(item.sizeBytes) >= 8 * 1024 * 1024 * 1024) bonus += 0.05;
-  }
-  // 空间优先：体积越小加分越高（对比 1GB 与 20GB，最多 ±0.1）
-  if (p.strategy === 'space') {
-    const gb = Number(item.sizeBytes) / (1024 ** 3);
-    if (Number.isFinite(gb) && gb > 0) bonus += Math.max(-0.1, Math.min(0.1, (10 - gb) / 100));
   }
   return Math.min(0.3, bonus);
 }
