@@ -424,7 +424,11 @@ function stopQrPolling() {
 }
 
 async function openQrLogin() {
-  qrProvider.value = selectedProvider.value;
+  // selectedProvider 是 provider 对象（含 value/label），qrProvider 要的是字符串标识。
+  // 此前直接赋对象导致后端收到 "[object Object]"：扫码登录暂不支持：[object Object]
+  qrProvider.value = (typeof selectedProvider.value === 'object'
+    ? selectedProvider.value?.value
+    : selectedProvider.value) || 'quark';
   qrVisible.value = true;
   try {
     const options = await api.cloud.qrOptions();
