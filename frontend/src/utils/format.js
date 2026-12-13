@@ -63,3 +63,15 @@ export function episodeCode(seasonNumber, episodeNumber) {
   const e = String(episodeNumber ?? 0).padStart(2, '0');
   return `S${s}E${e}`;
 }
+
+/** 日志文本转义 + URL 转超链（用于 v-html 渲染任务日志） */
+export function linkifyLog(text) {
+  const escapeHtml = (s) => String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const urlRe = /(https?:\/\/[^\s，。；）)"'<>]+)/g;
+  return escapeHtml(text).replace(urlRe, (url) => {
+    // 链接里的 & 已被转义成 &amp;，作为 href 可直接用
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="log-link">${url}</a>`;
+  });
+}

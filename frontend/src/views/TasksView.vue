@@ -147,7 +147,7 @@
           <div v-if="!logs.length" class="ph-muted" style="font-size: 12px">暂无日志</div>
           <div v-for="log in logs" :key="log.id" class="log-line" :class="log.level">
             <span class="log-time">{{ formatLogTime(log.created_at) }}</span>
-            <span class="log-msg">{{ log.message }}</span>
+            <span class="log-msg" v-html="linkifyLog(log.message)"></span>
           </div>
         </div>
 
@@ -182,7 +182,7 @@ import TaskStatusTag from '../components/TaskStatusTag.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
-import { formatDateTime } from '../utils/format.js';
+import { formatDateTime, linkifyLog } from '../utils/format.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
 
 const statusTabs = [
@@ -472,4 +472,5 @@ onBeforeUnmount(() => {
 .log-msg {
   word-break: break-word;
 }
+.log-link { color: var(--ph-accent); text-decoration: underline; }
 </style>

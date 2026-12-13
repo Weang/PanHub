@@ -452,7 +452,7 @@
           <div v-if="!taskLogs.length" class="ph-muted" style="font-size: 12px">暂无日志</div>
           <div v-for="log in taskLogs" :key="log.id" class="log-line" :class="log.level">
             <span class="log-time">{{ formatLogTime(log.created_at) }}</span>
-            <span class="log-msg">{{ log.message }}</span>
+            <span class="log-msg" v-html="linkifyLog(log.message)"></span>
           </div>
         </div>
       </template>
@@ -468,7 +468,7 @@ import { ArrowRight, Back, Link, Plus, Star, VideoPlay, Warning } from '@element
 import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import { api } from '../api/index.js';
-import { episodeCode, formatBytes, formatDateTime, seasonLabel } from '../utils/format.js';
+import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog } from '../utils/format.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -1862,4 +1862,5 @@ onBeforeUnmount(() => {
 .log-line.warn { color: var(--ph-warn); }
 .log-time { color: var(--ph-text-3); flex: none; font-family: var(--ph-mono); }
 .log-msg { word-break: break-word; }
+.log-link { color: var(--ph-accent); text-decoration: underline; }
 </style>
