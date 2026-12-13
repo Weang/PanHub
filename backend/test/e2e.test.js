@@ -363,12 +363,12 @@ test('系统设置可读写并持久化', async () => {
 
   const updated = await api('/api/settings', {
     method: 'PUT',
-    body: { values: { 'sync.defaultIntervalMinutes': 180, 'ui.defaultTheme': 'dark' } },
+    body: { values: { 'follow.checkIntervalMinutes': 180, 'ingest.minResolution': '720p' } },
   });
   assert.equal(updated.status, 200);
 
   const again = await api('/api/settings');
-  const interval = again.body.data.find((item) => item.key === 'sync.defaultIntervalMinutes');
+  const interval = again.body.data.find((item) => item.key === 'follow.checkIntervalMinutes');
   assert.equal(interval.value, 180);
 
   const invalid = await api('/api/settings', { method: 'PUT', body: { values: { 'unknown.key': 1 } } });

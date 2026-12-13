@@ -10,14 +10,7 @@ const SENSITIVE = /(apiKey|api_key|cookie|token|secret|password)/i;
  * stage 表示该配置在哪个阶段生效，便于前端分组展示。
  */
 export const SETTING_DEFS = [
-  { key: 'sync.defaultIntervalMinutes', group: 'sync', type: 'number', default: 360, min: 0, max: 43200, label: '新服务器默认同步间隔（分钟）', description: '0 表示不自动同步' },
   { key: 'sync.autoSyncEnabled', group: 'sync', type: 'boolean', default: true, label: '启用定时自动同步' },
-  { key: 'sync.notifyScanAfterSync', group: 'sync', type: 'boolean', default: false, label: '同步完成后通知媒体服务器扫描' },
-  { key: 'scan.autoRefreshOnSync', group: 'sync', type: 'boolean', default: false, label: '检测到媒体库变化时触发扫描' },
-  { key: 'task.retentionDays', group: 'task', type: 'number', default: 7, min: 1, max: 365, label: '历史任务保留天数' },
-  { key: 'task.concurrency', group: 'task', type: 'number', default: 2, min: 1, max: 4, label: '任务并发数（重启生效）' },
-  { key: 'log.level', group: 'log', type: 'select', options: ['debug', 'info', 'warn', 'error'], default: 'info', label: '日志级别（重启生效）' },
-  { key: 'ui.defaultTheme', group: 'ui', type: 'select', options: ['system', 'light', 'dark'], default: 'system', label: '默认主题' },
   { key: 'tmdb.apiKey', group: 'metadata', type: 'secret', default: '', label: 'TMDB API Key / Read Access Token', description: 'v3 Key 或 v4 Token 均可，填在 https://www.themoviedb.org/settings/api 申请' },
   { key: 'tmdb.language', group: 'metadata', type: 'string', default: 'zh-CN', label: 'TMDB 语言', description: '如 zh-CN / en-US' },
   { key: 'tmdb.baseUrl', group: 'metadata', type: 'string', default: 'https://api.themoviedb.org', label: 'TMDB API 地址', description: '国内可填反向代理地址，默认官方地址' },
@@ -29,8 +22,6 @@ export const SETTING_DEFS = [
   { key: 'pansou.baseUrl', group: 'resource', type: 'string', default: '', label: 'PanSou 服务地址', description: '自动补缺/追更用的资源搜索服务地址' },
   { key: 'pansou.defaultSources', group: 'resource', type: 'select', options: ['all', 'tg', 'plugin'], default: 'all', label: '默认搜索源', description: 'all 同时搜索频道与插件' },
   { key: 'resource.maxResults', group: 'resource', type: 'number', default: 200, min: 20, max: 500, label: '每次搜索展示上限', description: '自动补缺/追更时最多搜索并入库多少条候选资源' },
-  { key: 'resource.piankuEnabled', group: 'resource', type: 'boolean', default: false, label: '片库搜索（待接入）', description: '预留开关，尚未接入', stage: '未实现' },
-  { key: 'resource.seedhubEnabled', group: 'resource', type: 'boolean', default: false, label: 'Seedhub 搜索（待接入）', description: '预留开关，尚未接入', stage: '未实现' },
   { key: 'quark.cookie', group: 'cloud', type: 'secret', default: '', label: '夸克网盘 Cookie', description: '从浏览器登录 pan.quark.cn 后复制完整 Cookie' },
   { key: 'quark.targetPath', group: 'cloud', type: 'string', default: '/PanHub', label: '默认转存目录', description: '网盘内的目标目录，不存在会自动创建' },
   { key: 'transfer.tempPath', group: 'cloud', type: 'string', default: '/PanHub/_tmp', label: '转存暂存目录', description: '点击转存先落到这里，识别并整理后再移动到正式目录；不要放进媒体库监视范围' },
@@ -43,7 +34,6 @@ export const SETTING_DEFS = [
   { key: 'p123.cookie', group: 'cloud', type: 'secret', default: '', label: '123 网盘 Cookie', description: '从浏览器登录 123pan.com 后复制完整 Cookie（接口尚未接入）' },
   { key: 'guangya.cookie', group: 'cloud', type: 'secret', default: '', label: '光鸭云盘 Cookie', description: '从光鸭云盘网页端复制完整 Cookie（接口尚未接入）' },
   { key: 'tianyi.cookie', group: 'cloud', type: 'secret', default: '', label: '天翼云盘 Cookie', description: '从浏览器登录 cloud.189.cn 后复制完整 Cookie（接口尚未接入）' },
-  { key: 'litepan.baseUrl', group: 'storage', type: 'string', default: '', label: 'LitePan / 挂载服务地址', description: '可选，仅用于文档提示，不参与文件操作' },
   { key: 'follow.enabled', group: 'follow', type: 'boolean', default: false, label: '启用自动追更', description: '开启后调度器会按规则检查间隔自动补集' },
   { key: 'follow.checkIntervalMinutes', group: 'follow', type: 'number', default: 360, min: 30, max: 10080, label: '追更检查间隔（分钟）', description: '每条规则距上次检查超过该间隔才会执行' },
   { key: 'follow.maxTransfersPerRun', group: 'follow', type: 'number', default: 3, min: 1, max: 20, label: '每次补集最多转存资源数', description: '防止一次搜索把网盘塞满' },
