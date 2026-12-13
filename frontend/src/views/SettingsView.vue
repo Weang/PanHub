@@ -79,7 +79,7 @@
                 <div class="setting-label">
                   <div>{{ item.label }}</div>
                   <div v-if="item.description" class="ph-muted">{{ item.description }}</div>
-                  <div class="ph-mono" style="font-size: 12px; color: var(--ph-text-3); margin-top: 2px">{{ item.key }}</div>
+                  <div class="ph-mono" style="font-size: 13px; color: var(--ph-text-3); margin-top: 3px">{{ item.key }}</div>
                 </div>
 
                 <div class="setting-control">
@@ -134,12 +134,12 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
-  Cloudy,
   Collection,
   Download,
   Files,
   Refresh,
   Setting,
+  Star,
   Tickets,
   Timer,
 } from '@element-plus/icons-vue';
@@ -166,8 +166,12 @@ const GROUP_META = {
     icon: Collection,
     description: '缺失集检测用 TMDB 的完整剧集与播出日期作为基准。配置后可到「缺失剧集」页扫描。',
   },
-  cloud: { label: '网盘（夸克）', icon: Cloudy, description: '夸克网盘 Cookie 用于分享解析与转存，加密存储，不写入日志。' },
   storage: { label: '存储', icon: Files, description: '挂载服务的地址提示，仅作文档参考，不参与文件读写。' },
+  preference: {
+    label: '搜寻偏好',
+    icon: Star,
+    description: '设置选片时偏好的画质（4K / 1080p / 杜比视界 / HDR / 高帧率 / 高码率），搜索结果会按偏好优先排序，但不强制过滤。',
+  },
   follow: {
     label: '自动追更（P3）',
     icon: Timer,
@@ -180,18 +184,27 @@ const GROUP_META = {
   },
 };
 
+// 按常用程度排序：元数据 → 搜寻偏好 → 添加入库 → 自动追更 → 同步 → 任务 → 界面 → 存储 → 日志
+const GROUP_ORDER = ['metadata', 'preference', 'ingest', 'follow', 'sync', 'task', 'ui', 'storage', 'log'];
+
 const groups = computed(() => {
   const map = new Map();
   for (const item of settings.value) {
-    // resource 分组（PanSou）仅供底层自动补缺/追更使用，不再暴露给用户
-    if (item.group === 'resource') continue;
+    // resource（PanSou）与 cloud（网盘 Cookie）仅供底层使用/在网盘管理页配置，不在设置页暴露
+    if (item.group === 'resource' || item.group === 'cloud') continue;
     if (!map.has(item.group)) {
       const metaInfo = GROUP_META[item.group] || { label: item.group, icon: Setting, description: '' };
       map.set(item.group, { key: item.group, ...metaInfo, items: [] });
     }
     map.get(item.group).items.push(item);
   }
-  return [...map.values()];
+  const list = [...map.values()];
+  list.sort((a, b) => {
+    const ai = GROUP_ORDER.indexOf(a.key);
+    const bi = GROUP_ORDER.indexOf(b.key);
+    return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
+  });
+  return list;
 });
 
 const activeGroup = ref('sync');
@@ -313,12 +326,12 @@ onMounted(load);
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--ph-text-2);
-  font-size: 12.5px;
+  font-size: 14px;
   text-align: left;
   cursor: pointer;
 }
@@ -327,7 +340,7 @@ onMounted(load);
 .nav-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ph-accent); flex: none; }
 .settings-content { min-width: 0; }
-.group-description { font-size: 12.5px; margin: 0 0 12px; line-height: 1.65; }
+.group-description { font-size: 14px; margin: 0 0 12px; line-height: 1.65; }
 .setting-row {
   display: flex;
   align-items: center;
@@ -340,13 +353,13 @@ onMounted(load);
   border-bottom: none;
 }
 .setting-label {
-  font-size: 13px;
+  font-size: 15px;
   min-width: 0;
 }
 .setting-label .ph-muted {
-  font-size: 12.5px;
+  font-size: 13.5px;
   line-height: 1.55;
-  margin-top: 2px;
+  margin-top: 3px;
 }
 .setting-control {
   flex: none;
@@ -358,7 +371,7 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: 9px;
-  font-size: 12.5px;
+  font-size: 14px;
 }
 .kv-list div {
   display: flex;
@@ -380,7 +393,7 @@ onMounted(load);
   border-radius: 9px;
   background: var(--ph-panel-2);
   border: 1px dashed var(--ph-border);
-  font-size: 11.8px;
+  font-size: 13.5px;
   color: var(--ph-text-2);
   line-height: 1.7;
 }
@@ -389,7 +402,7 @@ onMounted(load);
   background: var(--ph-panel-3);
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13px;
 }
 @media (max-width: 900px) {
   .settings-layout {
