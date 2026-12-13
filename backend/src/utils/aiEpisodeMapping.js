@@ -44,6 +44,38 @@ const SYSTEM_PROMPT =
   '你是影视文件整理助手，只做文件名与剧集清单的对应判断。只输出 JSON，不要解释、不要 Markdown。' +
   '绝不臆造剧集清单里不存在的季集，绝不修改文件路径原文。';
 
+const BATCH_SIZE = 8; // 每批文件数：大 prompt 会让免费模型超时，分批后每批更小更快
+
+/** 从文件名里提取出现的年份（如 2026.11.21 / S04 2025），用于裁剪 TMDB 季集清单 */
+function yearsInFiles(files) {
+  const years = new Set();
+  for (const f of files) {
+    const name = String(f.name || '');
+    for (const m of name.matchAll(/\b(20\d{2})\b/g)) years.add(Number(m[1]));
+  }
+  return years;
+}
+
+/** 裁剪 TMDB 季集：若文件名带年份，只保留同年 air_date 的集（大幅缩小 prompt）；无年份线索则全量 */
+export function relevantEpisodes(files, episodes) {
+  const years = yearsInFiles(files);
+  if (!years.size) return episodes;
+  const matched = episodes.filter((e) => {
+    if (!e.airDate) return false;
+    return years.has(Number(String(e.airDate).slice(0, 4)));
+  });
+  // 年份是强线索：裁剪后有集就信任它（哪怕只剩1集，也比塞全量触发超时强）；
+  // 完全匹配不到才退回全量（可能文件名年份是误读）
+  return matched.length > 0 ? matched : episodes;
+}
+
+/** 把文件切成小批 */
+function chunk(list, size) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
 /**
  * 调用 AI 得到季集映射。
  * @returns {Promise<{map: Map<string,{seasonNumber:number,episodeNumber:number}>, raw:number, note:string}>}
@@ -60,25 +92,12 @@ export async function aiMapEpisodes({ files, episodes, title, year = null, ctx =
   const adapter = adapterOverride || createLlmAdapter();
   if (!adapter.configured) return { mappings: [], note: 'AI 未配置或未启用' };
 
-  const prompt = buildMappingPrompt({ files, episodes, title, year });
-  log('info', `AI 季集映射：规则无法识别 ${files.length} 个文件，提交 AI 比对（TMDB ${episodes.length} 集）`, {
+  const batches = chunk(files, BATCH_SIZE);
+  log('info', `AI 季集映射：${files.length} 个文件分 ${batches.length} 批处理（TMDB ${episodes.length} 集，免费模型较慢请耐心）`, {
     files: files.map((f) => f.name),
   });
 
-  let parsed;
-  try {
-    const content = await adapter.chat(
-      [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-      { maxTokens: 2048, json: true, signal },
-    );
-    parsed = typeof content === 'string' ? parseJsonContent(content) : content;
-  } catch (error) {
-    log('warn', `AI 季集映射失败，降级为规则结果：${error.message}`);
-    return { mappings: [], note: `AI 调用失败：${error.message}` };
-  }
-
-  const rawList = Array.isArray(parsed?.map) ? parsed.map : [];
-  // 文件按「完整路径原文」匹配（与提示词里给的一致），fallback 到 name
+  // 文件按「完整路径原文」匹配（与提示词一致），fallback 到 name
   const byPath = new Map();
   for (const f of files) {
     byPath.set(String(f.path || f.fullPath || f.name), f);
@@ -88,22 +107,46 @@ export async function aiMapEpisodes({ files, episodes, title, year = null, ctx =
   const usedFiles = new Set();
   const usedEpisodes = new Set();
   const mappings = [];
-  for (const item of rawList) {
-    const file = byPath.get(String(item?.file || '').trim());
-    const seasonNumber = Number(item?.season);
-    const episodeNumber = Number(item?.episode);
-    if (!file || usedFiles.has(file)) continue;
-    const key = `${seasonNumber}:${episodeNumber}`;
-    if (!validEpisodes.has(key) || usedEpisodes.has(key)) continue;
-    usedFiles.add(file);
-    usedEpisodes.add(key);
-    mappings.push({ file, seasonNumber, episodeNumber });
+  let totalRaw = 0;
+  let failedBatches = 0;
+
+  for (let i = 0; i < batches.length; i += 1) {
+    const batch = batches[i];
+    // 每批只传与文件名年份相关的 TMDB 集，缩小 prompt（分批是防超时的关键）
+    const scopedEpisodes = relevantEpisodes(batch, episodes);
+    const prompt = buildMappingPrompt({ files: batch, episodes: scopedEpisodes, title, year });
+    log('info', `AI 季集映射 ${i + 1}/${batches.length}：${batch.length} 个文件 / ${scopedEpisodes.length} 集`);
+    let parsed;
+    try {
+      const content = await adapter.chat(
+        [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
+        { maxTokens: 2048, json: true, signal },
+      );
+      parsed = typeof content === 'string' ? parseJsonContent(content) : content;
+    } catch (error) {
+      failedBatches += 1;
+      log('warn', `AI 季集映射第 ${i + 1}/${batches.length} 批失败：${error.message}`);
+      continue; // 单批失败不影响其它批
+    }
+    const rawList = Array.isArray(parsed?.map) ? parsed.map : [];
+    totalRaw += rawList.length;
+    for (const item of rawList) {
+      const file = byPath.get(String(item?.file || '').trim());
+      const seasonNumber = Number(item?.season);
+      const episodeNumber = Number(item?.episode);
+      if (!file || usedFiles.has(file)) continue;
+      const key = `${seasonNumber}:${episodeNumber}`;
+      if (!validEpisodes.has(key) || usedEpisodes.has(key)) continue;
+      usedFiles.add(file);
+      usedEpisodes.add(key);
+      mappings.push({ file, seasonNumber, episodeNumber });
+    }
   }
 
-  log('info', `AI 季集映射完成：AI 给出 ${rawList.length} 条，校验通过 ${mappings.length} 条`, {
+  log('info', `AI 季集映射完成：${batches.length} 批中 ${failedBatches} 批失败，AI 给出 ${totalRaw} 条，校验通过 ${mappings.length} 条`, {
     mappings: mappings.map((m) => `${m.file.name} → S${pad2(m.seasonNumber)}E${pad2(m.episodeNumber)}`),
   });
-  return { mappings, note: `AI 映射 ${mappings.length} 个文件` };
+  return { mappings, note: `AI 映射 ${mappings.length} 个文件（${failedBatches} 批失败）` };
 }
 
 /** 按 AI 映射生成整理条目（与规则剧集命名一致），供 organizeFiles 合并进 plan */

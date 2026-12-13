@@ -624,6 +624,24 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
   // 传入 movedFids 排除已成功整理的文件——夸克 move 异步生效时它们可能瞬时还在暂存列表里，绝不能误删。
   const cleanedTemp = moved > 0 ? await cleanupTempLeftovers(adapter, tempFid, ctx, movedFids) : 0;
 
+  // 逐文件对照：原网盘路径 → 整理后路径，供任务详情展示与回写 transfer_file
+  const failedNames = new Set(failures.map((f) => f.name));
+  const details = plan.map((entry) => {
+    const parsed = type === 'series' ? parseEpisodeFromFileName(entry.newName) : null;
+    return {
+      fid: String(entry.file.fid ?? ''),
+      originalName: entry.file.name,
+      originalPath: entry.file.path || entry.file.fullPath || entry.file.name,
+      newName: entry.newName,
+      finalPath: `${targetRoot}/${entry.targetDir}/${entry.newName}`.replace(/\/+/g, '/'),
+      seasonNumber: parsed?.seasonNumber ?? null,
+      episodeNumber: parsed?.episodeNumber ?? null,
+      sizeBytes: entry.file.sizeBytes || entry.file.size || null,
+      source: entry.source === 'ai' ? 'ai' : 'rule',
+      status: failedNames.has(entry.file.name) ? 'failed' : 'moved',
+    };
+  });
+
   return {
     moved,
     skipped: skipped.length + failures.length,
@@ -633,6 +651,7 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
     tempFid,
     cleanedTemp,
     plan,
+    details,
   };
 }
 
@@ -840,6 +859,26 @@ export async function runIngest(ctx, {
       episodes,
     });
 
+    // 3.4 回写转存文件记录：把整理后的名字/路径/季集写回 transfer_file，供转存详情对照
+    try {
+      const fileById = new Map(
+        transferRepo.listTransferFiles(transfer.id).map((row) => [String(row.fid), row]),
+      );
+      for (const d of organized.details || []) {
+        const row = fileById.get(String(d.fid));
+        if (!row) continue;
+        transferRepo.updateTransferFile(row.id, {
+          name: d.newName,
+          path: d.finalPath,
+          seasonNumber: d.seasonNumber,
+          episodeNumber: d.episodeNumber,
+        });
+      }
+    } catch (backfillError) {
+      // 回写失败不影响整理结果本身
+      ctx.log('warn', `回写转存文件详情失败：${backfillError.message}`);
+    }
+
     // 3.5 可选：下载到本地媒体目录，成功后删除对应的网盘文件
     let downloadResult = { downloaded: 0, deleted: 0, failures: [] };
     if (wantLocal) {
@@ -897,6 +936,8 @@ export async function runIngest(ctx, {
       downloaded: downloadResult.downloaded,
       deletedCloudFiles: downloadResult.deleted,
       failures: [...(organized.failures || []), ...(downloadResult.failures || [])],
+      // 转存详情：原网盘路径 → 整理后路径 一一对照
+      organizeDetails: organized.details || [],
     };
   } catch (error) {
     repo.updateRun(runId, {

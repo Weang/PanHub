@@ -58,7 +58,7 @@ test('aiMapEpisodes AI 失败时静默降级为空映射', async () => {
     files, episodes, title: '测试剧', ctx: { log: (l, m) => logs.push(m) }, adapter,
   });
   assert.equal(result.mappings.length, 0);
-  assert.ok(logs.some((m) => /降级/.test(m)));
+  assert.ok(logs.some((m) => /失败/.test(m)), '分批失败应有日志');
 });
 
 test('aiMapEpisodes 未配置时返回空映射', async () => {
@@ -88,4 +88,18 @@ test('buildOrganizePlan 在 aiMappings 存在时优先采用 AI 季集（忽略�
   assert.doesNotMatch(result.plan[0].newName, /S01E02/);
   assert.equal(result.plan[0].targetDir, '测试剧 (2024)/Season 03');
   assert.ok(result.decisions.some((d) => d.action === 'AI识别'), '决策应标记为 AI识别');
+});
+
+test('relevantEpisodes 按文件名年份裁剪 TMDB 清单，缩小 AI prompt', async () => {
+  const { relevantEpisodes } = await import('../src/utils/aiEpisodeMapping.js');
+  const eps = [
+    { seasonNumber: 4, episodeNumber: 1, airDate: '2026-08-01' },
+    { seasonNumber: 4, episodeNumber: 2, airDate: '2026-12-13' },
+    { seasonNumber: 3, episodeNumber: 1, airDate: '2025-01-01' },
+  ];
+  const scoped = relevantEpisodes([{ name: '2026.12.13.第10期.mkv' }], eps);
+  assert.equal(scoped.length, 2, '只留 2026 年的集');
+  assert.ok(scoped.every((e) => e.airDate.startsWith('2026')));
+  // 文件名无年份 → 全量
+  assert.equal(relevantEpisodes([{ name: 'S04E01.mkv' }], eps).length, 3);
 });

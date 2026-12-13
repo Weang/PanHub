@@ -40,7 +40,7 @@ export function embeddedErrorStatus(parsed) {
 }
 
 export class LlmAdapter {
-  constructor({ baseUrl = '', modelId = '', apiKey = '', fetchImpl = null, timeoutMs = 30000, retries = 1 } = {}) {
+  constructor({ baseUrl = '', modelId = '', apiKey = '', fetchImpl = null, timeoutMs = 120000, retries = 1 } = {}) {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.modelId = String(modelId || '').trim();
     this.apiKey = String(apiKey || '').trim();
