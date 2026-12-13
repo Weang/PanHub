@@ -180,39 +180,6 @@
       </div>
     </section>
 
-    <div class="dash-row" style="margin-top: 18px">
-      <section class="ph-card">
-        <div class="ph-card-head">
-          <span class="ph-card-title">
-            <el-icon><Warning /></el-icon>
-            最近发现的缺失剧集
-          </span>
-          <router-link to="/missing" class="ph-chip accent">缺失清单</router-link>
-        </div>
-        <div class="ph-card-body">
-          <div v-if="!data.metadata.configured" class="ph-muted" style="padding: 8px 0; font-size: 12.5px">
-            配置 TMDB 后即可检测缺失剧集。
-            <router-link to="/settings" class="link">去配置</router-link>
-          </div>
-          <template v-else-if="data.recentMissing.length">
-            <div v-for="item in data.recentMissing" :key="item.id" class="missing-mini" @click="$router.push(`/media/${item.mediaItemId}`)">
-              <span class="code">{{ episodeCode(item.seasonNumber, item.episodeNumber) }}</span>
-              <div class="mini-main">
-                <div class="mini-title">{{ item.seriesTitle }}</div>
-                <div class="ph-muted mini-sub">{{ item.title || '未命名' }}</div>
-              </div>
-              <div class="mini-date">{{ item.airDate || '播出日期未知' }}</div>
-            </div>
-          </template>
-          <div v-else class="ph-muted" style="padding: 8px 0; font-size: 12.5px">
-            没有发现缺失剧集，或还没有执行过检测。
-            <router-link to="/missing" class="link">去检测</router-link>
-          </div>
-        </div>
-      </section>
-
-    </div>
-
     <FileBrowserDialog
       v-model="browserVisible"
       :account-id="browserAccount.id"
@@ -240,7 +207,7 @@ import EmptyState from '../components/EmptyState.vue';
 import FileBrowserDialog from '../components/FileBrowserDialog.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
-import { episodeCode, formatBytes, fromNow } from '../utils/format.js';
+import { formatBytes, fromNow } from '../utils/format.js';
 
 const router = useRouter();
 const loading = ref(true);
@@ -260,7 +227,6 @@ const emptyState = {
   tasks: { pending: 0, running: 0, completed: 0, failed: 0 },
   missing: { available: false, total: null, seriesWithMissing: 0, unmatched: 0, lastScannedAt: null, note: '' },
   metadata: { configured: false, refreshDays: 7, matched: 0, total: 0 },
-  recentMissing: [],
   resource: { saved: 0, favorited: 0 },
   follow: { available: true, active: [], watching: [], ruleCount: 0, enabledRuleCount: 0, note: null },
   cloudAccounts: [],
@@ -506,47 +472,6 @@ onBeforeUnmount(() => {
   height: 16px;
   font-size: 12px;
   padding: 0 5px;
-}
-.missing-mini {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--ph-border);
-  cursor: pointer;
-}
-.missing-mini:last-child {
-  border-bottom: none;
-}
-.missing-mini:hover .mini-title {
-  color: var(--ph-accent);
-}
-.missing-mini .code {
-  font-family: var(--ph-mono);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ph-danger);
-  flex: none;
-}
-.mini-main {
-  flex: 1;
-  min-width: 0;
-}
-.mini-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  transition: color 0.15s ease;
-}
-.mini-sub {
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mini-date {
-  font-size: 12px;
-  color: var(--ph-text-3);
-  flex: none;
 }
 .meta-line {
   display: flex;
