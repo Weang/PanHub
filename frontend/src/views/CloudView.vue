@@ -79,10 +79,12 @@
           @click="pickProvider(item)"
         >
           <div class="pick-main">
-            <span
-              class="pick-icon"
-              :style="{ color: providerIcon(item.value).color, background: providerIcon(item.value).bg }"
-            >{{ providerIcon(item.value).mark }}</span>
+            <img
+              class="pick-logo"
+              :src="providerLogo(item.value)"
+              :alt="item.label"
+              @error="$event.target.style.display = 'none'"
+            />
             <span class="pick-name">{{ item.label }}</span>
           </div>
           <div class="pick-desc">{{ item.description }}</div>
@@ -555,18 +557,9 @@ function providerLabel(provider) {
   return PROVIDER_LABELS[provider] || provider;
 }
 
-/** 各网盘的视觉标识（首字母 + 品牌色），用于选择网盘卡片 */
-const PROVIDER_ICONS = {
-  quark: { mark: '夸', color: '#5b6cff', bg: 'rgba(91, 108, 255, 0.14)' },
-  uc: { mark: 'UC', color: '#e8622c', bg: 'rgba(232, 98, 44, 0.14)' },
-  '115': { mark: '115', color: '#1e9e6a', bg: 'rgba(30, 158, 106, 0.14)' },
-  '123': { mark: '123', color: '#0d8ecf', bg: 'rgba(13, 142, 207, 0.14)' },
-  guangya: { mark: '鸭', color: '#d4a017', bg: 'rgba(212, 160, 23, 0.14)' },
-  tianyi: { mark: '翼', color: '#2f7de1', bg: 'rgba(47, 125, 225, 0.14)' },
-};
-
-function providerIcon(provider) {
-  return PROVIDER_ICONS[provider] || { mark: '云', color: 'var(--ph-accent)', bg: 'var(--ph-accent-soft)' };
+/** 各网盘自家品牌 logo（public/logos/*.svg） */
+function providerLogo(provider) {
+  return `/logos/${provider}.svg`;
 }
 
 function statusText(status) {
@@ -969,21 +962,17 @@ onMounted(async () => {
 .pick-main {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
 }
-.pick-icon {
-  width: 30px;
-  height: 30px;
+.pick-logo {
+  width: 48px;
+  height: 48px;
   flex: none;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: -0.5px;
+  border-radius: 11px;
+  object-fit: contain;
 }
 .pick-name {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 .pick-desc {
