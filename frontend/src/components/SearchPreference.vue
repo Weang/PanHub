@@ -4,7 +4,6 @@ import { computed } from 'vue';
 const props = defineProps({
   modelValue: { type: Object, default: () => ({}) },
 });
-const emit = defineEmits(['update:modelValue']);
 
 // 6 个画质勾选项，直接对应后端 qualityPreference.js 的识别项
 const OPTIONS = [
@@ -17,7 +16,11 @@ const OPTIONS = [
 ];
 
 const value = computed(() => props.modelValue || {});
-const set = (key, val) => emit('update:modelValue', { ...value.value, [key]: val });
+// 宿主传的是 const reactive 对象：直接 mutate 其属性即可响应式生效。
+// 不能 emit 新对象让 v-model 整体替换——setup 内的 const 绑定无法被重新赋值，勾选会反弹。
+const set = (key, val) => {
+  if (props.modelValue && typeof props.modelValue === 'object') props.modelValue[key] = val;
+};
 </script>
 
 <template>
