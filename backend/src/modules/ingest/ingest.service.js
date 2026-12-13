@@ -311,6 +311,20 @@ export function listRuns(query = {}) {
   });
 }
 
+/**
+ * 派生「已入库待媒体库刷新」状态：
+ * 最近一次入库已整理出文件(moved_files>0)，但该文件还没被媒体库同步到(fileCount=0 / 无本地条目)。
+ * - 电影与剧集通用（不依赖 episode.transfer_pending_at，电影没有 episode 行）。
+ * - 只读派生，不写库；媒体库同步出文件后 fileCount>0，状态自然消失，无需额外清理。
+ * @returns {{runId:number, movedFiles:number, finishedAt:string|null}|null}
+ */
+export function getIngestPending(tmdbId, type, fileCount = 0) {
+  if (!tmdbId || Number(fileCount) > 0) return null;
+  const run = repo.getLastOrganizedRun(tmdbId, type);
+  if (!run) return null;
+  return { runId: run.id, movedFiles: run.movedFiles, finishedAt: run.finishedAt || null };
+}
+
 /* ---------------- 整理：重命名 + 移动到正式目录 ---------------- */
 
 export function buildOrganizePlan(files, { title, year, type, episodes = [], onlyEpisodes = null, aiMappings = null }) {

@@ -118,6 +118,21 @@ export function hasActiveRun(tmdbId, type) {
   return Boolean(row);
 }
 
+/**
+ * 最近一次「成功整理」的入库记录（moved_files > 0）——用于派生「已入库待媒体库刷新」状态。
+ * 注意：只看 moved_files>0，不要求 status='completed'（失败收尾的记录也可能已移动了文件）。
+ */
+export function getLastOrganizedRun(tmdbId, type) {
+  const row = getDb()
+    .prepare(
+      `SELECT id, tmdb_id, type, moved_files, finished_at FROM ingest_run
+       WHERE tmdb_id = ? AND type = ? AND moved_files > 0
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(String(tmdbId), type === 'series' ? 'series' : 'movie');
+  return row ? hydrate(row) : null;
+}
+
 export function dedupeKeyFor({ shareId, targetPath }) {
   return crypto
     .createHash('sha256')

@@ -52,8 +52,15 @@
             <p v-if="tagline" class="hero-tagline">{{ tagline }}</p>
 
             <div class="hero-actions">
+              <!-- 已入库待媒体库刷新：文件已整理到正式目录，媒体库尚未同步，不再提供入库按钮 -->
+              <template v-if="ingestPending">
+                <el-button size="large" disabled>
+                  <el-icon><Clock /></el-icon>
+                  <span>已入库待媒体库刷新</span>
+                </el-button>
+              </template>
               <!-- 未入库：已完结显示「添加入库」，未完结显示「入库并添加追更」 -->
-              <template v-if="!inLibrary">
+              <template v-else-if="!inLibrary">
                 <el-button type="primary" size="large" @click="openIngest(false)">
                   <el-icon><Plus /></el-icon>
                   <span>{{ isOngoing ? '入库并添加追更' : '添加入库' }}</span>
@@ -459,7 +466,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { ArrowRight, Back, Link, Plus, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
+import { ArrowRight, Back, Clock, Link, Plus, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import SearchPreference from '../components/SearchPreference.vue';
@@ -468,6 +475,7 @@ import TaskLogPanel from '../components/TaskLogPanel.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog } from '../utils/format.js';
 import { prefsFromSettings, prefsToValues, getLastAccountId, rememberAccount } from '../utils/preference.js';
+import { onServerEvent } from '../stores/app.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -505,6 +513,7 @@ const expandedSeasons = ref(new Set());     // 展开的季号集合，默认全
 const pendingFollow = ref(false);   // 入库完成后自动建追更规则
 let pollTimer = null;
 let followTimer = null;
+let unsubscribeEvents = null;
 
 const isTmdbMode = computed(() => route.name === 'media-tmdb' || Boolean(route.params.tmdbId));
 const tmdbId = computed(() => route.params.tmdbId || detail.value?.item?.tmdbId || null);
@@ -531,6 +540,8 @@ const local = computed(() => {
 });
 /** 是否真的在库：本地条目存在且服务器上有文件（0 文件视为未入库） */
 const inLibrary = computed(() => Boolean(local.value) && Number(detail.value?.fileCount || 0) > 0);
+/** 已入库待媒体库刷新：入库任务已整理出文件，但媒体库还没同步到（此时不提供入库按钮） */
+const ingestPending = computed(() => Boolean(detail.value?.ingestPending) && !inLibrary.value);
 
 // 未完结（连载中）：TMDB status 或 inProduction/下一集播出日期标志
 const isOngoing = computed(() => {
@@ -1084,6 +1095,7 @@ async function load() {
           fileGroups: [],
           seasons,
           overview: info.overview || full?.overview,
+          ingestPending: info.ingestPending || null,
         };
         if (seasons.length) {
           selectedSeason.value = seasons[0].seasonNumber;
@@ -1121,11 +1133,17 @@ async function load() {
 
 onMounted(async () => {
   await load();
+  // 媒体库同步完成后刷新详情页：让「已入库待媒体库刷新」在文件真正入库后自动消失。
+  // 只监听 library.synced（同步完成的明确信号），且仅当前尚未在库时刷新，避免频繁 load。
+  unsubscribeEvents = onServerEvent((type) => {
+    if (type === 'library.synced' && !inLibrary.value) load();
+  });
 });
 watch(() => [route.params.id, route.params.tmdbId, route.params.type], load);
 onBeforeUnmount(() => {
   stopPolling();
   stopFollowPolling();
+  if (unsubscribeEvents) unsubscribeEvents();
 });
 </script>
 

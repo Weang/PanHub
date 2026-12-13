@@ -115,6 +115,23 @@ export function findLocalByTmdbId(tmdbId, type = null) {
   };
 }
 
+/**
+ * 派生「已入库待媒体库刷新」状态（与 media 详情口径一致，避免 import ingest.service 造成循环依赖）。
+ * 最近一次入库整理出文件时，若本地仍无文件/无本地条目，即视为待刷新。
+ */
+function ingestPendingFor(tmdbId, isSeries, local) {
+  if (Number(local?.fileCount || 0) > 0) return null;
+  const row = getDb()
+    .prepare(
+      `SELECT id, moved_files, finished_at FROM ingest_run
+       WHERE tmdb_id = ? AND type = ? AND moved_files > 0
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(String(tmdbId), isSeries ? 'series' : 'movie');
+  if (!row) return null;
+  return { runId: row.id, movedFiles: row.moved_files, finishedAt: row.finished_at || null };
+}
+
 /** 获取某 TMDB 条目的详情（用于添加确认弹窗与详情页展示） */
 export async function getTmdbTitle({ tmdbId, type = 'movie' } = {}) {
   const id = String(tmdbId || '').trim();
@@ -128,6 +145,7 @@ export async function getTmdbTitle({ tmdbId, type = 'movie' } = {}) {
   const runtime = isSeries
     ? Number((detail.episode_run_time || []).find((item) => item > 0) || null)
     : Number(detail.runtime || 0) || null;
+  const local = findLocalByTmdbId(id, isSeries ? 'series' : 'movie');
 
   return {
     tmdbId: id,
@@ -146,7 +164,8 @@ export async function getTmdbTitle({ tmdbId, type = 'movie' } = {}) {
     status: detail.status || null,
     seasons: isSeries ? Number(detail.number_of_seasons || 0) || null : null,
     episodes: isSeries ? Number(detail.number_of_episodes || 0) || null : null,
-    local: findLocalByTmdbId(id, isSeries ? 'series' : 'movie'),
+    local,
+    ingestPending: ingestPendingFor(id, isSeries, local),
   };
 }
 

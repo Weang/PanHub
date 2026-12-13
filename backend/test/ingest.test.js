@@ -235,3 +235,25 @@ test('入库搜索上限：普通搜索 ×2，最高 500', async () => {
   await h.api('/api/settings', { method: 'PUT', body: { values: { 'resource.maxResults': 20 } } });
   assert.equal(ingestSearchMax(), 100, '下限不低于 100');
 });
+
+test('getIngestPending：入库整理出文件但媒体库未同步时返回待刷新，已在库或无记录时为空', async () => {
+  const { getIngestPending } = await import('../src/modules/ingest/ingest.service.js');
+  const repo = await import('../src/modules/ingest/ingest.repository.js');
+  const tmdbId = '998877';
+  // 无记录 → null
+  assert.equal(getIngestPending(tmdbId, 'movie', 0), null);
+  // 造一条已整理出文件的入库记录
+  const run = repo.createRun({ tmdbId, type: 'movie', title: '待刷新测试片', year: 2026, provider: 'quark' });
+  repo.updateRun(run.id, { status: 'completed', movedFiles: 2, finishedAt: new Date().toISOString() });
+  // fileCount=0 → 待刷新
+  const pending = getIngestPending(tmdbId, 'movie', 0);
+  assert.ok(pending, '整理出文件但媒体库无文件应待刷新');
+  assert.equal(pending.runId, run.id);
+  assert.equal(pending.movedFiles, 2);
+  // 媒体库同步出文件 → 不再待刷新
+  assert.equal(getIngestPending(tmdbId, 'movie', 2), null);
+  // 未整理出文件(moved_files=0)的记录不算
+  const run2 = repo.createRun({ tmdbId: '998876', type: 'movie', title: '无移动', year: 2026, provider: 'quark' });
+  repo.updateRun(run2.id, { status: 'skipped', movedFiles: 0 });
+  assert.equal(getIngestPending('998876', 'movie', 0), null);
+});

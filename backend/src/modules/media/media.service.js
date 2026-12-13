@@ -2,6 +2,7 @@ import { getDb } from '../../database/client.js';
 import * as repo from './media.repository.js';
 import * as libraryRepo from '../library/library.repository.js';
 import { collectionOfMovie } from '../collection/collection.service.js';
+import { getIngestPending } from '../ingest/ingest.service.js';
 import { tmdbSeasonEpisodes } from '../discover/discover.service.js';
 import { Errors } from '../../utils/errors.js';
 
@@ -184,6 +185,8 @@ export function getMediaDetail(id) {
     })),
     fileGroups: [...fileGroups.values()],
     fileCount: files.length,
+    // 已入库但媒体库尚未同步到文件：前端据此显示「待刷新」并隐藏添加入库按钮
+    ingestPending: getIngestPending(item.tmdb_id, item.type, files.length),
     // 文件级信息是否可用：飞牛影视 API 不返回路径/大小/编码，前端据此给出说明而不是空白表
     fileInfoAvailable: files.some((file) => file.path || file.sizeBytes || file.resolution || file.videoCodec),
     collection: item.type === 'movie' ? collectionOfMovie(item.id) : null,
