@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="自动追更" description="为在追的剧集配置规则：定时检查已播出的缺失集，搜索并转存合适资源，再重新同步媒体库确认入库。">
+    <PageHeader title="自动追更" description="为连载中的剧集开启追更：定时检查已播出的缺失集，搜索并转存合适资源，再重新同步媒体库确认入库。">
       <template #actions>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon><span>刷新</span>
@@ -9,7 +9,7 @@
           <el-icon><Timer /></el-icon><span>立即检查</span>
         </el-button>
         <el-button type="primary" @click="openCreate">
-          <el-icon><Plus /></el-icon><span>新建规则</span>
+          <el-icon><Plus /></el-icon><span>新建追更</span>
         </el-button>
       </template>
     </PageHeader>
@@ -24,7 +24,7 @@
             </span>
             <span class="ph-chip">{{ settings.follow.checkIntervalMinutes }} 分钟检查一次</span>
             <span class="ph-spacer" />
-            <span class="ph-muted" style="font-size: 12px">新建规则默认继承这些偏好，也可到「系统设置」修改</span>
+            <span class="ph-muted" style="font-size: 12px">新建追更默认继承这些偏好，也可到「系统设置」修改</span>
           </span>
         </template>
         <div class="pref-grid">
@@ -79,17 +79,10 @@
       </el-collapse-item>
     </el-collapse>
 
-    <div class="ph-grid cols-4">
-      <StatCard label="规则总数" :value="rules.length" :icon="List" format />
-      <StatCard label="已启用" :value="enabledCount" :icon="CircleCheck" tone="success" format />
-      <StatCard label="存在缺失集" :value="withMissingCount" :icon="Warning" tone="danger" format />
-      <StatCard label="最近运行" :value="lastRunText" :icon="Clock" />
-    </div>
-
     <section class="ph-card" style="margin-top: 14px">
       <div class="ph-card-head">
-        <span class="ph-card-title"><el-icon><List /></el-icon>追更规则</span>
-        <span class="ph-muted" style="font-size: 12px">每条规则对应一部剧；同一部剧只能有一条规则</span>
+        <span class="ph-card-title"><el-icon><List /></el-icon>正在追更</span>
+        <span class="ph-muted" style="font-size: 12px">每部剧只保留一条追更；同一部剧不能重复添加</span>
       </div>
       <div class="ph-card-body">
         <div v-if="loading" class="ph-muted" style="padding: 16px 0">加载中…</div>
@@ -112,7 +105,7 @@
                 <el-button size="small" @click="openHistory(rule)">记录</el-button>
                 <el-button size="small" @click="openEdit(rule)">编辑</el-button>
                 <el-button size="small" type="primary" plain :loading="runningId === rule.id" @click="runRule(rule)">运行</el-button>
-                <el-button size="small" type="danger" plain @click="removeRule(rule)">删除</el-button>
+                <el-button size="small" type="danger" plain @click="removeRule(rule)">取消追更</el-button>
               </div>
             </div>
           </div>
@@ -120,13 +113,13 @@
         <EmptyState
           v-else
           :icon="List"
-          title="还没有追更规则"
-          description="点击右上角「新建规则」，为一部在追的剧集配置搜索与转存策略。"
+          title="还没有追更"
+          description="点击右上角「新建追更」，为一部连载中的剧集开启自动追更。"
         />
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="editing ? '编辑追更规则' : '添加追更剧集'" width="min(480px, 94vw)">
+    <el-dialog v-model="dialogVisible" :title="editing ? '编辑追更' : '新建追更'" width="min(480px, 94vw)">
       <el-form :model="form" label-width="120px">
         <el-form-item label="剧集" required>
           <el-select
@@ -150,7 +143,7 @@
       <div class="section-label" style="margin: 4px 0 8px">搜寻偏好</div>
       <SearchPreference v-model="searchPref" />
       <div class="ph-muted" style="font-size: 12px; margin-top: 8px">
-        偏好保存后，新建规则会自动采用；也可在「系统设置 → 搜寻偏好」中统一修改。
+        勾选的画质偏好会记住，新建追更时自动采用。
       </div>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -216,7 +209,7 @@
           </div>
         </div>
       </template>
-      <EmptyState v-else :icon="Clock" title="暂无运行记录" description="规则执行或手动补集后，这里会记录每一步结果。" />
+      <EmptyState v-else :icon="Clock" title="暂无运行记录" description="追更执行或手动补集后，这里会记录每一步结果。" />
     </el-drawer>
   </div>
 </template>
@@ -226,7 +219,6 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
-  CircleCheck,
   Clock,
   List,
   Plus,
@@ -234,10 +226,8 @@ import {
   Search,
   Setting,
   Timer,
-  Warning,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
-import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import MediaPoster from '../components/MediaPoster.vue';
 import SearchPreference from '../components/SearchPreference.vue';
@@ -291,13 +281,6 @@ function emptyForm() {
   };
 }
 
-const enabledCount = computed(() => rules.value.filter((item) => item.enabled).length);
-const withMissingCount = computed(() => rules.value.filter((item) => item.mediaItem?.missingEpisodes > 0).length);
-const lastRunText = computed(() => {
-  const dates = rules.value.map((item) => item.lastRunAt).filter(Boolean).sort();
-  return dates.length ? fromNow(dates[dates.length - 1]) : '—';
-});
-
 function statusText(status) {
   return {
     running: '执行中',
@@ -316,7 +299,7 @@ function statusClass(status) {
   return '';
 }
 
-/** 把规则里的剧集信息适配成影视库封面组件所需的形状 */
+/** 把追更里的剧集信息适配成影视库封面组件所需的形状 */
 function posterOf(rule) {
   const mi = rule.mediaItem || {};
   return {
@@ -334,6 +317,13 @@ function openLocal(rule) {
   router.push(`/media/${rule.mediaItemId}`);
 }
 
+/** 连载中判定：与详情页 isOngoing 口径一致（TMDB status / inProduction / 下一集日期） */
+function isOngoing(item) {
+  const status = String(item?.tmdbStatus || '').toLowerCase();
+  if (['returning series', 'in production', 'planned', 'upcoming'].includes(status)) return true;
+  return Boolean(item?.inProduction || item?.nextEpisodeAirDate);
+}
+
 async function load() {
   loading.value = true;
   try {
@@ -343,7 +333,9 @@ async function load() {
       api.media.list({ type: 'series', pageSize: 200, sort: 'title' }),
     ]);
     rules.value = ruleData.items;
-    seriesOptions.value = media.items;
+    // 新建追更只列连载中的剧集；已在追更的剧集始终保留（避免编辑时下拉丢当前值）
+    const trackedIds = new Set(ruleData.items.map((rule) => rule.mediaItemId));
+    seriesOptions.value = media.items.filter((item) => isOngoing(item) || trackedIds.has(item.id));
     for (const item of allSettings) {
       if (!item.key?.startsWith('follow.')) continue;
       const [, field] = item.key.split('.');
@@ -364,7 +356,7 @@ async function savePreferences() {
     for (const [field, value] of Object.entries(settings.follow)) values[`follow.${field}`] = value;
     await api.settings.update(values);
     globalEnabled.value = Boolean(settings.follow.enabled);
-    ElMessage.success('追更偏好已保存，新建规则会自动继承');
+    ElMessage.success('追更偏好已保存，新建追更会自动继承');
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
@@ -414,10 +406,10 @@ async function saveRule() {
     if (editing.value) payload.enabled = form.enabled;
     if (editing.value) {
       await api.follow.updateRule(editing.value.id, payload);
-      ElMessage.success('规则已更新');
+      ElMessage.success('追更已更新');
     } else {
       await api.follow.createRule({ ...payload, mediaItemId: form.mediaItemId });
-      ElMessage.success('规则已创建');
+      ElMessage.success('追更已创建');
     }
     dialogVisible.value = false;
     await load();
@@ -430,11 +422,11 @@ async function saveRule() {
 
 async function removeRule(rule) {
   try {
-    await ElMessageBox.confirm(`确定删除「${rule.mediaItem?.title || rule.mediaItemId}」的追更规则吗？`, '删除规则', {
+    await ElMessageBox.confirm(`确定取消「${rule.mediaItem?.title || rule.mediaItemId}」的追更吗？`, '取消追更', {
       type: 'warning',
     });
     await api.follow.deleteRule(rule.id);
-    ElMessage.success('规则已删除');
+    ElMessage.success('追更已删除');
     await load();
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message);
