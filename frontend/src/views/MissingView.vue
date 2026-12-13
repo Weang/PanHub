@@ -45,28 +45,7 @@
       </div>
 
       <template v-else>
-        <div class="ph-grid cols-4">
-          <StatCard label="缺失剧集（集）" :value="overview.missingEpisodes" foot="已播出但没有文件" :icon="Warning" tone="danger" format />
-          <StatCard label="涉及剧集（部）" :value="overview.seriesWithMissing" :foot="`共 ${overview.seriesTotal} 部剧`" :icon="VideoCamera" format />
-          <StatCard
-            label="已播出集数"
-            :value="overview.airedEpisodes"
-            :foot="overview.airedEpisodes ? `整体完整度 ${overallCompleteness}` : '暂无元数据'"
-            :icon="CircleCheck"
-            tone="success"
-            format
-          />
-          <StatCard
-            label="未匹配 TMDB"
-            :value="overview.unmatchedSeries"
-            :foot="overview.unmatchedSeries ? '这些剧无法判断缺失' : '全部已匹配'"
-            :icon="QuestionFilled"
-            tone="warn"
-            format
-          />
-        </div>
-
-        <div class="ph-card pad filter-bar" style="margin-top: 14px">
+        <div class="ph-card pad filter-bar">
           <el-input v-model="filters.q" placeholder="搜索剧名" clearable style="width: 220px" @input="onSearch" @clear="onSearch">
             <template #prefix><el-icon><Search /></el-icon></template>
           </el-input>
@@ -215,14 +194,11 @@ import {
   Grid,
   List,
   MagicStick,
-  QuestionFilled,
   Refresh,
   Search,
-  VideoCamera,
   Warning,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
-import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import MediaPoster from '../components/MediaPoster.vue';
 import { api } from '../api/index.js';
@@ -266,12 +242,6 @@ const activeItem = ref(null);
 const detail = ref(null);
 const detailLoading = ref(false);
 const supplementing = ref(false);
-
-const overallCompleteness = computed(() => {
-  if (!overview.airedEpisodes) return '—';
-  const available = overview.airedEpisodes - overview.missingEpisodes;
-  return `${Math.round((available / overview.airedEpisodes) * 100)}%`;
-});
 
 function switchTab(next) {
   tab.value = next;
