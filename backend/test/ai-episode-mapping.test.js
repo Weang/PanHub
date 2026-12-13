@@ -74,3 +74,18 @@ test('planFromAiMappings 生成与规则一致的命名', () => {
   assert.equal(plan[0].targetDir, '测试剧 (2024)/Season 01');
   assert.equal(plan[0].source, 'ai');
 });
+
+test('buildOrganizePlan 在 aiMappings 存在时优先采用 AI 季集（忽略文件名）', async () => {
+  const { buildOrganizePlan } = await import('../src/modules/ingest/ingest.service.js');
+  // 文件名看起来是 S01E02，但 AI 判定为 S03E07
+  const file = { name: 'movie.S01E02.mp4', fid: 'f1', path: '/x/movie.S01E02.mp4', sizeBytes: 1e9 };
+  const aiMappings = new Map([['f1', { seasonNumber: 3, episodeNumber: 7 }]]);
+  const result = buildOrganizePlan([file], {
+    title: '测试剧', year: 2024, type: 'series', episodes: [], aiMappings,
+  });
+  assert.equal(result.plan.length, 1);
+  assert.match(result.plan[0].newName, /S03E07/);
+  assert.doesNotMatch(result.plan[0].newName, /S01E02/);
+  assert.equal(result.plan[0].targetDir, '测试剧 (2024)/Season 03');
+  assert.ok(result.decisions.some((d) => d.action === 'AI识别'), '决策应标记为 AI识别');
+});
