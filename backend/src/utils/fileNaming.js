@@ -84,6 +84,15 @@ export function parseEpisodeFromFileName(name) {
   return { seasonNumber: null, episodeNumber: null, inferredSeason: false };
 }
 
+/**
+ * 判断是否「非正片」版本（纯享/花絮/幕后/彩蛋/预告等）。
+ * 同一集常同时存在正片与这类衍生版本，整理时应跳过衍生版，只保留一个正片。
+ */
+export function isNonFeatureVersion(name) {
+  const stem = String(name || '').replace(/\.[^.]+$/, '');
+  return /纯享|花絮|幕后|彩蛋|预告|特辑|衍生|制作特辑|拍摄花絮|未播|加料|抢先版|先導|先导/i.test(stem);
+}
+
 /** 从文件名猜测分辨率与编码，用于选择更优文件 */
 export function qualityFromFileName(name) {
   const text = String(name || '').toLowerCase();

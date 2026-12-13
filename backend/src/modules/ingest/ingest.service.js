@@ -10,7 +10,10 @@ import { getCloudProviderMeta } from '../../adapters/cloud/index.js';
 import { shareIdFromUrl } from '../resource/resource.parser.js';
 import { getSetting } from '../settings/settings.service.js';
 import { taskQueue } from '../task/task.queue.js';
-import { isVideoFile, isSubtitleFile, parseEpisodeFromFileName, safeName, pad2 } from '../../utils/fileNaming.js';
+import {
+  isVideoFile, isSubtitleFile, parseEpisodeFromFileName, safeName, pad2,
+  isNonFeatureVersion, qualityFromFileName,
+} from '../../utils/fileNaming.js';
 import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
 import { Errors } from '../../utils/errors.js';
 
@@ -305,7 +308,15 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
       plan.push({ file: extra, targetDir: folder, newName: safeName(extra.name, extra.name) });
     }
   } else {
+    // 同一集常有多个版本（正片/4K/纯享/花絮），先跳过衍生版，再按季集分组只保留一个最优文件
+    const byEpisode = new Map();
+    const episodeEntries = [];
     for (const file of videos) {
+      // 纯享/花絮/幕后/彩蛋等非正片版本：跳过，不做日期/集号匹配
+      if (isNonFeatureVersion(file.name)) {
+        skipped.push(file);
+        continue;
+      }
       let parsed = parseEpisodeFromFileName(file.name);
       // 综艺常以播出日期命名；只有没有明确集号时才用 TMDB air_date 兜底
       if (!parsed.episodeNumber && parsed.airDate && dateIndex) {
@@ -327,9 +338,27 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [] }) {
         continue;
       }
       const seasonNumber = parsed.seasonNumber ?? 1;
-      const ext = file.name.slice(file.name.lastIndexOf('.'));
-      const newName = `${safeName(title, '未命名')} - S${pad2(seasonNumber)}E${pad2(parsed.episodeNumber)}${ext}`;
-      plan.push({ file, targetDir: `${folder}/Season ${pad2(seasonNumber)}`, newName });
+      const key = `${seasonNumber}:${parsed.episodeNumber}`;
+      const quality = qualityFromFileName(file.name);
+      const entry = {
+        file,
+        seasonNumber,
+        episodeNumber: parsed.episodeNumber,
+        score: (quality?.score || 0) * 1000 + (file.sizeBytes || file.size || 0),
+        order: episodeEntries.length,
+      };
+      episodeEntries.push(entry);
+      if (!byEpisode.has(key)) byEpisode.set(key, []);
+      byEpisode.get(key).push(entry);
+    }
+    // 每组选一个最优（质量分高 > 文件大 > 先出现），其余标记跳过
+    for (const entries of byEpisode.values()) {
+      entries.sort((a, b) => b.score - a.score || a.order - b.order);
+      const best = entries[0];
+      for (const extra of entries.slice(1)) skipped.push(extra.file);
+      const ext = best.file.name.slice(best.file.name.lastIndexOf('.'));
+      const newName = `${safeName(title, '未命名')} - S${pad2(best.seasonNumber)}E${pad2(best.episodeNumber)}${ext}`;
+      plan.push({ file: best.file, targetDir: `${folder}/Season ${pad2(best.seasonNumber)}`, newName });
     }
   }
 
@@ -365,8 +394,9 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
     return { moved: 0, skipped: skipped.length, folder, reason: '没有可整理的文件（无法确定季集）' };
   }
 
-  ctx.log('info', `整理计划：${plan.length} 个文件 → ${targetRoot}/${folder}`, {
+  ctx.log('info', `整理计划：${plan.length} 个文件 → ${targetRoot}/${folder}（每集只保留一个正片，已跳过 ${skipped.length} 个重复/花絮文件）`, {
     skipped: skipped.length,
+    skippedNames: skipped.slice(0, 20).map((file) => file.name),
   });
 
   // 目标目录按需创建，缓存 fid
