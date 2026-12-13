@@ -17,7 +17,7 @@ router.get('/', (req, res) => {
 
 router.get('/types', (req, res) => {
   ok(res, Object.entries(repo.TASK_TYPE_LABELS)
-    .filter(([value]) => !['transfer.run', 'transfer.create'].includes(value))
+    .filter(([value]) => !repo.HIDDEN_TASK_TYPES.includes(value))
     .map(([value, label]) => ({ value, label })));
 });
 

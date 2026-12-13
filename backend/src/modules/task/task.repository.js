@@ -25,6 +25,16 @@ export const TASK_TYPE_LABELS = {
   'ingest.run': '添加入库',
 };
 
+// 任务中心不展示的类型：底层链路仍在执行，只是无需用户感知
+// - transfer.*：已移除手动转存概念，自动入库在幕后完成
+// - resource.search / organize.*：功能已移除，仅保留占位兼容历史队列
+// - follow.supplement / follow.confirm：旧补集链路已被 oneshot 取代，追更确认在幕后执行
+export const HIDDEN_TASK_TYPES = [
+  'transfer.run', 'transfer.create',
+  'resource.search', 'organize.strm', 'organize.scan',
+  'follow.supplement', 'follow.confirm',
+];
+
 const EDITABLE_COLUMNS = {
   status: 'status',
   progress: 'progress',
@@ -229,8 +239,10 @@ export function listTasks({ status, type, page = 1, pageSize = 20 } = {}) {
     where.push('type = @type');
     params.type = type;
   } else {
-    // 转存是底层入库步骤，不再作为用户可见的「转存任务」展示
-    where.push("type NOT IN ('transfer.run', 'transfer.create')");
+    // 隐藏底层任务类型（转存、已移除功能、旧补集链路），仅按 type 显式查询时可查
+    const placeholders = HIDDEN_TASK_TYPES.map((_, i) => `@hidden${i}`).join(', ');
+    HIDDEN_TASK_TYPES.forEach((type, i) => { params[`hidden${i}`] = type; });
+    where.push(`type NOT IN (${placeholders})`);
   }
   const clause = `WHERE ${where.join(' AND ')}`;
   const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 200);
