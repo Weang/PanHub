@@ -158,6 +158,12 @@
                   </span>
                 </button>
               </div>
+              <div v-if="showSpecialToggle" class="special-toggle-row">
+                <el-checkbox v-model="showSpecials" @change="onToggleSpecials">
+                  显示特别篇
+                </el-checkbox>
+                <span class="ph-muted">TMDB 有特别篇，本地暂无入库</span>
+              </div>
               <div v-if="episodesLoading" class="ph-muted" style="padding: 16px 0">加载集列表中…</div>
               <div v-else-if="episodes.length" class="episode-grid">
                 <div
@@ -432,6 +438,7 @@ const detail = ref(null);
 const tmdb = ref(null);
 const posterFailed = ref(false);
 const selectedSeason = ref(null);
+const showSpecials = ref(false);
 const episodes = ref([]);
 const episodesLoading = ref(false);
 const episodeDrawer = ref(false);
@@ -582,7 +589,27 @@ const externalLinks = computed(() => {
   return links;
 });
 
-const seasons = computed(() => detail.value?.seasons || []);
+const allSeasons = computed(() => detail.value?.seasons || []);
+// 本地特别篇季（season 0）：真实入库集数 episodeCount / availableEpisodeCount 都为 0 视为「本地没有」
+const localSpecialSeason = computed(() => allSeasons.value.find((season) => Number(season.seasonNumber) === 0) || null);
+const localHasSpecials = computed(() => {
+  const s = localSpecialSeason.value;
+  return Boolean(s && ((Number(s.episodeCount) || 0) > 0 || (Number(s.availableEpisodeCount) || 0) > 0));
+});
+// TMDB 是否列出特别篇（season 0）：本地详情未加载 tmdb 完整信息时，
+// 本地 seasons 里存在 season 0（来自 TMDB 同步）本身就是证据。
+const tmdbHasSpecials = computed(() =>
+  (tmdb.value?.seasonList || []).some((season) => Number(season.seasonNumber) === 0) ||
+  Boolean(localSpecialSeason.value),
+);
+// 开关仅当「TMDB 有特别篇 且 本地没有特别篇」时显示
+const showSpecialToggle = computed(() => tmdbHasSpecials.value && !localHasSpecials.value);
+// 季 tab：本地有特别篇时始终显示；本地没有时默认隐藏，需打开开关才显示
+const seasons = computed(() =>
+  showSpecials.value || localHasSpecials.value
+    ? allSeasons.value
+    : allSeasons.value.filter((season) => Number(season.seasonNumber) !== 0),
+);
 const doubanCoverUrl = ref('');
 const totalEpisodes = computed(() => seasons.value.reduce((sum, season) => sum + (season.availableEpisodeCount || 0), 0));
 const completenessText = computed(() => {
@@ -929,6 +956,17 @@ async function loadEpisodes(seasonNumber) {
 function selectSeason(seasonNumber) {
   selectedSeason.value = seasonNumber;
   loadEpisodes(seasonNumber);
+}
+
+function onToggleSpecials(checked) {
+  if (checked) {
+    selectSeason(0);
+  } else {
+    const first = seasons.value[0]?.seasonNumber;
+    selectedSeason.value = first ?? null;
+    if (first !== null && first !== undefined) loadEpisodes(first);
+    else episodes.value = [];
+  }
 }
 
 function openEpisode(episode) {
@@ -1418,6 +1456,10 @@ onBeforeUnmount(() => {
   overflow-x: auto;
   padding-bottom: 6px;
   margin-bottom: 12px;
+}
+.special-toggle-row {
+  display: flex; align-items: center; gap: 10px; margin: -4px 0 12px;
+  font-size: 12.5px;
 }
 .season-tab {
   flex: none;
