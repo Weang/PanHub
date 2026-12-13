@@ -126,3 +126,12 @@ test('buildOrganizePlan 文件名无季时用文件夹季号，避免多季 001.
   const seasons = result.plan.map((p) => p.targetDir).sort();
   assert.deepEqual(seasons, ['家有儿女 (2005)/Season 01', '家有儿女 (2005)/Season 02', '家有儿女 (2005)/Season 03']);
 });
+
+test('isNameTaken 判断目标目录同名（大小写不敏感，列举失败时不跳过）', async () => {
+  const { isNameTaken } = await import('../src/modules/ingest/ingest.service.js');
+  const names = new Set(['家有儿女 - s01e01.mkv', 'poster.jpg']);
+  assert.equal(isNameTaken(names, '家有儿女 - S01E01.mkv'), true, '大小写不敏感命中');
+  assert.equal(isNameTaken(names, '家有儿女 - S01E02.mkv'), false);
+  assert.equal(isNameTaken(new Set(['__LIST_FAILED__']), 'x.mkv'), false, '列举失败不做同名跳过');
+  assert.equal(isNameTaken(null, 'x.mkv'), false);
+});

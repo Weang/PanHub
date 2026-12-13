@@ -92,6 +92,12 @@ function folderNameOf(title, year) {
   return year ? `${safe} (${year})` : safe;
 }
 
+/** 目标目录文件名集合里是否已有同名（大小写不敏感）；列举失败的标记集合恒返回 false */
+export function isNameTaken(names, newName) {
+  if (!names || names.has('__LIST_FAILED__')) return false;
+  return names.has(String(newName || '').toLowerCase());
+}
+
 /**
  * 自动选优：为「整部添加」挑一个资源。
  * 与追更不同，这里要的是能覆盖整季的包，而不是零散单集。
@@ -606,19 +612,52 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
     return result.fid;
   }
 
+  // 目标目录已有同名文件 → 跳过，避免重复入库/覆盖。按目录缓存文件名，分页拉全。
+  const dirNameCache = new Map();
+  async function targetNames(toFid) {
+    if (dirNameCache.has(toFid)) return dirNameCache.get(toFid);
+    const names = new Set();
+    try {
+      let page = 1;
+      while (page <= 100) {
+        const listing = await adapter.listDir({ pdirFid: toFid, page, pageSize: 200 });
+        for (const item of listing.items || []) {
+          if (item.name) names.add(String(item.name).toLowerCase());
+        }
+        if (!(listing.items || []).length || (listing.total != null && page * 200 >= listing.total)) break;
+        page += 1;
+      }
+    } catch (error) {
+      // 列举失败则不启用同名跳过（保持原行为），避免误判
+      ctx.log('warn', `读取目标目录失败，跳过同名检查：${error.message}`);
+      names.add('__LIST_FAILED__'); // 标记：本目录不做同名判断
+    }
+    dirNameCache.set(toFid, names);
+    return names;
+  }
+
   let moved = 0;
   const failures = [];
+  const skippedExisting = [];
   const movedFids = new Set();
   for (let index = 0; index < plan.length; index += 1) {
     ctx.throwIfCancelled();
     const entry = plan[index];
     try {
+      const toFid = await ensureTargetDir(entry.targetDir);
+      const names = await targetNames(toFid);
+      // 同名检查（目标目录已存在整理后的文件名，或本批次前面已移入同名）
+      if (isNameTaken(names, entry.newName)) {
+        skippedExisting.push({ name: entry.newName, originalName: entry.file.name, targetDir: entry.targetDir });
+        ctx.log('info', `整理·跳过：${entry.file.name} —— 目标目录已有同名文件「${entry.newName}」，跳过不覆盖`);
+        continue;
+      }
       // 先改名，再移动到目标目录：夸克 move 只搬 fid，不改名
       if (entry.file.name !== entry.newName) {
         await adapter.rename({ fid: entry.file.fid, name: entry.newName });
       }
-      const toFid = await ensureTargetDir(entry.targetDir);
       await adapter.move({ fids: [entry.file.fid], toPdirFid: toFid });
+      names.add(String(entry.newName).toLowerCase()); // 防止本批次后续同名文件重复移入
       movedFids.add(String(entry.file.fid));
       moved += 1;
       ctx.update({
@@ -637,6 +676,7 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
 
   // 逐文件对照：原网盘路径 → 整理后路径，供任务详情展示与回写 transfer_file
   const failedNames = new Set(failures.map((f) => f.name));
+  const skippedExistingFids = new Set(skippedExisting.map((s) => s.originalName));
   const details = plan.map((entry) => {
     const parsed = type === 'series' ? parseEpisodeFromFileName(entry.newName) : null;
     return {
@@ -649,19 +689,24 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
       episodeNumber: parsed?.episodeNumber ?? null,
       sizeBytes: entry.file.sizeBytes || entry.file.size || null,
       source: entry.source === 'ai' ? 'ai' : 'rule',
-      status: failedNames.has(entry.file.name) ? 'failed' : 'moved',
+      status: failedNames.has(entry.file.name)
+        ? 'failed'
+        : skippedExistingFids.has(entry.file.name)
+          ? 'skipped-existing'
+          : 'moved',
     };
   });
 
   return {
     moved,
-    skipped: skipped.length + failures.length,
+    skipped: skipped.length + failures.length + skippedExisting.length,
     folder,
     reason: failures.length ? `${failures.length} 个文件整理失败` : null,
     failures: failures.slice(0, 10),
+    skippedExisting,
     tempFid,
     cleanedTemp,
-    plan,
+    plan: plan.filter((entry) => !skippedExistingFids.has(entry.file.name)),
     details,
   };
 }
@@ -876,6 +921,8 @@ export async function runIngest(ctx, {
         transferRepo.listTransferFiles(transfer.id).map((row) => [String(row.fid), row]),
       );
       for (const d of organized.details || []) {
+        // 同名跳过/移动失败的文件没有真正入库，不回写整理后路径
+        if (d.status !== 'moved') continue;
         const row = fileById.get(String(d.fid));
         if (!row) continue;
         transferRepo.updateTransferFile(row.id, {

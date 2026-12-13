@@ -48,12 +48,13 @@ const open = () => { dialogVisible.value = true; };
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(d, i) in visible" :key="d.fid || i" :class="{ failed: d.status === 'failed' }">
+            <tr v-for="(d, i) in visible" :key="d.fid || i" :class="{ failed: d.status === 'failed', skipped: d.status === 'skipped-existing' }">
               <td>
                 <span v-if="d.seasonNumber != null" class="ep-code">S{{ String(d.seasonNumber).padStart(2, '0') }}E{{ String(d.episodeNumber).padStart(2, '0') }}</span>
                 <span v-else class="ph-muted">—</span>
                 <span v-if="d.source === 'ai'" class="ai-tag">AI</span>
                 <span v-if="d.status === 'failed'" class="fail-tag">移动失败</span>
+                <span v-if="d.status === 'skipped-existing'" class="skip-tag">同名跳过</span>
               </td>
               <td class="path" :title="d.originalPath">{{ shortPath(d.originalPath) }}</td>
               <td class="path" :title="d.finalPath">{{ shortPath(d.finalPath) }}</td>
@@ -78,6 +79,8 @@ table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--color-border-tertiary); vertical-align: top; }
 th { position: sticky; top: 0; background: var(--color-background-secondary); font-weight: 500; white-space: nowrap; }
 tr.failed { opacity: 0.6; }
+tr.skipped { opacity: 0.65; }
+.skip-tag { margin-left: 4px; font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--color-warning, #FAEEDA); color: var(--color-text-warning, #854F0B); }
 .path { max-width: 300px; word-break: break-all; color: var(--color-text-secondary); }
 .size { white-space: nowrap; color: var(--color-text-tertiary); }
 .ep-code { font-family: var(--font-mono); }
