@@ -444,8 +444,16 @@ async function transferOne(item) {
   try {
     const result = await api.transfers.create({ items: [{ resourceId: item.id }] });
     const created = result.transfers?.length || 0;
-    if (created) ElMessage.success('转存任务已创建，可在「网盘管理 → 转存记录」查看');
-    else ElMessage.info(result.rejected?.[0]?.reason || '没有可转存的资源');
+    const duplicates = result.duplicates || [];
+    if (created) {
+      ElMessage.success('转存任务已创建，可在「网盘管理 → 转存记录」查看');
+      if (duplicates.length) ElMessage.info(`另有 ${duplicates.length} 个资源之前已转存过，已跳过`);
+    } else if (duplicates.length) {
+      // 命中去重：资源已转存过，不能笼统说「没有可转存的资源」
+      ElMessage.info('该资源之前已转存过，已跳过重复转存；可在「网盘管理 → 转存记录」查看');
+    } else {
+      ElMessage.info(result.rejected?.[0]?.reason || '没有可转存的资源');
+    }
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
