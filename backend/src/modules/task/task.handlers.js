@@ -12,6 +12,7 @@ import {
   runFollowConfirm,
   runFollowRule,
   runSupplement,
+  runSupplementOneshot,
 } from '../follow/follow.service.js';
 import { refreshAllCollections, syncCollectionsFromLibrary } from '../collection/collection.service.js';
 import { runIngest } from '../ingest/ingest.service.js';
@@ -118,6 +119,8 @@ export function registerTaskHandlers(queue = taskQueue) {
   queue.register('follow.check', async (ctx) => runFollowCheck(ctx));
   queue.register('follow.run', async (ctx) => runFollowRule(ctx));
   queue.register('follow.supplement', async (ctx) => runSupplement(ctx));
+  // 影视详情「补缺失集」：一条任务内同步完成搜索/转存/整理/标记/媒体库同步
+  queue.register('follow.supplement.oneshot', async (ctx) => runSupplementOneshot(ctx));
   queue.register('follow.confirm', async (ctx) => runFollowConfirm(ctx));
 
   // 电影合集：按 TMDB 重新拉取全部合集成员

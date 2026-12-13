@@ -84,7 +84,12 @@
                   <el-icon><Search /></el-icon>
                   <span>搜索资源</span>
                 </el-button>
-                <el-button v-if="isSeries && local.missingEpisodeCount" size="large" @click="goMissing">
+                <el-button
+                  v-if="isSeries && local.missingEpisodeCount"
+                  size="large"
+                  :loading="supplementing"
+                  @click="supplementMissing"
+                >
                   <el-icon><Warning /></el-icon>
                   <span>补缺失集</span>
                 </el-button>
@@ -175,6 +180,7 @@
                     <img v-if="episodeCover(episode)" :src="episodeCover(episode)" :alt="episode.title || '剧照'" loading="lazy" />
                     <span class="episode-code">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</span>
                     <span v-if="episode.status === 'missing'" class="episode-tag missing">缺失</span>
+                    <span v-else-if="episode.status === 'transfer_pending'" class="episode-tag pending">待更新</span>
                     <span v-else-if="episode.status === 'unaired'" class="episode-tag">未播出</span>
                   </div>
                   <div class="episode-name" :title="episode.title">{{ episode.title || '未命名' }}</div>
@@ -404,6 +410,7 @@ const localSettings = ref({ movieDir: '', tvDir: '' });
 const form = reactive({ cloudMode: 'auto', cloudAccountId: null, downloadToLocal: false });
 const activeTask = ref(null);
 const subscribing = ref(false);
+const supplementing = ref(false);
 const pendingFollow = ref(false);   // 入库完成后自动建追更规则
 let pollTimer = null;
 let followTimer = null;
@@ -547,11 +554,15 @@ const initials = computed(() => String(title.value || '?').replace(/\s+/g, '').s
 const STATUS_TEXT = {
   available: '已入库',
   missing: '已播出 · 缺失',
+  transfer_pending: '已转存 · 待媒体库更新',
   unaired: '尚未播出',
   special: '特别篇',
   unknown: '播出状态未知',
 };
-const STATUS_DOT = { available: 'online', missing: 'offline', unaired: 'unknown', special: 'unknown', unknown: 'unknown' };
+const STATUS_DOT = {
+  available: 'online', missing: 'offline', transfer_pending: 'warn',
+  unaired: 'unknown', special: 'unknown', unknown: 'unknown',
+};
 
 function statusLabelOf(episode) {
   if (episode.status === 'available') return `${episode.availability.length} 台服务器已有`;
@@ -614,8 +625,18 @@ async function subscribe() {
 function searchResources() {
   router.push({ path: '/search', query: { mode: 'resource', q: title.value } });
 }
-function goMissing() {
-  router.push('/missing');
+async function supplementMissing() {
+  const mediaItemId = detail.value?.item?.id;
+  if (!mediaItemId || supplementing.value) return;
+  supplementing.value = true;
+  try {
+    const result = await api.follow.supplementOneshot({ mediaItemId: Number(mediaItemId) });
+    ElMessage.success(result.deduplicated ? '已有补缺任务在执行，可在任务中心查看' : '补缺任务已开始，可在任务中心查看进度');
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    supplementing.value = false;
+  }
 }
 function openTmdb(item) {
   router.push(`/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
@@ -1362,6 +1383,7 @@ onBeforeUnmount(() => {
   background: rgba(0, 0, 0, 0.68);
 }
 .episode-tag.missing { background: var(--ph-danger); }
+.episode-tag.pending { background: var(--ph-warn, #b8860b); }
 .episode-cell:hover {
   border-color: var(--ph-accent);
 }

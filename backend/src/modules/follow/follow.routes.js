@@ -102,4 +102,21 @@ router.post('/supplement', (req, res) => {
   ok(res, { task, deduplicated }, 202);
 });
 
+/** 影视详情「补缺失集」：一条任务内完成搜索/转存/整理/标记/媒体库同步 */
+router.post('/supplement-oneshot', (req, res) => {
+  const body = req.body || {};
+  if (!body.mediaItemId) {
+    ok(res, { error: '缺少 mediaItemId' }, 400);
+    return;
+  }
+  const { task, deduplicated } = taskQueue.enqueue({
+    type: 'follow.supplement.oneshot',
+    payload: { mediaItemId: Number(body.mediaItemId) },
+    priority: 5,
+    dedupeKey: `follow.supplement.oneshot:${body.mediaItemId}`,
+    maxAttempts: 1,
+  });
+  ok(res, { task, deduplicated }, 202);
+});
+
 export default router;

@@ -5,7 +5,10 @@ import * as transferRepo from '../transfer/transfer.repository.js';
 import { searchResources, previewShareFiles } from '../resource/resource.service.js';
 import { coversEpisode } from '../resource/resource.parser.js';
 import { parseEpisodeFromFileName } from '../../utils/fileNaming.js';
-import { createTransfers } from '../transfer/transfer.service.js';
+import { createTransfers, runTransferTask } from '../transfer/transfer.service.js';
+import { runLibrarySync } from '../library/sync.service.js';
+import * as libraryService from '../library/library.service.js';
+import * as libraryRepo from '../library/library.repository.js';
 import { taskQueue } from '../task/task.queue.js';
 import * as taskRepo from '../task/task.repository.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -611,6 +614,146 @@ export async function runSupplement(ctx) {
       autoScan: payload.autoScan !== false,
     },
   });
+}
+
+/**
+ * supplement.oneshot：影视详情「补缺失集」专用。
+ * 一次补缺 = 一条任务：在同一任务内同步完成 搜索 → 选优 → 转存+整理 → 标记待更新 → 媒体库同步 → 重算，
+ * 不再入队 transfer.run / follow.confirm / library.scan 等子任务，任务中心只看到这一条。
+ */
+export async function runSupplementOneshot(ctx) {
+  const payload = ctx.task.payload || {};
+  const id = Number(payload.mediaItemId);
+  if (!id) throw Errors.badRequest('任务参数缺少 mediaItemId');
+  const mediaItem = mediaRepo.getMediaItem(id);
+  if (!mediaItem) throw Errors.notFound('影视条目不存在');
+  if (mediaItem.type !== 'series') throw Errors.badRequest('电影不支持补缺失集');
+  if (mediaItem.metadata_state === 'unmatched') {
+    throw Errors.badRequest('该剧尚未匹配 TMDB 元数据，无法计算缺失集');
+  }
+
+  const groups = getMissingGroups(id);
+  const beforeMissing = groups.reduce((sum, group) => sum + group.numbers.length, 0);
+  ctx.update({ status: 'searching', progress: 4, step: `读取缺失集（${beforeMissing} 集）` });
+  if (!groups.length) return { skipped: true, reason: 'no_missing', message: '没有已播出且缺文件的剧集' };
+
+  const keyword = effectiveKeyword(repo.getRuleByMediaItem(id), mediaItem);
+  if (!keyword) throw Errors.validation('请在追更规则中填写搜索关键词');
+
+  // 搜索数量放大：普通搜索上限 ×2（仍受 500 保护），同时多取候选资源
+  const normalMax = Number(getSetting('resource.maxResults')) || 200;
+  const searchMax = Math.min(Math.max(Math.round(normalMax * 2), 100), 500);
+  ctx.update({ progress: 10, step: `搜索资源（最多 ${searchMax} 条）：${keyword}` });
+  const search = await searchResources({
+    keyword,
+    target: {
+      keyword,
+      year: mediaItem.year,
+      seasonNumber: groups[0].seasonNumber,
+      missingEpisodes: groups[0].numbers,
+    },
+    save: true,
+    maxSave: searchMax,
+  });
+  ctx.throwIfCancelled();
+
+  const episodeIndex = getMissingDateIndex(id);
+  await attachShareDateInfo(search.items, { mediaItem, episodeIndex, groups });
+  ctx.throwIfCancelled();
+  const selections = selectCandidates({ items: search.items, groups, rule: {}, mediaItem, episodeIndex });
+  if (!selections.length) {
+    return { skipped: true, reason: 'no_candidate', message: '没有能确认覆盖缺失集的夸克资源', searched: search.items.length };
+  }
+
+  // 多匹配几个候选：最多 6 个资源，逐个转存直到覆盖足够
+  const chosen = selections.slice(0, 6);
+  const run = repo.createRun({
+    mediaItemId: id,
+    kind: 'oneshot',
+    status: 'running',
+    keyword,
+    selectedResources: chosen.map(summarizeSelection),
+    beforeMissing,
+  });
+
+  const targetPath = getSetting('quark.targetPath') || null;
+  ctx.update({ progress: 18, step: `已选出 ${chosen.length} 个资源，开始转存整理` });
+  const transferResult = createTransfers({
+    items: chosen.map((selection) => ({ resourceId: selection.best.item.id })),
+    targetPath,
+    mediaItemId: id,
+  });
+  repo.updateRun(run.id, {
+    transferIds: transferResult.transfers.map((item) => item.id),
+    transferTaskId: transferResult.task?.id || null,
+  });
+
+  let transferSummary = { completed: 0, failed: 0, files: 0 };
+  if (transferResult.transfers.length) {
+    // 同步执行转存+识别整理（runTransferTask 内部已包含 analyzeAndOrganizeTransfer）
+    transferSummary = await runTransferTask(ctx, {
+      transferIds: transferResult.transfers.map((item) => item.id),
+      targetPath,
+    });
+  }
+  ctx.throwIfCancelled();
+
+  const succeeded = Number(transferSummary?.completed) || 0;
+  if (!succeeded) {
+    repo.updateRun(run.id, { status: 'failed', error: '转存或整理未成功', finishedAt: now() });
+    return { runId: run.id, confirmed: false, reason: 'transfer_failed', message: '转存或整理未成功' };
+  }
+
+  // 转存成功：把当前仍缺失的集标记为「已转存待媒体库更新」
+  const freshMissing = getMissingGroups(id);
+  const pendingIds = [];
+  for (const group of freshMissing) {
+    const rows = mediaRepo.listEpisodes(id, group.seasonNumber)
+      .filter((episode) => group.numbers.includes(Number(episode.episode_number)) && !episode.available);
+    for (const episode of rows) pendingIds.push(episode.id);
+  }
+  const marked = mediaRepo.markEpisodesTransferPending(pendingIds);
+  ctx.log('info', `已标记 ${marked} 集为转存待更新`, { runId: run.id });
+
+  // 通知媒体库扫描并同步：直接调用，不额外入队，保证任务中心只有一条主任务
+  ctx.update({ progress: 88, step: '通知媒体库扫描并同步' });
+  try {
+    await libraryService.notifyScanAll({ logger: ctx.logger });
+  } catch (error) {
+    ctx.log('warn', `媒体库扫描通知失败：${error.message}`);
+  }
+  let synced = 0;
+  for (const server of libraryRepo.listServers()) {
+    if (!Number(server.enabled)) continue;
+    try {
+      await runLibrarySync(ctx, { serverId: Number(server.id) });
+      synced += 1;
+    } catch (error) {
+      ctx.log('warn', `媒体库同步失败：${server.name} —— ${error.message}`);
+    }
+  }
+
+  // 重算统计；已挂上文件的集在 runLibrarySync 中已自动清除待更新标记
+  const stat = mediaRepo.recomputeSeriesStats(getDb(), id);
+  const pendingLeft = mediaRepo.listTransferPendingEpisodes(id).length;
+  const message = `补缺完成：转存 ${succeeded} 个资源，${marked} 集待媒体库更新，当前仍缺 ${stat.missing} 集`;
+  repo.updateRun(run.id, {
+    status: stat.missing < beforeMissing || pendingLeft > 0 ? 'completed' : 'skipped',
+    afterMissing: stat.missing,
+    message,
+    finishedAt: now(),
+  });
+  ctx.log('info', message, { runId: run.id, beforeMissing, afterMissing: stat.missing, pendingLeft });
+  return {
+    runId: run.id,
+    mediaItemId: id,
+    confirmed: stat.missing < beforeMissing,
+    beforeMissing,
+    afterMissing: stat.missing,
+    pendingEpisodes: marked,
+    pendingLeft,
+    message,
+  };
 }
 
 /** follow.check：调度器周期检查到期规则，只入队不直接做网络操作。 */

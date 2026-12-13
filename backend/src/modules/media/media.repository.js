@@ -515,6 +515,66 @@ export function listEpisodes(mediaItemId, seasonNumber = null) {
   });
 }
 
+/** 标记剧集「已转存、等待媒体库同步」；已入库（有 media_file）的集不重复标记 */
+export function markEpisodesTransferPending(episodeIds, timestamp = new Date().toISOString()) {
+  const ids = [...new Set((episodeIds || []).map(Number).filter(Boolean))];
+  if (!ids.length) return 0;
+  const placeholders = ids.map(() => '?').join(', ');
+  return getDb()
+    .prepare(
+      `UPDATE episode SET transfer_pending_at = ?, updated_at = ?
+       WHERE id IN (${placeholders})
+         AND transfer_pending_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = episode.id)`,
+    )
+    .run(timestamp, timestamp, ...ids).changes;
+}
+
+/** 清除待更新标记：媒体库同步挂上 media_file 后调用；传 mediaItemId 则清除该剧所有已挂载的集 */
+export function clearTransferPending({ episodeIds = null, mediaItemId = null } = {}) {
+  const db = getDb();
+  const timestamp = new Date().toISOString();
+  if (mediaItemId !== null) {
+    return db.prepare(
+      `UPDATE episode SET transfer_pending_at = NULL, updated_at = ?
+       WHERE media_item_id = ? AND transfer_pending_at IS NOT NULL
+         AND EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = episode.id)`,
+    ).run(timestamp, Number(mediaItemId)).changes;
+  }
+  const ids = [...new Set((episodeIds || []).map(Number).filter(Boolean))];
+  if (!ids.length) {
+    // 未指定范围：清除所有「已挂上 media_file」的待更新标记（媒体库同步后全局调用）
+    return db.prepare(
+      `UPDATE episode SET transfer_pending_at = NULL, updated_at = ?
+       WHERE transfer_pending_at IS NOT NULL
+         AND EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = episode.id)`,
+    ).run(timestamp).changes;
+  }
+  return db.prepare(
+    `UPDATE episode SET transfer_pending_at = NULL, updated_at = ?
+     WHERE id IN (${ids.map(() => '?').join(', ')}) AND transfer_pending_at IS NOT NULL`,
+  ).run(timestamp, ...ids).changes;
+}
+
+/** 列出仍待媒体库更新的集（已挂文件的视为已更新，不再列出） */
+export function listTransferPendingEpisodes(mediaItemId = null) {
+  const db = getDb();
+  const where = [
+    'e.transfer_pending_at IS NOT NULL',
+    'NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id)',
+  ];
+  const params = {};
+  if (mediaItemId !== null) {
+    where.push('e.media_item_id = @mediaItemId');
+    params.mediaItemId = Number(mediaItemId);
+  }
+  return db.prepare(
+    `SELECT e.id, e.media_item_id, e.season_number, e.episode_number, e.title, e.air_date, e.transfer_pending_at
+     FROM episode e WHERE ${where.join(' AND ')}
+     ORDER BY e.transfer_pending_at DESC`,
+  ).all(params);
+}
+
 export function listMediaFiles(mediaItemId) {
   return getDb()
     .prepare(
@@ -898,6 +958,7 @@ export function missingEpisodes({ mediaItemId = null, seasonNumber = null, q = n
   const rows = db
     .prepare(
       `SELECT e.id, e.media_item_id, e.season_number, e.episode_number, e.title, e.air_date, e.source,
+              e.transfer_pending_at,
               mi.title AS series_title, mi.year, mi.poster_url, mi.tmdb_id, mi.completeness,
               mi.missing_episode_count
        FROM episode e JOIN media_item mi ON mi.id = e.media_item_id
@@ -920,6 +981,7 @@ export function missingEpisodes({ mediaItemId = null, seasonNumber = null, q = n
       title: row.title,
       airDate: row.air_date,
       source: row.source,
+      transferPending: Boolean(row.transfer_pending_at),
       completeness: row.completeness,
       seriesMissing: row.missing_episode_count,
     })),

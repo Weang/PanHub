@@ -18,6 +18,7 @@ export const TASK_TYPE_LABELS = {
   'follow.check': '追更规则检查',
   'follow.run': '自动追更补集',
   'follow.supplement': '手动补集',
+  'follow.supplement.oneshot': '补缺失集',
   'follow.confirm': '补集入库确认',
   'collection.refresh': '电影合集刷新',
   'collection.sync': '从本地电影补齐合集',

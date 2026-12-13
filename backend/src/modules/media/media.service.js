@@ -242,6 +242,7 @@ export async function getEpisodes(id, seasonNumber = null) {
     })),
     aired: episode.aired === null || episode.aired === undefined ? null : Number(episode.aired) === 1,
     source: episode.source || 'library',
+    transferPending: Boolean(episode.transfer_pending_at),
   }));
 
   return {
@@ -266,13 +267,19 @@ export async function getEpisodes(id, seasonNumber = null) {
  * 集状态：
  * - available：已播出且入库
  * - missing：已播出但缺失
+ * - transfer_pending：已转存、等待媒体库同步（非普通缺失）
  * - unaired：尚未播出
  * - special：特别篇（第 0 季）
  * - unknown：未拿到播出日期（未匹配 TMDB）
  */
 function episodeStatus(episode) {
   const aired = episode.aired === null || episode.aired === undefined ? null : Number(episode.aired) === 1;
-  if (aired === true) return episode.available ? 'available' : 'missing';
+  if (aired === true) {
+    if (episode.available) return 'available';
+    // 已转存但媒体库还没同步到：独立于普通缺失的等待状态
+    if (episode.transfer_pending_at) return 'transfer_pending';
+    return 'missing';
+  }
   if (Number(episode.season_number) === 0) return 'special';
   if (aired === false) return 'unaired';
   return 'unknown';

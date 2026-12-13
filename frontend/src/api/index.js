@@ -147,6 +147,7 @@ export const api = {
     preview: (mediaItemId) => http.get('/follow/preview', { params: { mediaItemId } }),
     check: () => http.post('/follow/check', {}),
     supplement: (payload) => http.post('/follow/supplement', payload),
+    supplementOneshot: (payload) => http.post('/follow/supplement-oneshot', payload),
   },
 
   settings: {

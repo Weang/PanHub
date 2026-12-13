@@ -188,6 +188,7 @@
               <div v-for="episode in season.missing" :key="episode.episodeNumber" class="missing-episode">
                 <span class="code">{{ episodeCode(season.seasonNumber, episode.episodeNumber) }}</span>
                 <span class="name">{{ episode.title || '未命名' }}</span>
+                <span v-if="episode.transferPending" class="ph-chip warn">已转存 · 待媒体库更新</span>
                 <span class="date">{{ episode.airDate || '播出日期未知' }}</span>
               </div>
             </div>

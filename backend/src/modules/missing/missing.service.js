@@ -121,6 +121,7 @@ export function getMediaMissing(mediaItemId) {
           episodeNumber: episode.episode_number,
           title: episode.title,
           airDate: episode.air_date,
+          transferPending: Boolean(episode.transfer_pending_at),
         }));
       return {
         seasonNumber: season.season_number,

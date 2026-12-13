@@ -83,6 +83,7 @@ export async function searchResources({
   target = {},
   filters = {},
   save = true,
+  maxSave = null,
 } = {}) {
   const kw = String(keyword || '').trim();
   if (!kw) throw Errors.validation('请输入搜索关键词');
@@ -141,9 +142,12 @@ export async function searchResources({
     };
 
     let row;
-    const maxSave = maxSavePerSearch();
+    // maxSave 可由补缺等场景显式放大；上限仍受 500 保护
+    const effectiveMaxSave = maxSave == null
+      ? maxSavePerSearch()
+      : Math.min(Math.max(Math.round(Number(maxSave) || 0), 20), 500);
     if (save) {
-      if (saved >= maxSave) {
+      if (saved >= effectiveMaxSave) {
         skipped += 1;
         row = { ...payload, id: null, favorited: false, valid: null, dedupeHash: hash };
       } else {

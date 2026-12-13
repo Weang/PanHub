@@ -205,6 +205,9 @@ export async function runLibrarySync(ctx) {
   ctx.throwIfCancelled();
   ctx.update({ progress: 98, step: '汇总统计' });
   mediaRepo.recountMediaAggregates(db, [...touchedItemIds]);
+  // 媒体库已挂上文件的剧集，清除「已转存待更新」标记，恢复正常状态
+  const clearedPending = mediaRepo.clearTransferPending({ mediaItemId: null });
+  if (clearedPending) ctx.log('info', `已清除 ${clearedPending} 集的转存待更新标记`);
   libraryRepo.markServerSync(serverId, { status: 'online' });
   summary.errors = errors;
 
