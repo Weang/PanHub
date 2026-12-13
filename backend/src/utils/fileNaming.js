@@ -84,10 +84,28 @@ export function parseEpisodeFromFileName(name) {
   return { seasonNumber: null, episodeNumber: null, inferredSeason: false };
 }
 
+const CN_DIGITS = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+
+/** 中文数字（一到九十九）转整数，如 三→3、十→10、十二→12、二十三→23；无法解析返回 null */
+function chineseNumberToInt(text) {
+  const s = String(text || '');
+  if (s === '十') return 10;
+  const m = s.match(/^([一二三四五六七八九])?(十)?([一二三四五六七八九])?$/);
+  if (!m || (!m[1] && !m[2])) return null;
+  const tens = m[2] ? (m[1] ? CN_DIGITS[m[1]] : 1) * 10 : 0;
+  const ones = m[2] ? (m[3] ? CN_DIGITS[m[3]] : 0) : (m[1] ? CN_DIGITS[m[1]] : 0);
+  return tens + ones;
+}
+
 /**
  * 从文件路径的上层文件夹名推断季号。
  * 文件名没写 Sxx 时，很多发布会用文件夹分层：家有儿女/S01/001.mp4。
- * 只认明确的季标记（S01 / Season 01 / 第1季），不认纯数字文件夹（易与年份/集号混淆）。
+ *
+ * 识别顺序（每个目录段内，从最靠近文件的目录往外找）：
+ * 1. 明确季标记：S01 / Season 01 / 第1季 / 第三季（中文数字）
+ * 2. 「独立小数字 + 4位年份」共存：现在就出发.3（2025）→ 3
+ *    —— 年份已占位，剩下的那个小数字只可能是季号；纯年份目录（如 2026）不猜。
+ * 不认纯数字文件夹（易与年份/集号混淆），除非同段另有年份佐证。
  * @returns {number|null}
  */
 export function inferSeasonFromPath(pathLike) {
@@ -98,15 +116,34 @@ export function inferSeasonFromPath(pathLike) {
   const dirs = slash > 0 ? raw.slice(0, slash) : '';
   if (!dirs) return null;
   const segments = dirs.split(/[\\/]+/).filter(Boolean);
-  // 从最靠近文件的目录往外找，命中第一个明确季标记
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const seg = segments[i];
-    let m = seg.match(/\bS(\d{1,2})\b/i);           // S01 / s1
-    if (!m) m = seg.match(/\bSeason\s*(\d{1,2})\b/i); // Season 01
-    if (!m) m = seg.match(/第\s*(\d{1,2})\s*季/);      // 第1季 / 第01季
+    let m = seg.match(/\bS(\d{1,2})\b/i);              // S01 / s1
+    if (!m) m = seg.match(/\bSeason\s*(\d{1,2})\b/i);  // Season 01
+    if (!m) m = seg.match(/第\s*(\d{1,2})\s*季/);       // 第1季 / 第01季
     if (m) {
       const n = Number(m[1]);
       if (n >= 0 && n <= 99) return n;
+    }
+    // 中文数字季：第三季 / 第十二季
+    const cn = seg.match(/第\s*([一二三四五六七八九十]+)\s*季/);
+    if (cn) {
+      const n = chineseNumberToInt(cn[1]);
+      if (n != null && n >= 0 && n <= 99) return n;
+    }
+    // 「独立小数字 + 4位年份」：现在就出发.3（2025）→ 3
+    // 先把年份从片段里抹掉，再找剩下的 1-2 位独立数字；排除分辨率/集数N集/其它年份片段。
+    const yearFound = /(?:19|20)\d{2}/.test(seg);
+    if (yearFound) {
+      const cleaned = seg
+        .replace(/(?:19|20)\d{2}/g, ' ')                       // 抹掉年份
+        .replace(/\d{3,}/g, ' ')                                // 抹掉 3 位以上数字（1080/2160/全100集等）
+        .replace(/\d+\s*[集话話回期]/g, ' ');                   // 抹掉 N集/N期
+      const small = cleaned.match(/(?:^|[^\d])(\d{1,2})(?![0-9])/);
+      if (small) {
+        const n = Number(small[1]);
+        if (n >= 1 && n <= 99) return n;
+      }
     }
   }
   return null;

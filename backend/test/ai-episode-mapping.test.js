@@ -114,6 +114,24 @@ test('inferSeasonFromPath 从上层级文件夹识别季号，忽略纯数字目
   assert.equal(inferSeasonFromPath('001.mp4'), null, '无目录');
 });
 
+test('inferSeasonFromPath 认中文数字季与「小数字+年份」，不误伤纯年份/集数/分辨率', async () => {
+  const { inferSeasonFromPath } = await import('../src/utils/fileNaming.js');
+  // 「第N季」阿拉伯数字与中文数字
+  assert.equal(inferSeasonFromPath('现在就出发 第3季（2025）/x.mkv'), 3);
+  assert.equal(inferSeasonFromPath('现在就出发.S03（2025）/x.mkv'), 3);
+  assert.equal(inferSeasonFromPath('现在就出发第三季（2025）/x.mkv'), 3, '中文数字季');
+  assert.equal(inferSeasonFromPath('现在就出发第十二季（2025）/x.mkv'), 12);
+  // 小数字 + 年份共存：年份已占位，剩余小数字只能是季号
+  assert.equal(inferSeasonFromPath('现在就出发.3（2025）/x.mkv'), 3);
+  assert.equal(inferSeasonFromPath('综艺 2 (2024)/x.mkv'), 2);
+  // 只有年份 / 纯数字 / 集数 / 分辨率都不猜
+  assert.equal(inferSeasonFromPath('现在就出发 (2025)/x.mkv'), null);
+  assert.equal(inferSeasonFromPath('现在就出发 2025/x.mkv'), null);
+  assert.equal(inferSeasonFromPath('某剧 2025 第3集/x.mkv'), null);
+  assert.equal(inferSeasonFromPath('某剧.1080p.2025/x.mkv'), null);
+  assert.equal(inferSeasonFromPath('剧集/2026/ep01.mkv'), null);
+});
+
 test('buildOrganizePlan 文件名无季时用文件夹季号，避免多季 001.mp4 相互冲突', async () => {
   const { buildOrganizePlan } = await import('../src/modules/ingest/ingest.service.js');
   const files = [
