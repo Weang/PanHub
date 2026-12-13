@@ -8,7 +8,16 @@ const props = defineProps({
 
 const showAll = ref(false);
 const MAX = 20;
-const visible = computed(() => (showAll.value ? props.details : props.details.slice(0, MAX)));
+// 按季集排序：季号升序 → 集号升序；季集未知（电影/未识别）的排在最后
+const sorted = computed(() => [...props.details].sort((a, b) => {
+  const sa = a.seasonNumber == null ? Number.MAX_SAFE_INTEGER : Number(a.seasonNumber);
+  const sb = b.seasonNumber == null ? Number.MAX_SAFE_INTEGER : Number(b.seasonNumber);
+  if (sa !== sb) return sa - sb;
+  const ea = a.episodeNumber == null ? Number.MAX_SAFE_INTEGER : Number(a.episodeNumber);
+  const eb = b.episodeNumber == null ? Number.MAX_SAFE_INTEGER : Number(b.episodeNumber);
+  return ea - eb;
+}));
+const visible = computed(() => (showAll.value ? sorted.value : sorted.value.slice(0, MAX)));
 const aiCount = computed(() => props.details.filter((d) => d.source === 'ai').length);
 const shortPath = (p) => {
   const parts = String(p || '').split('/');
