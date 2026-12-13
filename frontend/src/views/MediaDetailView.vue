@@ -452,14 +452,7 @@
         <div class="ph-row" style="margin-bottom: 8px">
           <strong style="font-size: 13px">执行日志</strong>
           <span class="ph-spacer" />
-          <span class="ph-muted" style="font-size: 12.5px">实时更新</span>
-        </div>
-        <div class="log-box">
-          <div v-if="!taskLogs.length" class="ph-muted" style="font-size: 12px">暂无日志</div>
-          <div v-for="log in taskLogs" :key="log.id" class="log-line" :class="log.level">
-            <span class="log-time">{{ formatLogTime(log.created_at) }}</span>
-            <span class="log-msg" v-html="linkifyLog(log.message)"></span>
-          </div>
+          <TaskLogDialog :logs="taskLogs" />
         </div>
       </template>
     </el-drawer>
@@ -475,6 +468,7 @@ import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import SearchPreference from '../components/SearchPreference.vue';
 import TransferDetailTable from '../components/TransferDetailTable.vue';
+import TaskLogDialog from '../components/TaskLogDialog.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog } from '../utils/format.js';
 import { prefsFromSettings, prefsToValues, getLastAccountId, rememberAccount } from '../utils/preference.js';
