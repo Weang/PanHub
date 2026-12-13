@@ -128,6 +128,7 @@
         <div class="ph-muted" style="font-size: 12.5px">{{ activeTask.currentStep || '—' }}</div>
 
         <div v-if="activeTask.error" class="error-box">{{ activeTask.error }}</div>
+        <div v-if="activeTask.result?.message" class="result-box">{{ activeTask.result.message }}</div>
 
         <div class="ph-divider" />
         <div class="kv">
@@ -439,6 +440,16 @@ onBeforeUnmount(() => {
   border-radius: 9px;
   background: var(--ph-danger-soft);
   color: var(--ph-danger);
+  font-size: 12.5px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+.result-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--ph-warn-soft, var(--ph-panel-2));
+  color: var(--ph-warn, var(--ph-text-2));
   font-size: 12.5px;
   line-height: 1.6;
   word-break: break-word;
