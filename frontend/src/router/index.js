@@ -34,7 +34,7 @@ const routes = [
         path: 'online',
         name: 'online',
         component: () => import('../views/DiscoverLibraryView.vue'),
-        meta: { title: '在线榜单', crumb: ['影视库', '在线榜单'] },
+        meta: { title: '在线影视', crumb: ['影视库', '在线影视'] },
       },
       {
         // TMDB 条目详情：与本地详情共用 MediaDetailView（静态段在前，避免被 media/:id 吞掉）
@@ -77,10 +77,9 @@ const routes = [
         meta: { title: '合集详情', crumb: ['影视库', '电影合集', '详情'] },
       },
       {
+        // 旧「搜索影视」入口已合并到在线影视，保留重定向兼容旧链接
         path: 'search',
-        name: 'search',
-        component: () => import('../views/ResourceSearchView.vue'),
-        meta: { title: '搜索影视', crumb: ['搜索影视'] },
+        redirect: (to) => ({ path: '/online', query: to.query }),
       },
       {
         path: 'cloud',

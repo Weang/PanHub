@@ -141,7 +141,11 @@ function reload() {
 }
 
 function searchItem(item) {
-  router.push({ path: '/search', query: { q: item.title || '', tmdbId: item.tmdbMovieId, type: 'movie' } });
+  if (item.tmdbMovieId) {
+    router.push({ name: 'media-tmdb', params: { type: 'movie', tmdbId: String(item.tmdbMovieId) } });
+  } else {
+    router.push({ path: '/online', query: { q: item.title || '' } });
+  }
 }
 
 async function loadCollections() {

@@ -1,16 +1,33 @@
 <template>
   <div>
-    <PageHeader title="在线榜单" description="TMDB 与豆瓣热门榜单，点进详情查看在库情况与添加入库。搜索请到侧边栏「搜索」。">
+    <PageHeader title="在线影视" description="搜索影视、浏览 TMDB 与豆瓣热门榜单，点进详情查看在库情况与添加入库。">
       <template #actions>
-        <el-button :loading="loading" @click="load">
+        <el-button :loading="loading || searching" @click="reload">
           <el-icon><Refresh /></el-icon>
           <span>刷新</span>
         </el-button>
       </template>
     </PageHeader>
 
+    <!-- 影视搜索 -->
+    <div class="ph-card pad online-search-card">
+      <div class="search-row">
+        <el-input
+          v-model="keyword"
+          placeholder="搜索影视名称，例如：沙丘 / 三体 / 飞驰人生"
+          size="large"
+          clearable
+          @keyup.enter="runSearch"
+        >
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-button type="primary" size="large" :loading="searching" @click="runSearch">搜索</el-button>
+        <el-button v-if="searchMode" size="large" @click="exitSearch">退出搜索</el-button>
+      </div>
+    </div>
+
     <!-- 数据源切换：置顶主榜单入口（TMDB / 豆瓣） -->
-    <div class="source-tabs">
+    <div v-if="!searchMode" class="source-tabs">
       <button
         type="button"
         class="source-tab"
@@ -545,6 +562,7 @@ onMounted(async () => {
   gap: 10px;
   margin-bottom: 14px;
 }
+.online-search-card { margin-bottom: 14px; }
 .search-row {
   display: flex;
   gap: 10px;

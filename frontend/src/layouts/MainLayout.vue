@@ -34,6 +34,17 @@
           <span>影视库</span>
         </router-link>
         <router-link
+          to="/online"
+          class="ph-nav-item"
+          :class="{ 'is-active': route.path === '/online' }"
+          @click="sidebarOpen = false"
+        >
+          <el-icon><Compass /></el-icon>
+          <span>在线影视</span>
+        </router-link>
+
+        <div class="ph-nav-group">追更与缺失</div>
+        <router-link
           to="/missing"
           class="ph-nav-item"
           :class="{ 'is-active': route.path === '/missing' }"
@@ -43,22 +54,13 @@
           <span>缺失媒体</span>
         </router-link>
         <router-link
-          to="/online"
+          to="/follow"
           class="ph-nav-item"
-          :class="{ 'is-active': route.path === '/online' }"
+          :class="{ 'is-active': route.path === '/follow' }"
           @click="sidebarOpen = false"
         >
-          <el-icon><Compass /></el-icon>
-          <span>在线榜单</span>
-        </router-link>
-        <router-link
-          to="/search"
-          class="ph-nav-item"
-          :class="{ 'is-active': route.path === '/search' }"
-          @click="sidebarOpen = false"
-        >
-          <el-icon><Search /></el-icon>
-          <span>搜索影视</span>
+          <el-icon><Refresh /></el-icon>
+          <span>自动追更</span>
         </router-link>
 
         <div class="ph-nav-group">其他</div>
@@ -163,7 +165,6 @@ import {
   Loading,
   Moon,
   Refresh,
-  Search,
   Setting,
   Sunny,
   Tickets,
@@ -183,7 +184,6 @@ const version = computed(() => app.meta?.app?.version || '0.1.0');
 const primaryNav = [{ to: '/', label: '首页', icon: HomeFilled }];
 const secondaryNav = [
   { to: '/cloud', label: '网盘管理', icon: Cloudy },
-  { to: '/follow', label: '自动追更', icon: Refresh },
 ];
 
 function isActive(item) {
