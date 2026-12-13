@@ -677,17 +677,24 @@ export async function runIngest(ctx, {
     const shareId = shareIdFromUrl(resource.shareUrl);
     if (!shareId) throw Errors.validation('无法从分享链接识别分享 ID');
 
-    const transfer = transferRepo.createTransfer({
-      resourceId: resource.id || null,
-      cloudAccountId: accountId,
-      mediaItemId: null,
-      targetPath: tempPath,
-      shareUrl: resource.shareUrl,
-      shareId,
-      sharePath: null,
-      dedupeKey: repo.dedupeKeyFor({ shareId, targetPath: tempPath }),
-      status: 'pending',
-    });
+    const dedupeKey = repo.dedupeKeyFor({ shareId, targetPath: tempPath });
+    // 同一「分享 + 暂存目录」可能已存在转存记录（如上次入库失败/文件被清理）：
+    // 复用并重置它，避免 dedupe_key 唯一约束报错，也能真正重新转存文件。
+    const existingTransfer = transferRepo.findTransferByDedupe(dedupeKey);
+    const transfer = existingTransfer
+      ? (transferRepo.resetTransferForRetry(existingTransfer.id), transferRepo.getTransfer(existingTransfer.id))
+      : transferRepo.createTransfer({
+          resourceId: resource.id || null,
+          cloudAccountId: accountId,
+          mediaItemId: null,
+          targetPath: tempPath,
+          shareUrl: resource.shareUrl,
+          shareId,
+          sharePath: null,
+          dedupeKey,
+          status: 'pending',
+        });
+    if (existingTransfer) ctx.log('info', `复用已有转存记录 ${existingTransfer.id} 重新入库`, { dedupeKey });
     repo.updateRun(runId, { transferId: transfer.id, tempPath, targetPath: `${targetRoot}/${folder}` });
 
     ctx.update({ progress: 28, step: `转存到临时目录 ${tempPath}` });
