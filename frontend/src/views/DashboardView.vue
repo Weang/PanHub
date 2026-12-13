@@ -144,25 +144,25 @@
                 loading="lazy"
                 @error="$event.target.style.display = 'none'"
               />
-              <div class="watch-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+              <div v-else class="watch-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
               <span v-if="!item.enabled" class="watch-badge paused">已暂停</span>
               <span v-else-if="item.missing_episode_count" class="watch-badge missing">缺 {{ item.missing_episode_count }} 集</span>
               <span v-else-if="isOngoingItem(item)" class="watch-badge watching">追更中</span>
               <span v-else class="watch-badge done">已完整</span>
-            </div>
-            <div class="watch-meta">
-              <div class="watch-title" :title="item.title">{{ item.title }}</div>
-              <div class="watch-sub">
-                {{ item.year || '年份未知' }} · {{ item.available_aired_episode_count || 0 }}/{{ item.aired_episode_count || 0 }} 集
-              </div>
-              <div class="watch-progress">
-                <div class="watch-progress-fill" :style="{ width: `${completenessOf(item)}%` }" />
-              </div>
-              <div class="watch-foot">
-                <span>{{ item.last_run_at ? fromNow(item.last_run_at) : '尚未运行' }}</span>
-                <span v-if="item.last_status" class="ph-chip" :class="statusTone(item.last_status)">
-                  {{ statusLabel(item.last_status) }}
-                </span>
+              <div class="watch-overlay">
+                <div class="watch-title" :title="item.title">{{ item.title }}</div>
+                <div class="watch-sub">
+                  {{ item.year || '年份未知' }} · {{ item.available_aired_episode_count || 0 }}/{{ item.aired_episode_count || 0 }} 集
+                </div>
+                <div class="watch-progress">
+                  <div class="watch-progress-fill" :style="{ width: `${completenessOf(item)}%` }" />
+                </div>
+                <div class="watch-foot">
+                  <span>{{ item.last_run_at ? fromNow(item.last_run_at) : '尚未运行' }}</span>
+                  <span v-if="item.last_status" class="ph-chip" :class="statusTone(item.last_status)">
+                    {{ statusLabel(item.last_status) }}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -364,58 +364,57 @@ onBeforeUnmount(() => {
 }
 .watch-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 12px;
 }
 .watch-card {
-  display: flex;
-  gap: 10px;
-  padding: 9px;
+  position: relative;
+  aspect-ratio: 2 / 3;
   border: 1px solid var(--ph-border);
   border-radius: 10px;
-  background: var(--ph-panel);
+  overflow: hidden;
+  background: var(--ph-panel-3);
   cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 .watch-card:hover {
   border-color: var(--ph-accent);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
 }
 .watch-poster {
-  position: relative;
-  width: 62px;
-  flex: 0 0 auto;
-  aspect-ratio: 2 / 3;
-  border-radius: 7px;
-  overflow: hidden;
-  background: var(--ph-panel-3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.watch-poster img {
   position: absolute;
   inset: 0;
+  overflow: hidden;
+}
+.watch-poster img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
 }
 .watch-poster-fallback {
-  font-size: 14px;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
   font-weight: 700;
   color: var(--ph-text-3);
+  background: var(--ph-panel-3);
 }
 .watch-badge {
   position: absolute;
-  bottom: 3px;
-  left: 3px;
-  right: 3px;
-  font-size: 12px;
+  top: 6px;
+  right: 6px;
+  font-size: 11px;
   text-align: center;
-  border-radius: 4px;
-  padding: 1px 0;
+  border-radius: 5px;
+  padding: 2px 7px;
   color: #fff;
   background: var(--ph-danger);
+  z-index: 2;
 }
 .watch-badge.done {
   background: var(--ph-success, #2e7d32);
@@ -426,23 +425,30 @@ onBeforeUnmount(() => {
 .watch-badge.paused {
   background: var(--ph-text-3);
 }
-.watch-meta {
-  flex: 1;
-  min-width: 0;
+.watch-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  padding: 26px 9px 9px;
   display: flex;
   flex-direction: column;
   gap: 3px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.6) 45%, transparent 100%);
+  color: #fff;
 }
 .watch-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 .watch-sub {
-  font-size: 12px;
-  color: var(--ph-text-3);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.8);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -450,7 +456,7 @@ onBeforeUnmount(() => {
 .watch-progress {
   height: 3px;
   border-radius: 2px;
-  background: var(--ph-border);
+  background: rgba(255, 255, 255, 0.3);
   overflow: hidden;
   margin-top: 2px;
 }
@@ -464,13 +470,12 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 12px;
-  color: var(--ph-text-3);
-  margin-top: auto;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.75);
 }
 .watch-foot .ph-chip {
   height: 16px;
-  font-size: 12px;
+  font-size: 11px;
   padding: 0 5px;
 }
 .meta-line {
