@@ -16,6 +16,7 @@ import { readQualityPreference, qualityPreferenceBonus } from '../../utils/quali
 import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
 import { logger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
+import { logSearchResult } from '../../utils/searchLog.js';
 
 const now = () => new Date().toISOString();
 
@@ -479,6 +480,7 @@ export async function executeSupplement(ctx, { mediaItemId, rule = null, kind = 
     },
     save: true,
   });
+  logSearchResult(ctx, search, '追更资源搜索');
   ctx.throwIfCancelled();
 
   // 标题看不出集号时，先读分享内文件名（显式集号或播出日期）再判断覆盖
@@ -696,6 +698,7 @@ export async function runSupplementOneshot(ctx) {
     save: true,
     maxSave: searchMax,
   });
+  logSearchResult(ctx, search, '补缺资源搜索');
   ctx.throwIfCancelled();
 
   const episodeIndex = getMissingDateIndex(id);

@@ -17,6 +17,7 @@ import {
 } from '../../utils/fileNaming.js';
 import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
 import { Errors } from '../../utils/errors.js';
+import { logSearchResult } from '../../utils/searchLog.js';
 
 /**
  * 「添加入库」：从一个 TMDB 条目出发，全自动完成
@@ -613,6 +614,7 @@ export async function runIngest(ctx, {
       save: true,
       maxSave: ingestSearchMax(),
     });
+    logSearchResult(ctx, searched, '入库资源搜索');
     ctx.update({ progress: 22, step: `筛选候选资源（共 ${searched.items?.length || 0} 条）` });
 
     const picked = pickResource(searched.items || [], {
