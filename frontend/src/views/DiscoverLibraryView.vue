@@ -452,13 +452,19 @@ async function openItem(item) {
     router.push(`/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
     return;
   }
-  // 豆瓣条目没有 TMDB ID：按标题在 TMDB 匹配，匹配到就跳影视详情
+  // 豆瓣条目没有 TMDB ID：先按标题在 TMDB 匹配，匹配到就跳影视详情；匹配不到直接用豆瓣，不阻塞
   if (opening.value) return;
   const title = String(item.title || '').trim();
   if (!title) {
     ElMessage.warning('该条目缺少标题，无法打开影视详情');
     return;
   }
+  const fallbackToDouban = () => {
+    const url = item.url || `https://search.douban.com/movie/subject_search?search_text=${encodeURIComponent(title)}`;
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    // 异步后弹窗可能被拦截，兜底当前页跳转
+    if (!win) window.location.href = url;
+  };
   opening.value = true;
   try {
     const result = await api.discover.search({ q: title, type: filters.type === 'tv' ? 'tv' : 'movie' });
@@ -466,10 +472,11 @@ async function openItem(item) {
     if (match) {
       router.push(`/media/tmdb/${match.type === 'series' ? 'series' : 'movie'}/${match.tmdbId}`);
     } else {
-      ElMessage.warning(`TMDB 未匹配到「${title}」，暂时无法打开影视详情`);
+      fallbackToDouban();
     }
-  } catch (error) {
-    ElMessage.error(error.message);
+  } catch {
+    // TMDB 未配置或调用失败时同样回退豆瓣
+    fallbackToDouban();
   } finally {
     opening.value = false;
   }
