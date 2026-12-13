@@ -364,7 +364,8 @@ async function runSearch() {
   try {
     const result = await api.discover.search({
       q,
-      type: filters.type === 'tv' ? 'tv' : 'movie',
+      // all 时不传 type，后端同时搜电影和剧集；否则剧集在「全部类型」下被漏掉
+      ...(filters.type === 'all' ? {} : { type: filters.type === 'tv' ? 'tv' : 'movie' }),
     });
     items.value = result.items || [];
     if (!items.value.length) ElMessage.info('没有找到匹配的影视');
@@ -467,7 +468,11 @@ async function openItem(item) {
   };
   opening.value = true;
   try {
-    const result = await api.discover.search({ q: title, type: filters.type === 'tv' ? 'tv' : 'movie' });
+    const hintType = item.type === 'series' ? 'tv' : item.type === 'movie' ? 'movie' : 'all';
+    const result = await api.discover.search({
+      q: title,
+      ...(hintType === 'all' ? {} : { type: hintType }),
+    });
     const match = (result.items || []).find((candidate) => candidate.tmdbId);
     if (match) {
       router.push(`/media/tmdb/${match.type === 'series' ? 'series' : 'movie'}/${match.tmdbId}`);
