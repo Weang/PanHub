@@ -56,37 +56,47 @@ export function markCollectionChecked(mediaItemId, at = new Date().toISOString()
     .run(at, Number(mediaItemId)).changes;
 }
 
-export function listCollections({ q = null, page = 1, pageSize = 24, onlyMissing = false } = {}) {
+export function listCollections({ q = null, page = 1, pageSize = 24, onlyMissing = false, sort = 'missing' } = {}) {
   const db = getDb();
   const params = {};
-  let clause = '';
+  const where = [];
   if (q) {
-    clause = 'WHERE c.name LIKE @q OR c.original_name LIKE @q';
+    where.push('(c.name LIKE @q OR c.original_name LIKE @q)');
     params.q = `%${q}%`;
   }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const missingSql = `(SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ci.media_item_id IS NULL
+     AND ci.release_date IS NOT NULL AND ci.release_date <> '' AND date(ci.release_date) <= date('now'))`;
+  // onlyMissing 过滤放进 SQL（原先在分页后过滤，导致分页与总数不准）
+  const havingSql = onlyMissing ? `WHERE missing_count > 0` : '';
+  const orderBy = sort === 'title' ? 'name ASC' : 'missing_count DESC, name ASC';
   const limit = Math.min(Math.max(Number(pageSize) || 24, 1), 100);
   const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
 
   const total = db
-    .prepare(`SELECT COUNT(*) AS count FROM collection c ${clause}`)
+    .prepare(
+      `SELECT COUNT(*) AS count FROM (
+         SELECT ${missingSql} AS missing_count FROM collection c ${whereSql}
+       ) ${havingSql}`,
+    )
     .get(params).count;
 
   const rows = db
     .prepare(
-      `SELECT c.*,
-        (SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ci.media_item_id IS NOT NULL) AS owned_count,
-        (SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ci.media_item_id IS NULL
-           AND ci.release_date IS NOT NULL AND ci.release_date <> '' AND date(ci.release_date) <= date('now')) AS missing_count
-       FROM collection c ${clause}
-       ORDER BY missing_count DESC, c.name ASC
+      `SELECT * FROM (
+         SELECT c.*,
+           (SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ci.media_item_id IS NOT NULL) AS owned_count,
+           ${missingSql} AS missing_count
+         FROM collection c ${whereSql}
+       ) ${havingSql}
+       ORDER BY ${orderBy}
        LIMIT @limit OFFSET @offset`,
     )
     .all({ ...params, limit, offset });
 
-  const filtered = onlyMissing ? rows.filter((row) => row.missing_count > 0) : rows;
   return {
-    items: filtered,
-    total: onlyMissing ? filtered.length : total,
+    items: rows,
+    total,
     page: Number(page) || 1,
     pageSize: limit,
   };

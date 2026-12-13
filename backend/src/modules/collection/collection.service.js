@@ -65,6 +65,7 @@ export function listCollections(query = {}) {
     page: Number(query.page) || 1,
     pageSize: Number(query.pageSize) || 24,
     onlyMissing: String(query.onlyMissing) === 'true' || query.onlyMissing === '1',
+    sort: query.sort === 'title' ? 'title' : 'missing',
   });
   return {
     items: result.items.map(collectionDto),

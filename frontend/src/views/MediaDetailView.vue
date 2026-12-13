@@ -138,10 +138,13 @@
           <section v-if="isSeries" class="block">
             <div class="block-head">
               <h2 class="block-title">季与集</h2>
-              <span class="ph-muted" style="font-size: 12px">
-                {{ seasons.length }} 季 · {{ totalEpisodes }} 集已入库
-                <template v-if="local?.missingEpisodeCount"> · <b class="danger-text">缺 {{ local.missingEpisodeCount }} 集</b></template>
-              </span>
+              <div class="head-right">
+                <span class="ph-muted" style="font-size: 12px">
+                  {{ seasons.length }} 季 · {{ totalEpisodes }} 集已入库
+                  <template v-if="local?.missingEpisodeCount"> · <b class="danger-text">缺 {{ local.missingEpisodeCount }} 集</b></template>
+                </span>
+                <el-checkbox v-if="showSpecialToggle" v-model="showSpecials" @change="onToggleSpecials">显示特别篇</el-checkbox>
+              </div>
             </div>
             <div v-if="!seasons.length" class="ph-muted">该剧集还没有季/集数据，请先同步媒体服务器。</div>
             <template v-else>
@@ -164,12 +167,6 @@
                     <span v-if="season.missingEpisodeCount" class="season-missing">缺 {{ season.missingEpisodeCount }}</span>
                   </span>
                 </button>
-              </div>
-              <div v-if="showSpecialToggle" class="special-toggle-row">
-                <el-checkbox v-model="showSpecials" @change="onToggleSpecials">
-                  显示特别篇
-                </el-checkbox>
-                <span class="ph-muted">TMDB 有特别篇，本地暂无入库</span>
               </div>
               <div v-if="episodesLoading" class="ph-muted" style="padding: 16px 0">加载集列表中…</div>
               <div v-else-if="episodes.length" class="episode-grid">
@@ -1346,6 +1343,12 @@ onBeforeUnmount(() => {
 }
 .block-head .block-title {
   margin-bottom: 0;
+}
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-left: auto;
 }
 .overview {
   font-size: 13.5px;

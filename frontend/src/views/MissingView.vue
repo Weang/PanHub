@@ -13,7 +13,7 @@
       </template>
     </PageHeader>
 
-    <div class="ph-card pad" style="margin-bottom: 14px">
+    <div class="ph-card pad tab-bar">
       <div class="type-tabs">
         <button
           type="button"
@@ -27,6 +27,16 @@
           :class="{ 'is-active': tab === 'collection' }"
           @click="switchTab('collection')"
         >合集缺失</button>
+      </div>
+      <div class="tab-tools">
+        <el-input v-model="filters.q" :placeholder="tab === 'series' ? '搜索剧名' : '搜索合集'" clearable style="width: 200px" @input="onSearch" @clear="onSearch">
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-select v-model="filters.sort" style="width: 150px" @change="applyFilter">
+          <el-option label="缺失最多优先" value="missing" />
+          <el-option label="按标题" value="title" />
+          <el-option v-if="tab === 'series'" label="完整度最低优先" value="completeness" />
+        </el-select>
       </div>
     </div>
 
@@ -45,23 +55,12 @@
       </div>
 
       <template v-else>
-        <div class="ph-card pad filter-bar">
-          <el-input v-model="filters.q" placeholder="搜索剧名" clearable style="width: 220px" @input="onSearch" @clear="onSearch">
-            <template #prefix><el-icon><Search /></el-icon></template>
-          </el-input>
-          <el-select v-model="filters.sort" style="width: 160px" @change="applyFilter">
-            <el-option label="缺失最多优先" value="missing" />
-            <el-option label="完整度最低优先" value="completeness" />
-            <el-option label="按标题" value="title" />
-          </el-select>
-          <div class="ph-spacer" />
-          <span class="ph-muted" style="font-size: 12px">
-            <template v-if="overview.lastScannedAt">上次检测：{{ fromNow(overview.lastScannedAt) }}</template>
-            <template v-else>还没有检测过，点右上角「扫描并检测」</template>
-          </span>
+        <div class="scan-hint ph-muted" style="font-size: 12px; margin-bottom: 10px">
+          <template v-if="overview.lastScannedAt">上次检测：{{ fromNow(overview.lastScannedAt) }}</template>
+          <template v-else>还没有检测过，点右上角「扫描并检测」</template>
         </div>
 
-        <section class="ph-card" style="margin-top: 14px">
+        <section class="ph-card" style="margin-top: 0">
           <div class="ph-card-head">
             <span class="ph-card-title"><el-icon><List /></el-icon>待补剧集</span>
             <span class="ph-muted" style="font-size: 12px">共 {{ total }} 部 · 只统计已播出且无文件的集</span>
@@ -91,16 +90,6 @@
 
     <!-- 合集缺失 -->
     <template v-else>
-      <div class="ph-card pad" style="margin-bottom: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-        <span class="ph-muted" style="font-size: 12.5px">
-          TMDB 合集里有、但本地还没入库的影片。先「从本地电影补齐合集」，再刷新即可发现更多合集缺失。
-        </span>
-        <span class="ph-spacer" />
-        <el-button :loading="syncingCollections" @click="syncCollections">
-          <el-icon><MagicStick /></el-icon>
-          <span>从本地电影补齐合集</span>
-        </el-button>
-      </div>
       <section class="ph-card" style="margin-top: 0">
         <div class="ph-card-head">
           <span class="ph-card-title"><el-icon><Grid /></el-icon>还没收全的合集</span>
@@ -193,7 +182,6 @@ import {
   CircleCheck,
   Grid,
   List,
-  MagicStick,
   Refresh,
   Search,
   Warning,
@@ -246,6 +234,10 @@ const supplementing = ref(false);
 function switchTab(next) {
   tab.value = next;
   router.replace({ path: '/missing', query: next === 'collection' ? { tab: 'collection' } : {} });
+  if (next === 'collection') {
+    if (!collectionItems.value.length) loadCollections();
+    autoSyncCollections();
+  }
 }
 
 function refresh() {
@@ -273,6 +265,8 @@ async function loadCollections({ append = false } = {}) {
   try {
     const result = await api.movieCollections.list({
       onlyMissing: 'true',
+      q: filters.q || undefined,
+      sort: filters.sort === 'completeness' ? 'missing' : filters.sort,
       page: collectionPage.value,
       pageSize: collectionPageSize.value,
     });
@@ -307,24 +301,38 @@ useInfiniteScroll({
   onLoadMore: loadMoreCollections,
 });
 
-async function syncCollections() {
+async function syncCollections({ silent = false } = {}) {
+  if (syncingCollections.value) return;
   syncingCollections.value = true;
   try {
     const result = await api.movieCollections.syncFromLibrary();
-    ElMessage.success(
-      result.deduplicated
-        ? '已有补齐任务在排队，可在任务中心查看进度'
-        : '已开始扫描本地电影并补齐合集归属，可在任务中心查看进度',
-    );
+    if (!silent) {
+      ElMessage.success(
+        result.deduplicated
+          ? '已有补齐任务在排队，可在任务中心查看进度'
+          : '已开始扫描本地电影并补齐合集归属，可在任务中心查看进度',
+      );
+    }
     setTimeout(() => {
       collectionPage.value = 1;
       loadCollections();
     }, 4000);
   } catch (error) {
-    ElMessage.error(error.message);
+    if (!silent) ElMessage.error(error.message);
   } finally {
     syncingCollections.value = false;
   }
+}
+
+// 进入合集页自动从本地电影补齐合集；每天只自动触发一次，避免反复入队全量刷新
+const AUTO_SYNC_KEY = 'panhub-collection-auto-sync-date';
+function autoSyncCollections() {
+  const today = new Date().toISOString().slice(0, 10);
+  let last = null;
+  try { last = localStorage.getItem(AUTO_SYNC_KEY); } catch { /* 无 localStorage 则每次进入都尝试（后端幂等） */ }
+  if (last === today) return;
+  try { localStorage.setItem(AUTO_SYNC_KEY, today); } catch { /* ignore */ }
+  syncCollections({ silent: true });
 }
 
 let searchTimer = null;
@@ -384,7 +392,12 @@ useInfiniteScroll({
 });
 
 function applyFilter() {
-  load();
+  if (tab.value === 'collection') {
+    collectionPage.value = 1;
+    loadCollections();
+  } else {
+    load();
+  }
 }
 
 async function scan() {
@@ -439,7 +452,10 @@ watch(
   () => route.query.tab,
   (value) => {
     tab.value = value === 'collection' ? 'collection' : 'series';
-    if (tab.value === 'collection' && !collectionItems.value.length) loadCollections();
+    if (tab.value === 'collection') {
+      if (!collectionItems.value.length) loadCollections();
+      autoSyncCollections();
+    }
   },
 );
 
@@ -455,9 +471,15 @@ function scheduleRefresh() {
 
 onMounted(() => {
   load();
-  if (tab.value === 'collection') loadCollections();
+  if (tab.value === 'collection') {
+    loadCollections();
+    autoSyncCollections();
+  }
   unsubscribe = onServerEvent((type) => {
-    if (type === 'task.updated' || type === 'library.synced') scheduleRefresh();
+    if (type === 'task.updated' || type === 'library.synced') {
+      scheduleRefresh();
+      if (tab.value === 'collection') loadCollections();
+    }
   });
 });
 
@@ -468,6 +490,19 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.tab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.tab-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .type-tabs {
   display: inline-flex;
   padding: 3px;
