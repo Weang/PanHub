@@ -217,11 +217,17 @@ export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex 
       cache.set(cacheKey, share);
     }
 
-    // 分享已失效 / 审核中导致列不出文件：标记不可用，选优时排除，避免选中必然失败的转存。
-    // 但用显式集号（SxxEyy）确认覆盖的候选不受影响——它们的覆盖判断不依赖分享文件列表。
+    // 分享列不出文件时标记不可用；但「标题已明确覆盖」的候选（显式集号 或 季范围覆盖的整季包）
+    // 覆盖判断不依赖分享文件列表，预览失败可能是网络/限流，不能据此判失效。
     const hasExplicitEpisode = item.episodeStart !== null && item.episodeStart !== undefined;
-    if ((!share.files || !share.files.length) && !hasExplicitEpisode) {
+    const hasSeasonRange = item.seasonStart !== null && item.seasonStart !== undefined &&
+      item.seasonEnd !== null && item.seasonEnd !== undefined;
+    if ((!share.files || !share.files.length) && !hasExplicitEpisode && !hasSeasonRange) {
       item.shareUnavailable = true;
+    }
+    // 标题已明确季范围的整季包：即使预览列不出文件，也视为标题确认覆盖（跳过二次预览校验）
+    if (hasSeasonRange && (!share.files || !share.files.length)) {
+      item.titleMatchedPack = true;
     }
 
     const matched = new Map();
@@ -287,12 +293,16 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
       const hasAirDate = Boolean(airDate);
       const hasShareMatches = Array.isArray(item.shareMatchedEpisodes) && item.shareMatchedEpisodes.length > 0;
       const parsedSeason = item.seasonNumber === null || item.seasonNumber === undefined ? null : Number(item.seasonNumber);
-      if (parsedSeason !== null && parsedSeason !== group.seasonNumber) continue;
+      const seasonStart = item.seasonStart === null || item.seasonStart === undefined ? null : Number(item.seasonStart);
+      const seasonEnd = item.seasonEnd === null || item.seasonEnd === undefined ? null : Number(item.seasonEnd);
+      const seasonRangeCovers = seasonStart !== null && seasonEnd !== null &&
+        Number(group.seasonNumber) >= seasonStart && Number(group.seasonNumber) <= seasonEnd;
+      if (parsedSeason !== null && parsedSeason !== group.seasonNumber && !seasonRangeCovers) continue;
       // 没有季标识、标题也没日期/分享内集号时，只在第 1 季放行；更高季无法确认是哪一季，不猜。
-      if (parsedSeason === null && group.seasonNumber > 1 && !hasAirDate && !hasShareMatches) continue;
+      if (parsedSeason === null && !seasonRangeCovers && group.seasonNumber > 1 && !hasAirDate && !hasShareMatches) continue;
 
       const parsed = {
-        seasonNumber: parsedSeason,
+        seasonNumber: seasonRangeCovers ? Number(group.seasonNumber) : parsedSeason,
         episodeStart: item.episodeStart,
         episodeEnd: item.episodeEnd,
         resolution: item.resolution,
@@ -746,7 +756,8 @@ export async function runSupplementOneshot(ctx) {
     const item = selection.best.item;
     if (item.shareUnavailable) continue;
     // 已通过 shareMatchedEpisodes 确认覆盖的，说明预览阶段已成功列出文件，直接采用
-    if (selection.best.matchedFromShare) {
+    // 标题已明确季范围的整季包（titleMatchedPack）同理：覆盖由标题确认，不依赖预览
+    if (selection.best.matchedFromShare || item.titleMatchedPack) {
       verified.push(selection);
       continue;
     }

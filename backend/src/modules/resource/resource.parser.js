@@ -117,6 +117,8 @@ export function parseEpisodeRange(text) {
   const source = String(text || '');
   const result = {
     seasonNumber: null,
+    seasonStart: null,
+    seasonEnd: null,
     episodeStart: null,
     episodeEnd: null,
     isComplete: false,
@@ -134,6 +136,21 @@ export function parseEpisodeRange(text) {
   if (seasonMatch) {
     const value = cnNumber(seasonMatch[1]);
     if (value !== null && value <= 50) result.seasonNumber = value;
+  }
+
+  // 季范围：1-8季 / S01-S08 / 第1-8季 / Season1-4（合集资源常这样写）
+  const seasonRange =
+    source.match(/(?:^|[^a-z0-9])s(\d{1,2})\s*[-~—至到]\s*s?(\d{1,2})(?![0-9])/i) ||
+    source.match(/第\s*(\d{1,2})\s*[-~—至到]\s*(\d{1,2})\s*季/) ||
+    source.match(/(\d{1,2})\s*[-~—至到]\s*(\d{1,2})\s*季/);
+  if (seasonRange) {
+    const a = Number(seasonRange[1]);
+    const b = Number(seasonRange[2]);
+    if (Number.isFinite(a) && Number.isFinite(b) && a <= 50 && b <= 50) {
+      result.seasonStart = Math.min(a, b);
+      result.seasonEnd = Math.max(a, b);
+      result.isSeasonPack = true;
+    }
   }
 
   // SxxExx 形式
@@ -238,6 +255,8 @@ export function parseResourceTitle(title, extra = {}) {
     year,
     airDate,
     seasonNumber: episodes.seasonNumber,
+    seasonStart: episodes.seasonStart,
+    seasonEnd: episodes.seasonEnd,
     episodeStart: episodes.episodeStart,
     episodeEnd: episodes.episodeEnd,
     isSeasonPack: episodes.isSeasonPack,
@@ -260,10 +279,19 @@ export function parseResourceTitle(title, extra = {}) {
  * - 无法解析季集时返回 'unknown'，由上层决定不自动采用
  */
 export function coversEpisode(parsed, { seasonNumber, episodeNumber } = {}) {
-  if (!parsed || parsed.episodeStart === null || parsed.episodeEnd === null) return 'unknown';
-  if (parsed.seasonNumber !== null && seasonNumber !== null && seasonNumber !== undefined) {
-    if (Number(parsed.seasonNumber) !== Number(seasonNumber)) return 'none';
+  if (!parsed) return 'unknown';
+  let seasonOk = true;
+  if (seasonNumber !== null && seasonNumber !== undefined) {
+    const targetSeason = Number(seasonNumber);
+    const hasRange = parsed.seasonStart != null && parsed.seasonEnd != null;
+    seasonOk = hasRange
+      ? targetSeason >= parsed.seasonStart && targetSeason <= parsed.seasonEnd
+      : parsed.seasonNumber == null || Number(parsed.seasonNumber) === targetSeason;
+    if (!seasonOk) return 'none';
   }
+  // 明确的整季合集（季范围覆盖）即使标题没集号，也视为覆盖该季——转存后按文件名/日期匹配具体集
+  if (parsed.isSeasonPack && parsed.episodeStart === null && parsed.episodeEnd === null && seasonOk) return 'covered';
+  if (parsed.episodeStart === null || parsed.episodeEnd === null) return 'unknown';
   const target = Number(episodeNumber);
   if (!Number.isFinite(target)) return 'unknown';
   if (target >= parsed.episodeStart && target <= parsed.episodeEnd) return 'covered';

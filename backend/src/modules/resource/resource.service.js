@@ -120,7 +120,9 @@ export async function searchResources({
       sizeBytes: parsed.sizeBytes,
       resolution: parsed.resolution,
       airDate: parsed.airDate,
-      seasonRange: parsed.seasonNumber !== null ? `S${String(parsed.seasonNumber).padStart(2, '0')}` : null,
+      seasonRange: parsed.seasonStart !== null && parsed.seasonEnd !== null
+        ? `S${String(parsed.seasonStart).padStart(2, '0')}-S${String(parsed.seasonEnd).padStart(2, '0')}`
+        : parsed.seasonNumber !== null ? `S${String(parsed.seasonNumber).padStart(2, '0')}` : null,
       episodeRange:
         parsed.episodeStart !== null
           ? `E${String(parsed.episodeStart).padStart(2, '0')}${
@@ -173,6 +175,8 @@ export async function searchResources({
       source: parsed.source,
       subtitles: parsed.subtitles,
       seasonNumber: parsed.seasonNumber,
+      seasonStart: parsed.seasonStart,
+      seasonEnd: parsed.seasonEnd,
       episodeStart: parsed.episodeStart,
       episodeEnd: parsed.episodeEnd,
       isSeasonPack: parsed.isSeasonPack,
