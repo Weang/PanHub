@@ -418,6 +418,39 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 补集 / 添加入库：侧边展开任务详情 -->
+    <el-drawer v-model="taskDrawerVisible" :title="activeTask?.typeLabel || '任务详情'" size="min(620px, 94vw)">
+      <template v-if="activeTask">
+        <div class="ph-row wrap" style="gap: 8px">
+          <TaskStatusTag :status="activeTask.status" />
+          <span class="ph-muted" style="font-size: 12.5px">{{ activeTask.currentStep || '—' }}</span>
+        </div>
+        <div style="margin: 16px 0 6px">
+          <el-progress
+            :percentage="activeTask.progress || 0"
+            :status="activeTask.status === 'failed' ? 'exception' : activeTask.status === 'completed' ? 'success' : undefined"
+          />
+        </div>
+        <div v-if="activeTask.error" class="error-box">{{ activeTask.error }}</div>
+        <div v-if="activeTask.result?.message" class="ph-muted" style="font-size: 12.5px; margin-top: 8px">
+          {{ activeTask.result.message }}
+        </div>
+        <div class="ph-divider" />
+        <div class="ph-row" style="margin-bottom: 8px">
+          <strong style="font-size: 13px">执行日志</strong>
+          <span class="ph-spacer" />
+          <span class="ph-muted" style="font-size: 12.5px">实时更新</span>
+        </div>
+        <div class="log-box">
+          <div v-if="!taskLogs.length" class="ph-muted" style="font-size: 12px">暂无日志</div>
+          <div v-for="log in taskLogs" :key="log.id" class="log-line" :class="log.level">
+            <span class="log-time">{{ formatLogTime(log.created_at) }}</span>
+            <span class="log-msg">{{ log.message }}</span>
+          </div>
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -427,6 +460,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { ArrowRight, Back, Link, Plus, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
+import TaskStatusTag from '../components/TaskStatusTag.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel } from '../utils/format.js';
 
@@ -452,6 +486,8 @@ const providerMap = ref({});
 const localSettings = ref({ movieDir: '', tvDir: '' });
 const form = reactive({ cloudMode: 'auto', cloudAccountId: null, downloadToLocal: false });
 const activeTask = ref(null);
+const taskLogs = ref([]);
+const taskDrawerVisible = ref(false);
 const subscribing = ref(false);
 const supplementing = ref(false);
 // 补缺失集选择弹窗
@@ -778,8 +814,9 @@ async function confirmSupplement() {
   supplementing.value = true;
   try {
     const result = await api.follow.supplementOneshot({ mediaItemId: Number(mediaItemId), targets });
-    ElMessage.success(result.deduplicated ? '已有补缺任务在执行，可在任务中心查看' : '补缺任务已开始，可在任务中心查看进度');
     supplementDialog.value = false;
+    ElMessage.success(result.deduplicated ? '已有补缺任务在执行' : '补缺任务已开始');
+    if (result.task?.id) startPolling(result.task.id);
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
@@ -855,15 +892,26 @@ async function confirmIngest() {
   }
 }
 
+/** 执行日志时间按本地时区显示 HH:mm:ss（后端存 UTC，直接 slice 会差 8 小时） */
+function formatLogTime(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
 function startPolling(taskId) {
   stopPolling();
+  taskDrawerVisible.value = true;
   const tick = async () => {
     try {
-      activeTask.value = await api.tasks.detail(taskId);
+      const detail = await api.tasks.detail(taskId);
+      activeTask.value = detail.task || detail;
+      taskLogs.value = detail.logs || [];
       if (['completed', 'failed', 'cancelled'].includes(activeTask.value?.status)) {
         stopPolling();
         if (activeTask.value.status === 'completed') {
-          ElMessage.success('添加任务完成，媒体库扫描已通知');
+          ElMessage.success('任务完成，媒体库扫描已通知');
           setTimeout(load, 1500);
           if (pendingFollow.value && isSeries.value) attachFollowWhenReady();
         }
@@ -1777,4 +1825,18 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   font-size: 12px;
 }
+/* 任务详情抽屉 */
+.error-box {
+  margin-top: 12px; padding: 10px 12px; border-radius: 9px;
+  background: var(--ph-danger-soft); color: var(--ph-danger); font-size: 12.5px;
+}
+.log-box {
+  background: var(--ph-panel-2); border: 1px solid var(--ph-border);
+  border-radius: 9px; padding: 10px 12px; max-height: 280px; overflow: auto;
+}
+.log-line { display: flex; gap: 8px; color: var(--ph-text-2); font-size: 12.5px; line-height: 1.7; }
+.log-line.error { color: var(--ph-danger); }
+.log-line.warn { color: var(--ph-warn); }
+.log-time { color: var(--ph-text-3); flex: none; font-family: var(--ph-mono); }
+.log-msg { word-break: break-word; }
 </style>
