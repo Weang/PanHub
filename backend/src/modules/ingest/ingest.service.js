@@ -398,6 +398,25 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
   return { plan, skipped, folder, reason: null };
 }
 
+/**
+ * 整理后清理暂存目录残留：删除本次转存未入库的文件（花絮/重复集/非目标集等）。
+ * 删除走网盘回收站，失败只 warn 不影响整理结果。返回清理条数。
+ */
+export async function cleanupTempLeftovers(adapter, tempFid, ctx) {
+  if (!tempFid) return 0;
+  try {
+    const listing = await adapter.listDir({ pdirFid: tempFid, pageSize: 200 });
+    const leftovers = (listing.items || []).map((item) => item.fid).filter(Boolean);
+    if (!leftovers.length) return 0;
+    await adapter.remove({ fids: leftovers });
+    if (ctx?.log) ctx.log('info', `已清理暂存目录 ${leftovers.length} 个未入库文件`, { tempFid });
+    return leftovers.length;
+  } catch (error) {
+    if (ctx?.log) ctx.log('warn', `清理暂存目录失败：${error.message}`, { tempFid });
+    return 0;
+  }
+}
+
 export async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot, episodes = [], onlyEpisodes = null }) {
   const { plan, skipped, folder, reason } = buildOrganizePlan(files, { title, year, type, episodes, onlyEpisodes });
   if (reason) {
@@ -445,6 +464,10 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
     }
   }
 
+  // 整理后清理暂存目录：删除本次转存残留的所有未入库文件（花絮/重复集/非目标集/失败文件）。
+  // 已成功 moved 的文件已被 move 出暂存目录，这里拿到的都是残留；删除走网盘回收站。
+  const cleanedTemp = moved > 0 ? await cleanupTempLeftovers(adapter, tempFid, ctx) : 0;
+
   return {
     moved,
     skipped: skipped.length + failures.length,
@@ -452,6 +475,7 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
     reason: failures.length ? `${failures.length} 个文件整理失败` : null,
     failures: failures.slice(0, 10),
     tempFid,
+    cleanedTemp,
     plan,
   };
 }
