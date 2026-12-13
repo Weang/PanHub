@@ -767,6 +767,20 @@ export async function runSupplementOneshot(ctx) {
     transferTaskId: transferResult.task?.id || null,
   });
 
+  // 日志中透出本次转存使用的网盘分享链接，便于用户核对来源
+  const shareLinks = chosen.map((selection) => {
+    const item = selection.best.item;
+    return `${item.shareUrl || '无链接'}（${String(item.title || '未命名').slice(0, 40)}）`;
+  });
+  ctx.log('info', `本轮补缺转存链接：${shareLinks.join('；')}`, {
+    runId: run.id,
+    links: chosen.map((selection) => ({
+      title: selection.best.item.title || null,
+      shareUrl: selection.best.item.shareUrl || null,
+      resourceId: selection.best.item.id || null,
+    })),
+  });
+
   let transferSummary = { completed: 0, failed: 0, files: 0 };
   if (transferResult.transfers.length) {
     // 同步执行转存+识别整理（runTransferTask 内部已包含 analyzeAndOrganizeTransfer）
