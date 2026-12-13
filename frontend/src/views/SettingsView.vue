@@ -79,7 +79,6 @@
                 <div class="setting-label">
                   <div>{{ item.label }}</div>
                   <div v-if="item.description" class="ph-muted">{{ item.description }}</div>
-                  <div class="ph-mono" style="font-size: 13px; color: var(--ph-text-3); margin-top: 3px">{{ item.key }}</div>
                 </div>
 
                 <div class="setting-control">
@@ -140,7 +139,6 @@ import {
   Refresh,
   Setting,
   Star,
-  Tickets,
   Timer,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -158,15 +156,11 @@ const initial = reactive({});
 
 const GROUP_META = {
   sync: { label: '同步设置', icon: Refresh, description: '控制媒体库自动同步行为。单个服务器的间隔在服务器编辑中配置。' },
-  task: { label: '任务调度', icon: Tickets, description: '任务队列的并发与历史保留策略。' },
-  log: { label: '日志', icon: Files, description: '容器日志写在数据目录 logs/ 下，按天切分。' },
-  ui: { label: '界面', icon: Setting, description: '默认主题，仅影响未手动切换过的浏览器。' },
   metadata: {
     label: '元数据（TMDB）',
     icon: Collection,
     description: '缺失集检测用 TMDB 的完整剧集与播出日期作为基准。配置后可到「缺失剧集」页扫描。',
   },
-  storage: { label: '存储', icon: Files, description: '挂载服务的地址提示，仅作文档参考，不参与文件读写。' },
   preference: {
     label: '搜寻偏好',
     icon: Star,
@@ -184,8 +178,8 @@ const GROUP_META = {
   },
 };
 
-// 按常用程度排序：元数据 → 搜寻偏好 → 添加入库 → 自动追更 → 同步 → 任务 → 界面 → 存储 → 日志
-const GROUP_ORDER = ['metadata', 'preference', 'ingest', 'follow', 'sync', 'task', 'ui', 'storage', 'log'];
+// 按常用程度排序：元数据 → 搜寻偏好 → 添加入库 → 自动追更 → 同步
+const GROUP_ORDER = ['metadata', 'preference', 'ingest', 'follow', 'sync'];
 
 const groups = computed(() => {
   const map = new Map();
