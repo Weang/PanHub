@@ -12,7 +12,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { readQualityPreference, qualityPreferenceBonus } from '../../utils/qualityPreference.js';
 import { taskQueue } from '../task/task.queue.js';
 import {
-  isVideoFile, isSubtitleFile, parseEpisodeFromFileName, safeName, pad2,
+  isVideoFile, isSubtitleFile, parseEpisodeFromFileName, inferSeasonFromPath, safeName, pad2,
   isNonFeatureVersion, qualityFromFileName,
 } from '../../utils/fileNaming.js';
 import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
@@ -385,7 +385,18 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
         note(file, '跳过', '文件名里解析不到季集号，也没有可匹配的播出日期，规则不猜集号（已交 AI 比对）');
         continue;
       }
-      const seasonNumber = parsed.seasonNumber ?? 1;
+      // 文件名没明示季号（如 001.mp4 / 第5集）时，从上层文件夹名推断季（S01/Season 01/第1季），
+      // 避免多季合集里各季的 001.mp4 都被当成 S01E01 而相互当作重复跳过。
+      let seasonNumber = parsed.seasonNumber;
+      if (seasonNumber == null) {
+        const folderSeason = inferSeasonFromPath(file.path || file.fullPath || '');
+        if (folderSeason != null) {
+          seasonNumber = folderSeason;
+          note(file, '季号推断', `文件名未标季，从上层文件夹判定为第 ${folderSeason} 季`);
+        } else {
+          seasonNumber = 1; // 既无文件名季也无文件夹季，仍按第1季（保持旧行为）
+        }
+      }
       const key = `${seasonNumber}:${parsed.episodeNumber}`;
       // 补缺场景：只把目标缺失集整理进正式目录，已存在的集留在暂存目录（不重复入库）
       if (onlyEpisodes && !onlyEpisodes.has(key)) {

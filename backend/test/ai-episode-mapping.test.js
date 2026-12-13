@@ -104,3 +104,25 @@ test('buildMappingPrompt 一次性包含全部文件与全部季集（不裁剪�
   assert.match(prompt, /S04E30/, '最后一集也在');
   assert.match(prompt, /对照 TMDB/, '要求对照 TMDB 标题识别');
 });
+
+test('inferSeasonFromPath 从上层级文件夹识别季号，忽略纯数字目录', async () => {
+  const { inferSeasonFromPath } = await import('../src/utils/fileNaming.js');
+  assert.equal(inferSeasonFromPath('家有儿女（2005）S01-S04部合集/家有儿女（2005）S02 全100集/001.mp4'), 2);
+  assert.equal(inferSeasonFromPath('剧集/Season 03/ep01.mkv'), 3);
+  assert.equal(inferSeasonFromPath('剧集/第4季/001.mp4'), 4);
+  assert.equal(inferSeasonFromPath('剧集/2026/001.mp4'), null, '纯数字目录不猜季');
+  assert.equal(inferSeasonFromPath('001.mp4'), null, '无目录');
+});
+
+test('buildOrganizePlan 文件名无季时用文件夹季号，避免多季 001.mp4 相互冲突', async () => {
+  const { buildOrganizePlan } = await import('../src/modules/ingest/ingest.service.js');
+  const files = [
+    { name: '001.mp4', fid: 'f1', path: '合集/S01 全100集/001.mp4', sizeBytes: 1e9 },
+    { name: '001.mp4', fid: 'f2', path: '合集/S02 全100集/001.mp4', sizeBytes: 1e9 },
+    { name: '001.mp4', fid: 'f3', path: '合集/S03 全100集/001.mp4', sizeBytes: 1e9 },
+  ];
+  const result = buildOrganizePlan(files, { title: '家有儿女', year: 2005, type: 'series', episodes: [] });
+  assert.equal(result.plan.length, 3, '三季各保留一集，不应被当重复跳过');
+  const seasons = result.plan.map((p) => p.targetDir).sort();
+  assert.deepEqual(seasons, ['家有儿女 (2005)/Season 01', '家有儿女 (2005)/Season 02', '家有儿女 (2005)/Season 03']);
+});

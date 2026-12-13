@@ -85,6 +85,34 @@ export function parseEpisodeFromFileName(name) {
 }
 
 /**
+ * 从文件路径的上层文件夹名推断季号。
+ * 文件名没写 Sxx 时，很多发布会用文件夹分层：家有儿女/S01/001.mp4。
+ * 只认明确的季标记（S01 / Season 01 / 第1季），不认纯数字文件夹（易与年份/集号混淆）。
+ * @returns {number|null}
+ */
+export function inferSeasonFromPath(pathLike) {
+  const raw = String(pathLike || '');
+  if (!raw) return null;
+  // 去掉文件名本身，只看目录部分
+  const slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+  const dirs = slash > 0 ? raw.slice(0, slash) : '';
+  if (!dirs) return null;
+  const segments = dirs.split(/[\\/]+/).filter(Boolean);
+  // 从最靠近文件的目录往外找，命中第一个明确季标记
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const seg = segments[i];
+    let m = seg.match(/\bS(\d{1,2})\b/i);           // S01 / s1
+    if (!m) m = seg.match(/\bSeason\s*(\d{1,2})\b/i); // Season 01
+    if (!m) m = seg.match(/第\s*(\d{1,2})\s*季/);      // 第1季 / 第01季
+    if (m) {
+      const n = Number(m[1]);
+      if (n >= 0 && n <= 99) return n;
+    }
+  }
+  return null;
+}
+
+/**
  * 判断是否「非正片」版本（纯享/花絮/幕后/彩蛋/预告等）。
  * 同一集常同时存在正片与这类衍生版本，整理时应跳过衍生版，只保留一个正片。
  */
