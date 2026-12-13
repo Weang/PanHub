@@ -158,6 +158,52 @@ function cloudAccountIdOrNull(cloudType = 'quark', explicitAccountId = null) {
   return account?.id || null;
 }
 
+/** 生成不与已有名字冲突的名字：movie.mp4 → movie (2).mp4；目录同理 */
+export function uniqueName(name, usedNames) {
+  const original = String(name || '未命名');
+  if (!usedNames.has(original)) {
+    usedNames.add(original);
+    return original;
+  }
+  const dot = original.lastIndexOf('.');
+  // 仅当点号后面像扩展名且不是开头点文件时才拆分
+  const hasExt = dot > 0 && dot < original.length - 1;
+  const stem = hasExt ? original.slice(0, dot) : original;
+  const ext = hasExt ? original.slice(dot) : '';
+  for (let index = 2; index < 10000; index += 1) {
+    const candidate = `${stem} (${index})${ext}`;
+    if (!usedNames.has(candidate)) {
+      usedNames.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `${stem} (${Date.now()})${ext}`;
+  usedNames.add(fallback);
+  return fallback;
+}
+
+/**
+ * 基于 fid 收集本次新落地的顶层条目（含递归子文件）。
+ * 与 collectFilesForNames 不同：不按名字匹配，避免同名条目混淆。
+ */
+async function collectFilesForTopItems(adapter, rootItems, { basePath = '', ctx } = {}) {
+  const prefix = String(basePath || '').replace(/\/+$/, '');
+  const files = [];
+  for (const item of rootItems) {
+    if (ctx) ctx.throwIfCancelled();
+    if (!item.isDir) {
+      files.push({ ...item, path: `${prefix}/${item.name}` });
+      continue;
+    }
+    const children = await adapter.walk({ rootFid: item.fid, maxDepth: 6 });
+    for (const child of children) {
+      if (child.isDir) continue;
+      files.push({ ...child, path: `${prefix}/${item.name}${child.path ? `/${child.path}` : ''}` });
+    }
+  }
+  return files;
+}
+
 /**
  * 收集目标目录下指定顶层名称对应的全部文件（递归）。
  * 只处理本次新转存的顶层条目，避免全盘扫描。
@@ -284,24 +330,11 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
         ctx.log('info', `已定位分享内路径：${transfer.sharePath}`, { name: target.name, isDir: target.isDir });
       }
 
-      // 真实去重：目标目录里已存在同名顶层条目就不重复转存（否则网盘会产生副本）
-      const existingListing = await adapter.listDir({ pdirFid: target.fid, pageSize: 200 });
-      const existingNames = new Set(existingListing.items.map((item) => item.name));
-      const topFiles = shareItems.filter((item) => !existingNames.has(item.name));
-
-      if (!topFiles.length) {
-        summary.skipped += 1;
-        repo.updateTransfer(transferId, {
-          status: 'completed',
-          shareTitle: share.title || shareItems[0]?.name || null,
-          fileCount: 0,
-          totalBytes: 0,
-          finishedAt: new Date().toISOString(),
-          error: '目标目录已存在同名内容，跳过转存',
-        });
-        ctx.log('warn', '目标目录已存在同名内容，跳过转存', { shareId: transfer.shareId });
-        continue;
-      }
+      // 记录转存前已有的条目（fid + 名字），用于事后识别本次新落地的条目并对同名者改名保留
+      const beforeListing = await adapter.listDir({ pdirFid: target.fid, pageSize: 200 });
+      const existingFids = new Set(beforeListing.items.map((item) => item.fid));
+      const usedNames = new Set(beforeListing.items.map((item) => item.name));
+      const topFiles = shareItems;
 
       ctx.update({
         progress: Math.round(baseProgress + span * 0.25),
@@ -337,10 +370,34 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
 
       ctx.update({ progress: Math.round(baseProgress + span * 0.7), step: `[${index + 1}/${transferIds.length}] 读取转存结果` });
 
-      const collected = await collectFilesForNames(adapter, target.fid, topFiles.map((item) => item.name), {
-        basePath: stagingPath,
-        ctx,
-      });
+      // 用 fid 差集找出本次真正新落地的顶层条目（同名条目不会被混淆）
+      const afterListing = await adapter.listDir({ pdirFid: target.fid, pageSize: 200 });
+      const landed = afterListing.items.filter((item) => !existingFids.has(item.fid));
+      const finalItems = [];
+      let renamedCount = 0;
+      for (const item of landed) {
+        let finalItem = item;
+        if (usedNames.has(item.name)) {
+          const newName = uniqueName(item.name, usedNames);
+          try {
+            await adapter.rename({ fid: item.fid, name: newName });
+            finalItem = { ...item, name: newName };
+            renamedCount += 1;
+          } catch (error) {
+            ctx.log('warn', `同名条目重命名失败，保留原名：${item.name}`, { error: error.message });
+          }
+        }
+        finalItems.push(finalItem);
+      }
+      if (renamedCount) ctx.log('info', `同名条目已重命名保留：${renamedCount} 个`);
+
+      // 差集为空时（例如网盘直接覆盖了同名内容），退回按名字收集的路径
+      const collected = landed.length
+        ? await collectFilesForTopItems(adapter, finalItems, { basePath: stagingPath, ctx })
+        : await collectFilesForNames(adapter, target.fid, topFiles.map((item) => item.name), {
+            basePath: stagingPath,
+            ctx,
+          });
 
       const fileRows = collected.map((file) => {
         const parsed = parseEpisodeFromFileName(file.name);
