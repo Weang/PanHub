@@ -20,6 +20,9 @@ import { logSearchResult } from '../../utils/searchLog.js';
 
 const now = () => new Date().toISOString();
 
+// 补缺失败后最多重试 3 轮（每轮换一个未用过的资源）；1 = 首轮，3 = 最后一轮
+const MAX_SUPPLEMENT_ROUNDS = 3;
+
 const RESOLUTIONS = new Set(['2160p', '1080p', '720p']);
 const CODECS = new Set(['H265', 'H264']);
 
@@ -476,6 +479,9 @@ function finishSkipped({ runId, ruleId, reason, message }) {
 
 /** 补集主流程：搜索 → 选优 → 建转存 → 排队确认。由 follow.run / supplement.run 共用。 */
 export async function executeSupplement(ctx, { mediaItemId, rule = null, kind = 'follow', overrides = {} } = {}) {
+  const round = Math.max(1, Number(overrides.round) || 1);
+  const excludeResourceIds = Array.isArray(overrides.excludeResourceIds) ? overrides.excludeResourceIds.map(Number) : [];
+  const excludeShareIds = Array.isArray(overrides.excludeShareIds) ? overrides.excludeShareIds.map(String) : [];
   const id = Number(mediaItemId);
   if (!id) throw Errors.badRequest('任务参数缺少 mediaItemId');
 
@@ -516,6 +522,20 @@ export async function executeSupplement(ctx, { mediaItemId, rule = null, kind = 
   });
   logSearchResult(ctx, search, '追更资源搜索');
   ctx.throwIfCancelled();
+
+  // 重试轮：排除前几轮已用过的资源（按 resource.id 与 shareId 双重排除），确保换资源
+  if (excludeResourceIds.length || excludeShareIds.length) {
+    const before = search.items.length;
+    search.items = search.items.filter(
+      (item) => !excludeResourceIds.includes(Number(item.id)) && !excludeShareIds.includes(String(item.shareId || '')),
+    );
+    ctx.log('info', `第 ${round} 轮：已排除前几轮用过的 ${before - search.items.length} 个资源`, {
+      excludeResourceIds, excludeShareIds,
+    });
+    if (!search.items.length) {
+      return finishSkipped({ ruleId: rule?.id, reason: 'no_new_resource', message: `第 ${round} 轮没有未用过的候选资源` });
+    }
+  }
 
   // 标题看不出集号时，先读分享内文件名（显式集号或播出日期）再判断覆盖
   await attachShareDateInfo(search.items, { mediaItem, episodeIndex, groups });
@@ -596,6 +616,15 @@ export async function executeSupplement(ctx, { mediaItemId, rule = null, kind = 
       maxAttempts: 40,
       autoScan,
       serverIds: serverIdsForMedia(id),
+      round,
+      maxRounds: MAX_SUPPLEMENT_ROUNDS,
+      excludeResourceIds,
+      excludeShareIds,
+      usedResourceIds: chosen.map((selection) => Number(selection.best.item.id)),
+      usedShareIds: chosen.map((selection) => String(selection.best.item.shareId || '')).filter(Boolean),
+      ruleId: rule?.id || null,
+      keyword,
+      kind,
     },
     priority: 6,
     dedupeKey: `follow.confirm:${run.id}`,
@@ -659,6 +688,9 @@ export async function runSupplement(ctx) {
     overrides: {
       targetPath: payload.targetPath || null,
       autoScan: payload.autoScan !== false,
+      round: payload.round || 1,
+      excludeResourceIds: payload.excludeResourceIds || [],
+      excludeShareIds: payload.excludeShareIds || [],
     },
   });
 }
@@ -1039,6 +1071,8 @@ export async function runFollowConfirm(ctx) {
 
     const stat = mediaRepo.recomputeSeriesStats(getDb(), run.mediaItemId);
     const reduced = Number(run.beforeMissing) > stat.missing;
+    const round = Number(payload.round) || 1;
+    const maxRounds = Math.max(1, Number(payload.maxRounds) || MAX_SUPPLEMENT_ROUNDS);
     const message = reduced
       ? `已确认入库：缺失集由 ${run.beforeMissing} 集降至 ${stat.missing} 集`
       : `未确认入库：同步后仍有 ${stat.missing} 集缺失（转存前 ${run.beforeMissing} 集）`;
@@ -1062,7 +1096,40 @@ export async function runFollowConfirm(ctx) {
       beforeMissing: run.beforeMissing,
       afterMissing: stat.missing,
       syncTasks: tasks.map((item) => ({ id: item.id, status: item.status })),
+      round,
+      maxRounds,
     });
+
+    // 反查仍有缺失且未到上限：换一个未用过的资源再搜一轮（固定最多 3 轮）
+    let retryTaskId = null;
+    if (!reduced && round < maxRounds && run.mediaItemId) {
+      const excludeResourceIds = [...new Set([
+        ...(payload.excludeResourceIds || []), ...(payload.usedResourceIds || []),
+      ].map(Number))];
+      const excludeShareIds = [...new Set([
+        ...(payload.excludeShareIds || []), ...(payload.usedShareIds || []),
+      ].map(String))];
+      const { task } = taskQueue.enqueue({
+        type: 'follow.supplement',
+        payload: {
+          mediaItemId: run.mediaItemId,
+          targetPath: payload.targetPath || null,
+          autoScan: payload.autoScan !== false,
+          round: round + 1,
+          maxRounds,
+          excludeResourceIds,
+          excludeShareIds,
+        },
+        priority: 6,
+        availableAt: new Date(Date.now() + 10000).toISOString(),
+        maxAttempts: 1,
+      });
+      retryTaskId = task.id;
+      ctx.log('warn', `第 ${round}/${maxRounds} 轮未减少缺失，已换资源排队第 ${round + 1} 轮补缺`, {
+        runId, nextTaskId: retryTaskId, excludeResourceIds,
+      });
+    }
+
     return {
       confirmed: reduced,
       runId,
@@ -1070,6 +1137,9 @@ export async function runFollowConfirm(ctx) {
       beforeMissing: run.beforeMissing,
       afterMissing: stat.missing,
       message,
+      round,
+      maxRounds,
+      retryTaskId,
     };
   }
 
