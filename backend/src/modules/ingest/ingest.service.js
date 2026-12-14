@@ -432,7 +432,10 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
       // 显式 SxxEyy（inferredSeason=false）与上面日期命中的结果都不受影响，优先级最高。
       const issue = issueIndex ? parseIssueFromFileName(file.name) : null;
       if (issue && parsed.inferredSeason && issueIndex) {
-        const match = matchEpisodeByIssue(issue, issueIndex, { seasonNumber });
+        // 期数跨季时只能使用文件名/路径里真实存在的季号线索。
+        // seasonNumber 后面会为普通无季号集号兼容性默认成 S01，不能把这个默认值
+        // 当成证据，否则无季号的「第N期上/下」会被误配到第一季。
+        const match = matchEpisodeByIssue(issue, issueIndex, { seasonNumber: seasonHint });
         if (match.status === 'matched') {
           parsed = {
             seasonNumber: match.episode.seasonNumber,

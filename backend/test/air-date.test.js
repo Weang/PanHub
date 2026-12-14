@@ -227,6 +227,16 @@ test('整理命名：无日期的「第N期上/下」靠路径季号+TMDB集名�
   assert.match(issueDecision.detail, /第6期上.*S04E11/);
 });
 
+test('整理命名：无真实季号线索的期数跨季歧义时跳过，不把默认 S01 当作季号', () => {
+  const result = buildOrganizePlan(
+    [{ name: '第6期上：跨季同名期.mkv', path: '/tmp/X综艺/第6期上.mkv', sizeBytes: 100 }],
+    { title: '现在就出发', year: 2023, type: 'series', episodes: ISSUE_EPISODES },
+  );
+  assert.equal(result.plan.length, 0);
+  assert.deepEqual(result.skipped.map((file) => file.name), ['第6期上：跨季同名期.mkv']);
+  assert.match(result.decisions[0].detail, /不唯一/);
+});
+
 test('整理命名：显式 SxxEyy 与日期命中不会被期数映射覆盖', () => {
   const files = [
     { name: '第6期上 S04E99 明确集号.mkv', path: '/tmp/X综艺 第4季/a.mkv', sizeBytes: 100 },
