@@ -27,28 +27,18 @@
             {{ tab.label }}
           </button>
         </div>
+        <el-select
+          :model-value="type"
+          placeholder="全部类型"
+          clearable
+          class="type-select"
+          @update:model-value="switchType"
+        >
+          <el-option label="全部类型" value="" />
+          <el-option v-for="item in types" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
         <div class="ph-spacer" />
         <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
-      </div>
-      <div class="type-tabs">
-        <button
-          type="button"
-          class="status-tab"
-          :class="{ 'is-active': type === '' }"
-          @click="switchType('')"
-        >
-          全部类型
-        </button>
-        <button
-          v-for="item in types"
-          :key="item.value"
-          type="button"
-          class="status-tab"
-          :class="{ 'is-active': type === item.value }"
-          @click="switchType(item.value)"
-        >
-          {{ item.label }}
-        </button>
       </div>
     </div>
 
@@ -370,18 +360,9 @@ onBeforeUnmount(() => {
   gap: 10px;
   flex-wrap: wrap;
 }
-.type-tabs {
-  display: flex;
-  gap: 2px;
-  margin-top: 10px;
-  padding-bottom: 4px;
-  overflow-x: auto;
-  white-space: nowrap;
-  border-top: 1px solid var(--ph-border);
-  padding-top: 10px;
-}
-.type-tabs .status-tab {
-  flex: 0 0 auto;
+.type-select {
+  width: 150px;
+  flex: none;
 }
 .status-tabs {
   display: inline-flex;
