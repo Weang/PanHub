@@ -21,16 +21,20 @@
         :icon="Film"
         :loading="loading"
         format
-      />
+      >
+        <template #delta>已同步</template>
+      </StatCard>
       <StatCard
         label="电视剧"
         :value="data.media.series"
-        :foot="`${data.media.seasons} 季 · ${data.media.episodes} 集`"
+        :foot="`${data.media.episodes} 集`"
         :icon="VideoCamera"
         tone="success"
         :loading="loading"
         format
-      />
+      >
+        <template #delta>{{ data.media.seasons }} 季</template>
+      </StatCard>
       <StatCard
         label="正在追更"
         :value="followCount"
@@ -38,7 +42,9 @@
         :icon="Refresh"
         tone="accent"
         :loading="loading"
-      />
+      >
+        <template v-if="data.follow.active?.length" #delta>{{ data.follow.active.length }} 进行中</template>
+      </StatCard>
       <StatCard
         label="缺失剧集"
         :value="missingValue"
@@ -46,10 +52,13 @@
         :icon="Warning"
         :tone="data.missing.total ? 'danger' : 'muted'"
         :loading="loading"
-      />
+      >
+        <template v-if="data.missing.seriesWithMissing" #delta>{{ data.missing.seriesWithMissing }} 部剧</template>
+      </StatCard>
     </div>
 
-    <section class="ph-card" style="margin-top: 18px">
+    <div class="dash-row">
+    <section class="ph-card">
       <div class="ph-card-head">
         <span class="ph-card-title">
           <el-icon><Cloudy /></el-icon>
@@ -114,6 +123,37 @@
       </div>
     </section>
 
+    <section class="ph-card">
+      <div class="ph-card-head">
+        <span class="ph-card-title">存储概览</span>
+        <router-link to="/cloud" class="ph-chip" style="color: var(--ph-accent)">详情</router-link>
+      </div>
+      <div class="ph-card-body">
+        <div class="storage-ring-row">
+          <svg class="storage-ring" viewBox="0 0 86 86" aria-hidden="true">
+            <circle cx="43" cy="43" r="34" fill="none" :stroke="'var(--ph-panel-3)'" stroke-width="9" />
+            <circle
+              cx="43" cy="43" r="34" fill="none" :stroke="'var(--ph-accent)'" stroke-width="9"
+              stroke-linecap="round" :stroke-dasharray="RING_CIRC" :stroke-dashoffset="ringOffset"
+              transform="rotate(-90 43 43)"
+            />
+            <text x="43" y="48" text-anchor="middle" font-size="16" font-weight="700" :fill="'var(--ph-text)'">{{ storagePercent }}%</text>
+          </svg>
+          <div class="storage-ring-info">
+            <b>共 {{ formatBytes(storageTotal) }}</b>
+            <span>已用 {{ formatBytes(storageUsed) }}</span>
+            <span>{{ data.cloudAccounts.length }} 个账号合计</span>
+          </div>
+        </div>
+        <div class="storage-meta">
+          <div class="meta-line"><span>电影条目</span><b>{{ data.media.movies }}</b></div>
+          <div class="meta-line"><span>电视剧 / 集</span><b>{{ data.media.series }} / {{ data.media.episodes }}</b></div>
+          <div class="meta-line"><span>缺失待补全</span><b :style="data.missing.total ? 'color: var(--ph-danger)' : ''">{{ missingValue }}</b></div>
+        </div>
+      </div>
+    </section>
+    </div>
+
     <section class="ph-card" style="margin-top: 18px">
       <div class="ph-card-head">
         <span class="ph-card-title">
@@ -129,14 +169,14 @@
       </div>
       <div class="ph-card-body">
         <div v-if="loading" class="ph-muted">加载中…</div>
-        <div v-else-if="data.follow.watching.length" class="watch-grid">
+        <div v-else-if="data.follow.watching.length" class="watch-list">
           <div
             v-for="item in data.follow.watching"
             :key="item.rule_id"
-            class="watch-card"
+            class="watch-row"
             @click="$router.push(`/media/${item.media_item_id}`)"
           >
-            <div class="watch-poster">
+            <div class="watch-thumb">
               <img
                 v-if="item.poster_url"
                 :src="item.poster_url"
@@ -144,27 +184,23 @@
                 loading="lazy"
                 @error="$event.target.style.display = 'none'"
               />
-              <div v-else class="watch-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
-              <span v-if="!item.enabled" class="watch-badge paused">已暂停</span>
-              <span v-else-if="item.missing_episode_count" class="watch-badge missing">缺 {{ item.missing_episode_count }} 集</span>
-              <span v-else-if="isOngoingItem(item)" class="watch-badge watching">追更中</span>
-              <span v-else class="watch-badge done">已完整</span>
-              <div class="watch-overlay">
-                <div class="watch-title" :title="item.title">{{ item.title }}</div>
-                <div class="watch-sub">
-                  {{ item.year || '年份未知' }} · {{ item.available_aired_episode_count || 0 }}/{{ item.aired_episode_count || 0 }} 集
-                </div>
-                <div class="watch-progress">
-                  <div class="watch-progress-fill" :style="{ width: `${completenessOf(item)}%` }" />
-                </div>
-                <div class="watch-foot">
-                  <span>{{ item.last_run_at ? fromNow(item.last_run_at) : '尚未运行' }}</span>
-                  <span v-if="item.last_status" class="ph-chip" :class="statusTone(item.last_status)">
-                    {{ statusLabel(item.last_status) }}
-                  </span>
-                </div>
-              </div>
+              <div v-else class="watch-thumb-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
             </div>
+            <div class="watch-row-info">
+              <div class="watch-row-title" :title="item.title">{{ item.title }}</div>
+              <div class="watch-row-sub">
+                已入库 {{ item.available_aired_episode_count || 0 }} / {{ item.aired_episode_count || 0 }} 集
+                · 上次检查 {{ item.last_run_at ? fromNow(item.last_run_at) : '尚未运行' }}
+              </div>
+              <div class="watch-row-progress"><i :style="{ width: `${completenessOf(item)}%` }" /></div>
+            </div>
+            <span v-if="!item.enabled" class="watch-state paused">已暂停</span>
+            <span v-else-if="item.missing_episode_count" class="watch-state danger">缺 {{ item.missing_episode_count }} 集</span>
+            <span v-else-if="item.last_status" class="watch-state" :class="statusTone(item.last_status)">
+              {{ statusLabel(item.last_status) }}
+            </span>
+            <span v-else-if="isOngoingItem(item)" class="watch-state accent">追更中</span>
+            <span v-else class="watch-state success">已完整</span>
           </div>
         </div>
         <EmptyState
@@ -242,6 +278,23 @@ const followFoot = computed(() => {
 });
 
 const missingValue = computed(() => (data.missing.available ? data.missing.total : '—'));
+
+// 存储概览：按账号真实配额求和，不使用虚构数据
+const RING_RADIUS = 34;
+const RING_CIRC = (2 * Math.PI * RING_RADIUS).toFixed(1);
+const storageUsed = computed(() =>
+  data.cloudAccounts.reduce((sum, item) => sum + (Number(item.quotaUsed) || 0), 0)
+);
+const storageTotal = computed(() =>
+  data.cloudAccounts.reduce((sum, item) => sum + (Number(item.quotaTotal) || 0), 0)
+);
+const storagePercent = computed(() => {
+  if (!storageTotal.value) return 0;
+  return Math.min(100, Math.round((storageUsed.value / storageTotal.value) * 100));
+});
+const ringOffset = computed(() =>
+  (RING_CIRC * (1 - storagePercent.value / 100)).toFixed(1)
+);
 
 const missingFoot = computed(() => {
   if (!data.missing.available) return '需要配置 TMDB 才能检测';
@@ -362,122 +415,112 @@ onBeforeUnmount(() => {
   gap: 14px;
   align-items: stretch;
 }
-.watch-grid {
+.watch-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
-.watch-card {
-  position: relative;
-  aspect-ratio: 2 / 3;
+.watch-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
   border: 1px solid var(--ph-border);
   border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.watch-row:hover {
+  border-color: var(--ph-accent);
+  background: var(--ph-panel-2);
+}
+.watch-thumb {
+  width: 46px;
+  height: 64px;
+  flex: none;
+  border-radius: 7px;
   overflow: hidden;
   background: var(--ph-panel-3);
-  cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
-.watch-card:hover {
-  border-color: var(--ph-accent);
-  transform: translateY(-2px);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
-}
-.watch-poster {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-}
-.watch-poster img {
+.watch-thumb img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
-.watch-poster-fallback {
-  position: absolute;
-  inset: 0;
+.watch-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ph-text-2);
+}
+.watch-row-info {
+  flex: 1;
+  min-width: 0;
+}
+.watch-row-title {
+  font-size: 13px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.watch-row-sub {
+  font-size: 11px;
+  color: var(--ph-text-3);
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.watch-row-progress {
+  height: 5px;
+  border-radius: 99px;
+  background: var(--ph-panel-3);
+  overflow: hidden;
+  margin-top: 8px;
+  max-width: 300px;
+}
+.watch-row-progress i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--ph-accent);
+}
+.watch-state {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 650;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: var(--ph-panel-3);
+  color: var(--ph-text-2);
+  white-space: nowrap;
+}
+.watch-state.success { background: var(--ph-success-soft); color: var(--ph-success); }
+.watch-state.accent { background: var(--ph-accent-soft); color: var(--ph-accent); }
+.watch-state.danger { background: var(--ph-danger-soft); color: var(--ph-danger); }
+.watch-state.warn { background: var(--ph-warn-soft); color: var(--ph-warn); }
+.watch-state.paused { background: var(--ph-panel-3); color: var(--ph-text-3); }
+
+.storage-ring-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  font-size: 28px;
-  font-weight: 700;
-  color: var(--ph-text-3);
-  background: var(--ph-panel-3);
+  gap: 18px;
+  padding: 8px 20px 4px;
 }
-.watch-badge {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  font-size: 11px;
-  text-align: center;
-  border-radius: 5px;
-  padding: 2px 7px;
-  color: #fff;
-  background: var(--ph-danger);
-  z-index: 2;
-}
-.watch-badge.done {
-  background: var(--ph-success, #2e7d32);
-}
-.watch-badge.watching {
-  background: var(--ph-accent, #3d6bff);
-}
-.watch-badge.paused {
-  background: var(--ph-text-3);
-}
-.watch-overlay {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 1;
-  padding: 26px 9px 9px;
+.storage-ring { width: 86px; height: 86px; flex: none; }
+.storage-ring-info {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.6) 45%, transparent 100%);
-  color: #fff;
-}
-.watch-title {
-  font-size: 13px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
-}
-.watch-sub {
   font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.8);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--ph-text-2);
+  line-height: 1.7;
 }
-.watch-progress {
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.3);
-  overflow: hidden;
-  margin-top: 2px;
-}
-.watch-progress-fill {
-  height: 100%;
-  background: var(--ph-accent);
-  border-radius: 2px;
-}
-.watch-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.75);
-}
-.watch-foot .ph-chip {
-  height: 16px;
-  font-size: 11px;
-  padding: 0 5px;
-}
+.storage-ring-info b { font-size: 15px; color: var(--ph-text); }
+.storage-meta { padding: 6px 20px 14px; }
 .meta-line {
   display: flex;
   justify-content: space-between;

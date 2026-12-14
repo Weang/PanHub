@@ -1,13 +1,16 @@
 <template>
-  <div class="ph-card stat-card">
-    <div class="stat-label">
-      <el-icon v-if="icon" :style="{ color: toneColor }"><component :is="icon" /></el-icon>
-      <span>{{ label }}</span>
+  <div class="ph-card stat-card" :class="`tone-${tone}`">
+    <div class="stat-top">
+      <span class="stat-icon" :style="{ color: toneColor, background: toneBg }">
+        <el-icon v-if="icon"><component :is="icon" /></el-icon>
+      </span>
+      <span v-if="$slots.delta" class="stat-delta"><slot name="delta" /></span>
     </div>
     <div class="stat-value">
       <template v-if="loading"><span class="ph-muted">—</span></template>
       <template v-else>{{ displayValue }}<small v-if="suffix">{{ suffix }}</small></template>
     </div>
+    <div class="stat-label-row">{{ label }}</div>
     <div class="stat-foot">
       <slot name="foot">{{ foot }}</slot>
     </div>
@@ -28,16 +31,15 @@ const props = defineProps({
   format: { type: Boolean, default: false },
 });
 
-const toneColor = computed(() => {
-  const map = {
-    accent: 'var(--ph-accent)',
-    success: 'var(--ph-success)',
-    warn: 'var(--ph-warn)',
-    danger: 'var(--ph-danger)',
-    muted: 'var(--ph-text-3)',
-  };
-  return map[props.tone] || map.accent;
-});
+const TONES = {
+  accent: { color: 'var(--ph-accent)', bg: 'var(--ph-accent-soft)' },
+  success: { color: 'var(--ph-success)', bg: 'var(--ph-success-soft)' },
+  warn: { color: 'var(--ph-warn)', bg: 'var(--ph-warn-soft)' },
+  danger: { color: 'var(--ph-danger)', bg: 'var(--ph-danger-soft)' },
+  muted: { color: 'var(--ph-text-3)', bg: 'var(--ph-panel-3)' },
+};
+const toneColor = computed(() => (TONES[props.tone] || TONES.accent).color);
+const toneBg = computed(() => (TONES[props.tone] || TONES.accent).bg);
 
 const displayValue = computed(() => {
   const value = props.value;
