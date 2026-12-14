@@ -1,13 +1,10 @@
 <template>
-  <div>
+  <div class="settings-page">
     <PageHeader title="系统设置" description="所有配置集中展示，修改后统一保存；配置会持久化到数据库，容器重建不会丢失。">
       <template #actions>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon>
           <span>重新加载</span>
-        </el-button>
-        <el-button type="primary" :disabled="!dirtyKeys.length" :loading="saving" @click="save">
-          保存修改<template v-if="dirtyKeys.length">（{{ dirtyKeys.length }}）</template>
         </el-button>
       </template>
     </PageHeader>
@@ -114,6 +111,18 @@
         </section>
       </div>
     </template>
+
+    <div class="settings-savebar">
+      <div class="settings-savebar-inner">
+        <span class="savebar-hint">
+          <template v-if="dirtyKeys.length">有 {{ dirtyKeys.length }} 项修改尚未保存</template>
+          <template v-else>所有修改均已保存</template>
+        </span>
+        <el-button type="primary" :disabled="!dirtyKeys.length" :loading="saving" @click="save">
+          保存修改<template v-if="dirtyKeys.length">（{{ dirtyKeys.length }}）</template>
+        </el-button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -275,6 +284,34 @@ onMounted(load);
 </script>
 
 <style scoped>
+.settings-page { padding-bottom: 64px; }
+.settings-savebar {
+  position: fixed;
+  left: var(--ph-sidebar-width);
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  border-top: 1px solid var(--ph-border);
+  background: color-mix(in srgb, var(--ph-panel) 88%, transparent);
+  backdrop-filter: saturate(180%) blur(12px);
+}
+.settings-savebar-inner {
+  max-width: 1520px;
+  margin: 0 auto;
+  padding: 11px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+}
+.savebar-hint {
+  font-size: 12.5px;
+  color: var(--ph-text-3);
+}
+@media (max-width: 900px) {
+  .settings-savebar { left: 0; }
+  .settings-savebar-inner { padding: 10px 14px; }
+}
 .settings-stack { display: flex; flex-direction: column; }
 .dir-control { display: flex; gap: 8px; width: 100%; }
 .dir-control .el-input { flex: 1; min-width: 0; }
