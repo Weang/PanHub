@@ -3,6 +3,7 @@ import { MediaServerAdapter } from '../base/MediaServerAdapter.js';
 import { request, requestStream } from '../http.js';
 import { Errors } from '../../utils/errors.js';
 import { buildMatchKey } from '../normalize.js';
+import { qualityFromFileName } from '../../utils/fileNaming.js';
 import { FnosJellyfinPaths } from './FnosJellyfinPaths.js';
 
 /**
@@ -97,19 +98,27 @@ export function extractMediaFile(raw = {}) {
     if (/1080p|1080i|fhd/.test(text)) { resolution = resolution || '1080p'; }
     if (/720p|720i/.test(text)) { resolution = resolution || '720p'; }
   }
-  const fileName = String(raw.file_name || '').trim() || null;
+  const path = raw.path || raw.file_path || null;
+  // 飞牛 TrimMedia 的 file_name 多为空，但 Jellyfin 8005 补的 path 里有真实文件名；
+  // 从路径 basename 取文件名，再按文件名推断分辨率/编码（仅在接口未返回这些字段时兜底，不覆盖真实数据）。
+  const fileName = String(raw.file_name || '').trim()
+    || (path ? String(path).split(/[\\/]/).pop() : null)
+    || null;
   const container = fileName && /\.[a-z0-9]+$/i.test(fileName)
     ? fileName.slice(fileName.lastIndexOf('.') + 1).toLowerCase()
     : null;
+  const guessed = fileName ? qualityFromFileName(fileName) : null;
+  const audioCodec = stream.audio_type && String(stream.audio_type) !== 'null' ? String(stream.audio_type) : null;
+  const videoCodec = raw.video_codec || raw.videoCodec || guessed?.codec || null;
   return {
-    path: raw.path || raw.file_path || fileName,
+    path: path || fileName,
     sizeBytes: toNumber(raw.size ?? raw.size_bytes),
     container,
-    videoCodec: null,
-    audioCodec: stream.audio_type && String(stream.audio_type) !== 'null' ? String(stream.audio_type) : null,
+    videoCodec,
+    audioCodec,
     width: null,
     height: null,
-    resolution,
+    resolution: resolution || guessed?.resolution || null,
     addedAt: raw.ts ? new Date(Number(raw.ts) * 1000).toISOString() : null,
   };
 }

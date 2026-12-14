@@ -123,9 +123,38 @@ export class FnosJellyfinPaths {
             if (key && !this.moviePaths.has(key)) this.moviePaths.set(key, path);
           }
         }
+        // 剧集库：Recursive + IncludeItemTypes=Episode 一次批量拿全部集（实测 7957 集），
+        // 路径在 MediaSources[0].Path（顶层 Path 为空）。按 SeriesName/集名 + S/E 建索引。
+        try {
+          const epFields = 'Fields=MediaSources,ParentIndexNumber,IndexNumber,SeriesName';
+          let start = 0;
+          let total = 0;
+          do {
+            const eps = await this._pacedRequest(
+              `/Users/${uid}/Items?ParentId=${lib.Id}&IncludeItemTypes=Episode&Recursive=true&Limit=2000&StartIndex=${start}&${epFields}`,
+              { token },
+            );
+            total = Number(eps.TotalRecordCount) || 0;
+            for (const ep of (eps.Items || [])) {
+              const path = ep.Path || ep.MediaSources?.[0]?.Path || null;
+              if (!path) continue;
+              const sv = ep.ParentIndexNumber;
+              const ev = ep.IndexNumber;
+              if (sv == null || ev == null) continue;
+              const seriesKey = `${normalizeTitle(ep.SeriesName)}|${sv}|${ev}`;
+              const nameKey = `${normalizeTitle(ep.Name)}|${sv}|${ev}`;
+              if (ep.SeriesName && !this.episodePaths.has(seriesKey)) this.episodePaths.set(seriesKey, path);
+              if (nameKey && !this.episodePaths.has(nameKey)) this.episodePaths.set(nameKey, path);
+            }
+            start += (eps.Items || []).length;
+            if (!(eps.Items || []).length) break;
+          } while (start < total && start < 10000);
+        } catch (error) {
+          this.logger.debug('飞牛 Jellyfin 剧集批量读取失败', { library: lib.Name, message: error.message });
+        }
       }
       this.logger.info('飞牛 Jellyfin 路径索引已加载', {
-        movies: this.moviePaths.size, base: this.base,
+        movies: this.moviePaths.size, episodes: this.episodePaths.size, base: this.base,
       });
     } catch (error) {
       this.logger.warn('飞牛 Jellyfin 路径索引加载失败（不影响正常同步）', { message: error.message });

@@ -341,11 +341,12 @@
           没有任何媒体服务器入库这一集。
         </div>
         <div v-for="file in activeEpisode.availability" :key="`${file.serverId}-${file.externalItemId}`" class="file-item">
-          <div class="ph-row" style="gap: 8px">
+          <div class="ph-row wrap" style="gap: 8px">
             <span class="ph-chip accent">{{ file.serverName }}</span>
-            <span class="ph-chip">{{ file.resolution || '分辨率未知' }}</span>
-            <span class="ph-chip">{{ file.videoCodec || '编码未知' }}</span>
-            <span class="ph-chip">{{ formatBytes(file.sizeBytes) }}</span>
+            <span v-if="file.resolution" class="ph-chip">{{ file.resolution }}</span>
+            <span v-if="file.videoCodec" class="ph-chip">{{ file.videoCodec }}</span>
+            <span v-if="file.audioCodec" class="ph-chip">{{ file.audioCodec }}</span>
+            <span v-if="file.sizeBytes" class="ph-chip">{{ formatBytes(file.sizeBytes) }}</span>
           </div>
           <div class="ph-mono" style="margin-top: 6px; font-size: 12.5px; color: var(--ph-text-3); word-break: break-all">
             {{ file.path || '服务器未返回路径' }}

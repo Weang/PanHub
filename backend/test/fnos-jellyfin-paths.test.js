@@ -26,3 +26,15 @@ test('飞牛 Jellyfin 路径解析器：无凭据时 ensureLoaded 不发起请�
   assert.equal(r.moviePaths.size, 0);
   assert.equal(r.episodePaths.size, 0);
 });
+
+test('extractMediaFile 从路径文件名兜底推断分辨率/编码/容器', async () => {
+  const { extractMediaFile } = await import('../src/adapters/fnos/FnosAdapter.js');
+  const f = extractMediaFile({ path: '/vol02/影音库/电影/片.2160p.UHD.x265.HDR.mkv' });
+  assert.equal(f.resolution, '2160p');
+  assert.equal(f.videoCodec, 'H265');
+  assert.equal(f.container, 'mkv');
+  assert.equal(f.sizeBytes, null, '飞牛不返回大小，保持 null');
+  const plain = extractMediaFile({ path: '/vol02/剧集/S01E01.mkv' });
+  assert.equal(plain.videoCodec, null, '文件名无编码信息不猜');
+  assert.equal(plain.resolution, null);
+});
