@@ -1032,6 +1032,11 @@ function stopFollowPolling() {
   }
 }
 
+/** 默认选中的季：跳过特别篇（season 0），避免开关未打开却默认显示特别篇集 */
+function firstRegularSeason(seasonList = []) {
+  return seasonList.find((season) => Number(season.seasonNumber) !== 0) || null;
+}
+
 async function loadEpisodes(seasonNumber) {
   if (seasonNumber === null || seasonNumber === undefined) return;
   episodesLoading.value = true;
@@ -1106,9 +1111,10 @@ async function load() {
         // 本地已有条目：复用影视库详情数据（含 fileGroups 播放链接、真实季与集），与本地详情完全一致
         const localDetail = await api.media.detail(info.local.mediaItemId);
         detail.value = localDetail;
-        if (localDetail.item.type === 'series' && localDetail.seasons.length) {
-          selectedSeason.value = localDetail.seasons[0].seasonNumber;
-          loadEpisodes(localDetail.seasons[0].seasonNumber);
+        const firstSeason = firstRegularSeason(localDetail.seasons);
+        if (localDetail.item.type === 'series' && firstSeason) {
+          selectedSeason.value = firstSeason.seasonNumber;
+          loadEpisodes(firstSeason.seasonNumber);
         }
       } else {
         // 本地无条目：用 TMDB 季概览构造与本地同构的 seasons（无本地文件）
@@ -1129,17 +1135,19 @@ async function load() {
           overview: info.overview || full?.overview,
           ingestPending: info.ingestPending || null,
         };
-        if (seasons.length) {
-          selectedSeason.value = seasons[0].seasonNumber;
-          loadEpisodes(seasons[0].seasonNumber);
+        const firstSeason = firstRegularSeason(seasons);
+        if (firstSeason) {
+          selectedSeason.value = firstSeason.seasonNumber;
+          loadEpisodes(firstSeason.seasonNumber);
         }
       }
     } else {
       const result = await api.media.detail(route.params.id);
       detail.value = result;
-      if (result.item.type === 'series' && result.seasons.length) {
-        selectedSeason.value = result.seasons[0].seasonNumber;
-        loadEpisodes(result.seasons[0].seasonNumber);
+      const firstSeason = firstRegularSeason(result.seasons);
+      if (result.item.type === 'series' && firstSeason) {
+        selectedSeason.value = firstSeason.seasonNumber;
+        loadEpisodes(firstSeason.seasonNumber);
       }
       // TMDB 详情是增强信息，失败不影响本地数据展示
       if (result.item.tmdbId) {
