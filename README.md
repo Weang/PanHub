@@ -279,7 +279,7 @@ cd backend && npm test
 - `test/cloud-adapters.test.js`：网盘适配器协议（mock fetch，不联网）。验证 UC 复用夸克协议但用 UC 域名/query、115 字段映射、123 的 Bearer + CRC32 签名、光鸭 Did 头、天翼 18 位整数 id 保真与 sessionKey 位置。
 - `test/v050-additions.test.js`：在线影音库分类与新增能力。校验风格/地区/年代/排序确实落到 TMDB `/discover` 请求参数（而非前端假筛选）、剧集用 `first_air_date`、近期热度走 `/trending`、本地条目 `local` 标记；复现「普通元数据扫描跳过已同步存量电影不回填合集」并验证 `collection.sync` 补齐；验证临时 Cookie 连接/下钻目录/新建文件夹（重名复用、拒绝斜杠）且凭据不落库。
 
-当前结果：**124 passed / 0 failed**。
+当前结果：**223 passed / 0 failed**。
 
 ### 7.2 手工联调（推荐用假服务器先跑通链路）
 

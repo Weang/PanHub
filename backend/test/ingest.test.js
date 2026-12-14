@@ -257,3 +257,51 @@ test('getIngestPending：入库整理出文件但媒体库未同步时返回待�
   repo.updateRun(run2.id, { status: 'skipped', movedFiles: 0 });
   assert.equal(getIngestPending('998876', 'movie', 0), null);
 });
+
+/* ---------------- 季号推断 / 整理命名规则（从 ai-episode-mapping.test.js 迁入） ---------------- */
+
+test('inferSeasonFromPath 从上层级文件夹识别季号，忽略纯数字目录', async () => {
+  const { inferSeasonFromPath } = await import('../src/utils/fileNaming.js');
+  assert.equal(inferSeasonFromPath('家有儿女（2005）S01-S04部合集/家有儿女（2005）S02 全100集/001.mp4'), 2);
+  assert.equal(inferSeasonFromPath('剧集/Season 03/ep01.mkv'), 3);
+  assert.equal(inferSeasonFromPath('剧集/第4季/001.mp4'), 4);
+  assert.equal(inferSeasonFromPath('剧集/2026/001.mp4'), null, '纯数字目录不猜季');
+  assert.equal(inferSeasonFromPath('001.mp4'), null, '无目录');
+});
+
+test('inferSeasonFromPath 认中文数字季与「小数字+年份」，不误伤纯年份/集数/分辨率', async () => {
+  const { inferSeasonFromPath } = await import('../src/utils/fileNaming.js');
+  assert.equal(inferSeasonFromPath('现在就出发 第3季（2025）/x.mkv'), 3);
+  assert.equal(inferSeasonFromPath('现在就出发.S03（2025）/x.mkv'), 3);
+  assert.equal(inferSeasonFromPath('现在就出发第三季（2025）/x.mkv'), 3, '中文数字季');
+  assert.equal(inferSeasonFromPath('现在就出发第十二季（2025）/x.mkv'), 12);
+  assert.equal(inferSeasonFromPath('现在就出发.3（2025）/x.mkv'), 3);
+  assert.equal(inferSeasonFromPath('综艺 2 (2024)/x.mkv'), 2);
+  assert.equal(inferSeasonFromPath('现在就出发 (2025)/x.mkv'), null);
+  assert.equal(inferSeasonFromPath('现在就出发 2025/x.mkv'), null);
+  assert.equal(inferSeasonFromPath('某剧 2025 第3集/x.mkv'), null);
+  assert.equal(inferSeasonFromPath('某剧.1080p.2025/x.mkv'), null);
+  assert.equal(inferSeasonFromPath('剧集/2026/ep01.mkv'), null);
+});
+
+test('buildOrganizePlan 文件名无季时用文件夹季号，避免多季 001.mp4 相互冲突', async () => {
+  const { buildOrganizePlan } = await import('../src/modules/ingest/ingest.service.js');
+  const files = [
+    { name: '001.mp4', fid: 'f1', path: '合集/S01 全100集/001.mp4', sizeBytes: 1e9 },
+    { name: '001.mp4', fid: 'f2', path: '合集/S02 全100集/001.mp4', sizeBytes: 1e9 },
+    { name: '001.mp4', fid: 'f3', path: '合集/S03 全100集/001.mp4', sizeBytes: 1e9 },
+  ];
+  const result = buildOrganizePlan(files, { title: '家有儿女', year: 2005, type: 'series', episodes: [] });
+  assert.equal(result.plan.length, 3, '三季各保留一集，不应被当重复跳过');
+  const seasons = result.plan.map((p) => p.targetDir).sort();
+  assert.deepEqual(seasons, ['家有儿女 (2005)/Season 01', '家有儿女 (2005)/Season 02', '家有儿女 (2005)/Season 03']);
+});
+
+test('isNameTaken 判断目标目录同名（大小写不敏感，列举失败时不跳过）', async () => {
+  const { isNameTaken } = await import('../src/modules/ingest/ingest.service.js');
+  const names = new Set(['家有儿女 - s01e01.mkv', 'poster.jpg']);
+  assert.equal(isNameTaken(names, '家有儿女 - S01E01.mkv'), true, '大小写不敏感命中');
+  assert.equal(isNameTaken(names, '家有儿女 - S01E02.mkv'), false);
+  assert.equal(isNameTaken(new Set(['__LIST_FAILED__']), 'x.mkv'), false, '列举失败不做同名跳过');
+  assert.equal(isNameTaken(null, 'x.mkv'), false);
+});

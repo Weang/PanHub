@@ -176,15 +176,10 @@ const GROUP_META = {
     icon: Download,
     description: '从 TMDB 条目一键添加：搜索 → 自动选优 → 转存 → 识别重命名 → 移动到正式目录或下载到本地。',
   },
-  ai: {
-    label: 'AI 识别兜底',
-    icon: Setting,
-    description: '仅当规则无法识别文件季集时启用：把文件列表与 TMDB 季集交给 AI 比对，给出文件→季集映射。任何 OpenAI 兼容服务均可，默认填的是 Kilo 公共免费池。开启后文件名会发送给模型服务商，请留意隐私。',
-  },
 };
 
-// 按常用程度排序：元数据 → 搜寻偏好 → 添加入库 → 自动追更 → 同步 → AI
-const GROUP_ORDER = ['metadata', 'preference', 'ingest', 'follow', 'sync', 'ai'];
+// 按常用程度排序：元数据 → 搜寻偏好 → 添加入库 → 自动追更 → 同步
+const GROUP_ORDER = ['metadata', 'preference', 'ingest', 'follow', 'sync'];
 
 const groups = computed(() => {
   const map = new Map();

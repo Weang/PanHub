@@ -23,7 +23,6 @@ import {
 import { Errors } from '../../utils/errors.js';
 import { logSearchResult } from '../../utils/searchLog.js';
 import { randomTempDir } from '../../utils/randomDir.js';
-import { aiMapEpisodes, planFromAiMappings } from '../../utils/aiEpisodeMapping.js';
 
 /**
  * 「添加入库」：从一个 TMDB 条目出发，全自动完成
@@ -327,22 +326,20 @@ export function getIngestPending(tmdbId, type, fileCount = 0) {
 
 /* ---------------- 整理：重命名 + 移动到正式目录 ---------------- */
 
-export function buildOrganizePlan(files, { title, year, type, episodes = [], onlyEpisodes = null, aiMappings = null }) {
+export function buildOrganizePlan(files, { title, year, type, episodes = [], onlyEpisodes = null }) {
   const folder = folderNameOf(title, year);
   const plan = [];
   const skipped = [];
   // 逐文件整理决策，写入任务日志让用户看清每个文件是怎么被识别/处理的
   const decisions = [];
   const note = (file, action, detail) => decisions.push({ name: file.name, _fid: String(file.fid ?? ''), action, detail });
-  // 规则无法定位季集的视频：留给 AI 兜底比对（有文件但没识别出来）
-  const unresolvedVideos = [];
   const dateIndex = episodes.length ? buildAirDateIndex(episodes) : null;
   const issueIndex = episodes.length ? buildIssueIndex(episodes) : null;
 
   const videos = files.filter((file) => isVideoFile(file.name));
   if (!videos.length) {
     for (const file of files) note(file, '跳过', '不是视频文件，无法作为入库正片');
-    return { plan, skipped: files, folder, reason: '临时目录里没有视频文件', decisions, unresolvedVideos };
+    return { plan, skipped: files, folder, reason: '临时目录里没有视频文件', decisions };
   }
 
   if (type === 'movie') {
@@ -363,29 +360,6 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
     const byEpisode = new Map();
     const episodeEntries = [];
     for (const file of videos) {
-      // AI 优先模式：AI 已给出该文件映射时直接用，不再走文件名规则
-      const aiHit = aiMappings?.get?.(String(file.fid));
-      if (aiHit) {
-        const key = `${Number(aiHit.seasonNumber)}:${Number(aiHit.episodeNumber)}`;
-        // 补缺场景同样要遵守范围过滤，AI 映射不能绕过
-        if (onlyEpisodes && !onlyEpisodes.has(key)) {
-          skipped.push(file);
-          note(file, '跳过', `AI 识别为 S${pad2(aiHit.seasonNumber)}E${pad2(aiHit.episodeNumber)}，但不在本次补缺范围内`);
-          continue;
-        }
-        const quality = qualityFromFileName(file.name);
-        const nonFeature = isNonFeatureVersion(file.name);
-        const entry = {
-          file, seasonNumber: Number(aiHit.seasonNumber), episodeNumber: Number(aiHit.episodeNumber),
-          nonFeature, score: (quality?.score || 0) * 1000 + (file.sizeBytes || file.size || 0),
-          order: episodeEntries.length,
-        };
-        episodeEntries.push(entry);
-        if (!byEpisode.has(key)) byEpisode.set(key, []);
-        byEpisode.get(key).push(entry);
-        note(file, 'AI识别', `AI 比对 TMDB 判定为 S${pad2(aiHit.seasonNumber)}E${pad2(aiHit.episodeNumber)}`);
-        continue;
-      }
       let parsed = parseEpisodeFromFileName(file.name);
       // 文件名没明示季号（如 001.mp4 / 第5集）时，从上层文件夹名推断季（S01/Season 01/第1季），
       // 避免多季合集里各季的 001.mp4 都被当成 S01E01 而相互当作重复跳过。
@@ -419,10 +393,9 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
           seasonNumber = match.episode.seasonNumber;
           if (half) note(file, '日期+上下识别', `${airLabel} ${half} → S${pad2(seasonNumber)}E${pad2(parsed.episodeNumber)}（同日上下集按集名消歧）`);
         } else {
-          // ambiguous / none 一律跳过，绝不猜；交给 AI 兜底比对
+          // ambiguous / none 一律跳过，绝不猜
           skipped.push(file);
-          unresolvedVideos.push(file);
-          note(file, '跳过', `播出日期 ${parsed.airDate?.iso || ''}${half ? ` ${half}` : ''} 对应的集不唯一或不在缺失清单，规则不猜集号（已交 AI 比对）`);
+          note(file, '跳过', `播出日期 ${parsed.airDate?.iso || ''}${half ? ` ${half}` : ''} 对应的集不唯一或不在缺失清单，规则不猜集号`);
           continue;
         }
       }
@@ -444,17 +417,15 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
           };
           note(file, '期数识别', `第${issue.issueNumber}期${issue.half} → S${pad2(match.episode.seasonNumber)}E${pad2(match.episode.episodeNumber)}（TMDB 集名比对）`);
         } else {
-          // 索引里查不到或不唯一：不猜集号，交给 AI 兜底
+          // 索引里查不到或不唯一：不猜集号
           skipped.push(file);
-          unresolvedVideos.push(file);
-          note(file, '跳过', `第${issue.issueNumber}期${issue.half} 在 TMDB 集名索引里${match.status === 'ambiguous' ? '不唯一（缺少季号线索）' : '找不到'}，规则不猜集号（已交 AI 比对）`);
+          note(file, '跳过', `第${issue.issueNumber}期${issue.half} 在 TMDB 集名索引里${match.status === 'ambiguous' ? '不唯一（缺少季号线索）' : '找不到'}，规则不猜集号`);
           continue;
         }
       }
       if (!parsed.episodeNumber) {
         skipped.push(file);
-        unresolvedVideos.push(file);
-        note(file, '跳过', '文件名里解析不到季集号，也没有可匹配的播出日期，规则不猜集号（已交 AI 比对）');
+        note(file, '跳过', '文件名里解析不到季集号，也没有可匹配的播出日期，规则不猜集号');
         continue;
       }
       const key = `${seasonNumber}:${parsed.episodeNumber}`;
@@ -523,7 +494,7 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
     note(file, '跳过', '既不是视频也不是字幕，不属于入库文件');
   }
 
-  return { plan, skipped, folder, reason: null, decisions, unresolvedVideos };
+  return { plan, skipped, folder, reason: null, decisions };
 }
 
 /**
@@ -587,69 +558,25 @@ export async function cleanupTempLeftovers(adapter, tempFid, ctx, keepFids = new
 }
 
 export async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot, episodes = [], onlyEpisodes = null, signal = null }) {
-  const aiEnabled = getSetting('ai.enabled') === true;
-  const aiFirst = aiEnabled && getSetting('ai.priority') === 'ai-first';
-  const canUseAi = type === 'series' && episodes.length > 0;
   const videos = files.filter((f) => isVideoFile(f.name));
   if (!videos.length) {
     return { moved: 0, skipped: files.length, folder: folderNameOf(title, year), reason: '临时目录里没有视频文件' };
   }
 
-  // AI 优先：所有视频先交 AI 比对，AI 给出的映射直接注入 buildOrganizePlan 优先采用
-  let aiUsed = false;
-  let aiMappings = null;
-  if (aiFirst && canUseAi) {
-    ctx.log('info', `AI 优先识别：先把 ${videos.length} 个视频交 AI 比对 TMDB（${episodes.length} 集）`);
-    const { mappings } = await aiMapEpisodes({ files: videos, episodes, title, year, ctx, signal });
-    if (mappings.length) {
-      aiUsed = true;
-      aiMappings = new Map(mappings.map((m) => [
-        String(m.file.fid), { seasonNumber: m.seasonNumber, episodeNumber: m.episodeNumber },
-      ]));
-      ctx.log('info', `AI 优先识别：AI 给出 ${mappings.length} 个文件的季集映射，将优先采用`, {
-        mappings: mappings.map((m) => `${m.file.name} → S${pad2(m.seasonNumber)}E${pad2(m.episodeNumber)}`),
-      });
-    } else {
-      ctx.log('info', 'AI 未给出可用映射，已退回文件名规则识别');
-    }
-  }
-
-  let { plan, skipped, folder, reason, decisions = [], unresolvedVideos = [] } =
-    buildOrganizePlan(files, { title, year, type, episodes, onlyEpisodes, aiMappings });
+  // 纯规则识别：文件名季集号 / 播出日期 / 综艺期数 / 文件夹季号，识别不出就跳过不猜
+  const { plan, skipped, folder, reason, decisions = [] } =
+    buildOrganizePlan(files, { title, year, type, episodes, onlyEpisodes });
   if (reason) {
     return { moved: 0, skipped: files.length, folder, reason };
   }
 
-  // 规则优先（默认）：规则无法定位季集的文件才交 AI 兜底
-  if (!aiFirst && aiEnabled && canUseAi && unresolvedVideos.length) {
-    ctx.log('info', `AI 兜底：规则未识别 ${unresolvedVideos.length} 个文件，交 AI 比对 TMDB`);
-    const { mappings } = await aiMapEpisodes({
-      files: unresolvedVideos, episodes, title, year, ctx, signal,
-    });
-    if (mappings.length) {
-      aiUsed = true;
-      const mappedFids = new Set(mappings.map((m) => String(m.file.fid)));
-      skipped = skipped.filter((f) => !mappedFids.has(String(f.fid)));
-      decisions = decisions.filter((d) => !mappedFids.has(String(d._fid)));
-      const aiPlan = planFromAiMappings(mappings, { title, folder });
-      plan = [...plan, ...aiPlan];
-      for (const entry of aiPlan) {
-        ctx.log('info', `整理·AI识别：${entry.file.name} —— 规则未识别，AI 比对 TMDB 判定为 ${entry.newName}`, {
-          source: 'ai', fid: entry.file.fid,
-        });
-      }
-    }
-  }
-
   if (!plan.length) {
-    return { moved: 0, skipped: skipped.length, folder, reason: '没有可整理的文件（无法确定季集）', aiUsed };
+    return { moved: 0, skipped: skipped.length, folder, reason: '没有可整理的文件（无法确定季集）' };
   }
 
-  ctx.log('info', `整理计划：${plan.length} 个文件 → ${targetRoot}/${folder}${aiUsed ? `（含 AI 识别结果 · ${aiFirst ? 'AI 优先' : '规则优先'}）` : ''}`, {
+  ctx.log('info', `整理计划：${plan.length} 个文件 → ${targetRoot}/${folder}`, {
     skipped: skipped.length,
     skippedNames: skipped.slice(0, 20).map((file) => file.name),
-    aiUsed,
-    aiPriority: aiFirst ? 'ai-first' : 'rule-first',
   });
   // 逐文件输出整理决策：识别成什么、怎么处理、为什么跳过，全部可见
   for (const decision of decisions) {
@@ -742,7 +669,7 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
       seasonNumber: parsed?.seasonNumber ?? null,
       episodeNumber: parsed?.episodeNumber ?? null,
       sizeBytes: entry.file.sizeBytes || entry.file.size || null,
-      source: entry.source === 'ai' ? 'ai' : 'rule',
+      source: 'rule',
       status: failedNames.has(entry.file.name)
         ? 'failed'
         : skippedExistingFids.has(entry.file.name)
