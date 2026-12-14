@@ -15,7 +15,6 @@ export const SETTING_DEFS = [
   { key: 'tmdb.language', group: 'metadata', type: 'string', default: 'zh-CN', label: 'TMDB 语言', description: '如 zh-CN / en-US' },
   { key: 'tmdb.baseUrl', group: 'metadata', type: 'string', default: 'https://api.themoviedb.org', label: 'TMDB API 地址', description: '国内可填反向代理地址，默认官方地址' },
   { key: 'tmdb.imageBaseUrl', group: 'metadata', type: 'string', default: 'https://image.tmdb.org/t/p', label: 'TMDB 图片地址', description: '图片 CDN 可单独走反代' },
-  { key: 'tmdb.refreshDays', group: 'metadata', type: 'number', default: 7, min: 1, max: 90, label: '元数据刷新间隔（天）', description: '在追剧集可设小一点，例如 1-3 天' },
   { key: 'missing.autoAfterSync', group: 'metadata', type: 'boolean', default: false, label: '媒体库同步后自动检测缺失', description: '需要先配置 TMDB' },
   { key: 'missing.includeSpecials', group: 'metadata', type: 'boolean', default: false, label: '特别篇（第 0 季）计入缺失', description: '关闭后第 0 季的特别篇不参与缺失集统计与完整度计算；改动后需重新检测一次缺失' },
   // PanSou 由底层自动补缺/追更使用，不再在设置页暴露给用户配置；保留定义以兼容已有配置与测试
@@ -42,8 +41,8 @@ export const SETTING_DEFS = [
   { key: 'follow.allowCollection', group: 'follow', type: 'boolean', default: false, label: '追更允许整季合集资源', description: '新建追更规则默认采用；关闭后整季打包资源不会被自动采用' },
   { key: 'follow.autoTransfer', group: 'follow', type: 'boolean', default: true, label: '追更自动转存', description: '新建追更规则默认采用；关闭后只记录候选资源' },
   { key: 'follow.autoScan', group: 'follow', type: 'boolean', default: true, label: '追更转存后重新同步确认', description: '新建追更规则默认采用；关闭后转存完不重新同步媒体库' },
-  { key: 'local.movieDir', group: 'ingest', type: 'string', default: '', label: '本地电影目录', description: '勾选「下载到本地」时，电影下载到该目录；留空则无法使用本地下载' },
-  { key: 'local.tvDir', group: 'ingest', type: 'string', default: '', label: '本地电视剧目录', description: '勾选「下载到本地」时，剧集下载到该目录；留空则无法使用本地下载' },
+  { key: 'local.movieDir', group: 'download', type: 'string', default: '', label: '本地电影目录', description: '勾选「下载到本地」时，电影下载到该目录；也可在入库弹窗临时填写' },
+  { key: 'local.tvDir', group: 'download', type: 'string', default: '', label: '本地电视剧目录', description: '勾选「下载到本地」时，剧集下载到该目录；也可在入库弹窗临时填写' },
   { key: 'ingest.targetPath', group: 'ingest', type: 'string', default: '', label: '整理后的正式目录', description: '留空则使用夸克的默认转存目录（/PanHub）' },
   { key: 'ingest.minResolution', group: 'ingest', type: 'select', options: ['2160p', '1080p', '720p'], default: '1080p', label: '自动选片最低分辨率', description: '低于该分辨率的资源不会被自动选中' },
   { key: 'ingest.autoOrganize', group: 'ingest', type: 'boolean', default: true, label: '转存后自动整理重命名', description: '关闭则只转存到临时目录，保持原文件名' },
