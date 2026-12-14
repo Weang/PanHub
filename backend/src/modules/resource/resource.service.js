@@ -1,5 +1,6 @@
 import * as repo from './resource.repository.js';
 import { getPansouAdapter } from '../../adapters/pansou/PansouAdapter.js';
+import { PiankuAdapter, SeedhubAdapter } from '../../adapters/searchsite/SearchSiteAdapters.js';
 import { requireQuarkAdapter } from '../cloud/cloud.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { Errors } from '../../utils/errors.js';
@@ -20,8 +21,33 @@ function maxSavePerSearch() {
   return Math.min(Math.max(Math.round(value), 20), 500);
 }
 
+const DEFAULT_PANSOU_URL = 'https://so.252035.xyz';
+
 function pansouBaseUrl() {
-  return getSetting('pansou.baseUrl') || '';
+  return getSetting('pansou.baseUrl') || DEFAULT_PANSOU_URL;
+}
+
+/** 返回本次搜索要用的渠道适配器（source='all' 时用设置里启用的全部渠道） */
+function searchAdapters(source = 'all') {
+  const src = String(source || 'all').toLowerCase();
+  const adapters = [];
+  const usePansou = src === 'all' || src === 'tg' || src === 'plugin' || src === 'pansou';
+  if (usePansou) {
+    const adapter = getPansouAdapter(pansouBaseUrl());
+    if (adapter.configured) adapters.push({ name: 'pansou', adapter });
+  }
+  // 作品站渠道：默认关闭，按需在「搜索设置」开启；显式指定 source 时无条件启用
+  if (src === 'all' || src === 'pianku') {
+    if (src === 'pianku' || getSetting('search.piankuEnabled') === true) {
+      adapters.push({ name: 'pianku', adapter: new PiankuAdapter({ baseUrl: getSetting('search.piankuBaseUrl') }) });
+    }
+  }
+  if (src === 'all' || src === 'seedhub') {
+    if (src === 'seedhub' || getSetting('search.seedhubEnabled') === true) {
+      adapters.push({ name: 'seedhub', adapter: new SeedhubAdapter({ baseUrl: getSetting('search.seedhubBaseUrl') }) });
+    }
+  }
+  return adapters;
 }
 
 /** 归一化标题用于匹配：去空格与常见分隔符，保留中英文数字 */
@@ -88,12 +114,30 @@ export async function searchResources({
   const kw = String(keyword || '').trim();
   if (!kw) throw Errors.validation('请输入搜索关键词');
 
-  const adapter = getPansouAdapter(pansouBaseUrl());
-  if (!adapter.configured) {
-    throw Errors.validation('尚未配置 PanSou 服务地址：系统设置 → 资源搜索');
+  const adapters = searchAdapters(source);
+  if (!adapters.length) {
+    throw Errors.validation('没有可用的搜索渠道：请检查 PanSou 地址或到「搜索设置」启用片库 / SeedHub');
   }
 
-  const result = await adapter.search({ keyword: kw, cloudTypes, source });
+  // 多渠道路由：各渠道独立搜索，任一失败不影响其它渠道；结果直接合并，
+  // 去重交给下游统一的 resourceHash 流程（保持 total = 去重前的条数语义）
+  const mergedItems = [];
+  const channelErrors = [];
+  for (const { name, adapter } of adapters) {
+    try {
+      const res = name === 'pansou'
+        ? await adapter.search({ keyword: kw, cloudTypes, source })
+        : await adapter.search({ keyword: kw, source: name });
+      for (const item of res.items || []) mergedItems.push(item);
+    } catch (error) {
+      channelErrors.push(`${name}: ${error.message}`);
+      logger.warn('搜索渠道失败', { channel: name, message: error.message });
+    }
+  }
+  if (!mergedItems.length && channelErrors.length && adapters.length === 1) {
+    throw Errors.upstream(`搜索失败：${channelErrors[0]}`);
+  }
+  const result = { items: mergedItems, total: mergedItems.length, channelErrors };
 
   const seen = new Set();
   let saved = 0;

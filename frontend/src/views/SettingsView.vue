@@ -125,6 +125,7 @@ import {
   Download,
   Files,
   Refresh,
+  Search,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import { api } from '../api/index.js';
@@ -145,6 +146,11 @@ const GROUP_META = {
     icon: Collection,
     description: '缺失集检测用 TMDB 的完整剧集与播出日期作为基准。配置后可到「缺失剧集」页扫描。',
   },
+  search: {
+    label: '搜索设置',
+    icon: Search,
+    description: '配置资源搜索渠道。PanSou 默认用公开实例；片库/SeedHub 默认关闭，开启后参与搜索（作品站详情页需过盾，自动选优不会采用无法确认的资源）。',
+  },
   download: {
     label: '下载设置',
     icon: Download,
@@ -160,7 +166,7 @@ const GROUP_META = {
 
 // 展示顺序：元数据 → 下载 → 添加入库 → 同步。
 // preference（搜寻偏好）在入库/补集/追更弹窗里配置，follow（追更偏好）在自动追更页配置，设置页不再展示。
-const GROUP_ORDER = ['metadata', 'download', 'ingest', 'sync'];
+const GROUP_ORDER = ['metadata', 'search', 'download', 'ingest', 'sync'];
 const HIDDEN_GROUPS = new Set(['resource', 'cloud', 'preference', 'follow']);
 
 const groups = computed(() => {
