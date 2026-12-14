@@ -578,10 +578,7 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
     skipped: skipped.length,
     skippedNames: skipped.slice(0, 20).map((file) => file.name),
   });
-  // 逐文件输出整理决策：识别成什么、怎么处理、为什么跳过，全部可见
-  for (const decision of decisions) {
-    ctx.log('info', `整理·${decision.action}：${decision.name} —— ${decision.detail}`);
-  }
+  // 逐文件决策仅写入任务结果（前端转存详情可见），不再逐条输出日志
 
   // 目标目录按需创建，缓存 fid
   const dirFids = new Map();
@@ -630,7 +627,6 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
       // 同名检查（目标目录已存在整理后的文件名，或本批次前面已移入同名）
       if (isNameTaken(names, entry.newName)) {
         skippedExisting.push({ name: entry.newName, originalName: entry.file.name, targetDir: entry.targetDir });
-        ctx.log('info', `整理·跳过：${entry.file.name} —— 目标目录已有同名文件「${entry.newName}」，跳过不覆盖`);
         continue;
       }
       // 先改名，再移动到目标目录：夸克 move 只搬 fid，不改名
