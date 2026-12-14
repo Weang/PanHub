@@ -305,3 +305,13 @@ test('isNameTaken 判断目标目录同名（大小写不敏感，列举失败�
   assert.equal(isNameTaken(new Set(['__LIST_FAILED__']), 'x.mkv'), false, '列举失败不做同名跳过');
   assert.equal(isNameTaken(null, 'x.mkv'), false);
 });
+
+test('inferSeasonFromPath 不把「年份+4K/1080p」里的分辨率数字当季号（三国演义 1994 4K）', async () => {
+  const { inferSeasonFromPath } = await import('../src/utils/fileNaming.js');
+  assert.equal(inferSeasonFromPath('三国演义（1994）4K/三国演义 01.mp4'), null, '4K 不是第4季');
+  assert.equal(inferSeasonFromPath('某剧 (2020) 1080p/x.mkv'), null);
+  assert.equal(inferSeasonFromPath('某剧 (2020) 2160p/x.mkv'), null);
+  // 真季号不受影响
+  assert.equal(inferSeasonFromPath('现在就出发.3（2025）/x.mkv'), 3);
+  assert.equal(inferSeasonFromPath('综艺 2 (2024)/x.mkv'), 2);
+});

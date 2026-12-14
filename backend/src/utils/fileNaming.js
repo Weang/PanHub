@@ -137,6 +137,7 @@ export function inferSeasonFromPath(pathLike) {
     if (yearFound) {
       const cleaned = seg
         .replace(/(?:19|20)\d{2}/g, ' ')                       // 抹掉年份
+        .replace(/\d+(?:k|p)\b/gi, ' ')                         // 抹掉分辨率（4K/1080p/2160p），避免「(1994)4K」把 4 当季号
         .replace(/\d{3,}/g, ' ')                                // 抹掉 3 位以上数字（1080/2160/全100集等）
         .replace(/\d+\s*[集话話回期]/g, ' ');                   // 抹掉 N集/N期
       const small = cleaned.match(/(?:^|[^\d])(\d{1,2})(?![0-9])/);
