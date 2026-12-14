@@ -68,7 +68,7 @@
           <span v-if="data.cloudAccounts.length" class="ph-muted" style="font-size: 12px">
             共 {{ data.cloudAccounts.length }} 个账号
           </span>
-          <router-link to="/cloud" class="ph-chip accent">管理网盘</router-link>
+          <span class="ph-chip accent link-chip" @click="$router.push('/cloud')">管理网盘</span>
         </div>
       </div>
       <div class="ph-card-body">
@@ -126,7 +126,7 @@
     <section class="ph-card">
       <div class="ph-card-head">
         <span class="ph-card-title">存储概览</span>
-        <router-link to="/cloud" class="ph-chip" style="color: var(--ph-accent)">详情</router-link>
+        <span class="ph-chip link-chip" style="color: var(--ph-accent)" @click="$router.push('/cloud')">详情</span>
       </div>
       <div class="ph-card-body">
         <div class="storage-ring-row">
@@ -164,7 +164,7 @@
           <span v-if="data.follow.active.length" class="ph-chip accent">
             {{ data.follow.active.length }} 个补集任务进行中
           </span>
-          <router-link to="/follow" class="ph-chip accent">管理追更规则</router-link>
+          <span class="ph-chip accent link-chip" @click="$router.push('/follow')">管理追更规则</span>
         </div>
       </div>
       <div class="ph-card-body">
@@ -414,6 +414,10 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 14px;
   align-items: stretch;
+  margin-top: 18px;
+}
+.link-chip {
+  cursor: pointer;
 }
 .watch-list {
   display: grid;
