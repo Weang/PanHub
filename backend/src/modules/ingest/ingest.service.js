@@ -229,6 +229,7 @@ export function startIngest({
   provider = 'quark',
   cloudAccountId = null,
   downloadToLocal = false,
+  localDir: passedLocalDir = null,
 } = {}) {
   const normalizedType = type === 'series' ? 'series' : 'movie';
   if (!/^\d+$/.test(String(tmdbId || ''))) throw Errors.validation('TMDB ID 不合法');
@@ -257,13 +258,12 @@ export function startIngest({
   }
 
   const settings = ingestSettings();
+  // 下载路径：入库弹窗临时填写优先，其次系统设置的对应目录
   const localDir = downloadToLocal
-    ? normalizedType === 'series'
-      ? settings.localTvDir
-      : settings.localMovieDir
+    ? (String(passedLocalDir || '').trim() || (normalizedType === 'series' ? settings.localTvDir : settings.localMovieDir))
     : '';
   if (downloadToLocal && !localDir) {
-    throw Errors.validation(`尚未配置本地${normalizedType === 'series' ? '电视剧' : '电影'}目录，请在「系统设置 → 添加入库」中填写`);
+    throw Errors.validation('请填写下载路径，或在系统设置中配置本地媒体目录');
   }
   if (downloadToLocal && !meta.capabilities.download) {
     throw Errors.unsupported(`${meta.label} 尚未接入本地下载能力`);

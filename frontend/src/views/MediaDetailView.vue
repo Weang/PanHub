@@ -360,12 +360,14 @@
         <div class="section-label" style="margin-top: 14px">2. 搜寻偏好</div>
         <SearchPreference v-model="searchPref" />
         <div class="section-label" style="margin-top: 14px">3. 下载选项</div>
-        <el-checkbox v-model="form.downloadToLocal" :disabled="!localDir">
+        <el-checkbox v-model="form.downloadToLocal">
           下载到本地媒体目录
         </el-checkbox>
-        <div class="ph-muted" style="font-size: 12.5px; margin-top: 6px">
-          <template v-if="localDir">下载到 <code>{{ localDir }}</code>，完成后删除网盘上对应的文件。</template>
-          <template v-else>尚未配置本地目录，请在「系统设置 → 添加入库」中填写电影/电视剧目录。</template>
+        <div v-if="form.downloadToLocal" style="margin-top: 8px; padding-left: 22px">
+          <div class="ph-muted" style="font-size: 12.5px; margin-bottom: 6px">
+            可直接使用系统设置的目录，也可在此临时指定；下载完成后会删除网盘上对应的文件。
+          </div>
+          <el-input v-model="form.downloadDir" placeholder="输入本地绝对路径，如 /Volumes/Media/电影" />
         </div>
       </div>
       <template #footer>
@@ -426,7 +428,7 @@
       </template>
       <EmptyState v-else title="没有可补的缺失集" description="该剧已播出的集都已入库，或尚未执行缺失检测。" />
       <template #footer>
-        <span class="ph-muted" style="font-size: 12.5px; margin-right: auto">已选 {{ selectedEpisodeCount }} 集</span>
+        <span class="ph-muted" style="font-size: 12.5px; margin-right: auto; padding-right: 16px">已选 {{ selectedEpisodeCount }} 集</span>
         <el-button @click="supplementDialog = false">取消</el-button>
         <el-button type="primary" :disabled="!selectedEpisodeCount" :loading="supplementing" @click="confirmSupplement">
           开始补齐
@@ -494,7 +496,7 @@ const submitting = ref(false);
 const cloudAccounts = ref([]);
 const providerMap = ref({});
 const localSettings = ref({ movieDir: '', tvDir: '' });
-const form = reactive({ cloudMode: 'auto', cloudAccountId: null, downloadToLocal: false });
+const form = reactive({ cloudMode: 'auto', cloudAccountId: null, downloadToLocal: false, downloadDir: '' });
 const searchPref = reactive(prefsFromSettings());
 const activeTask = ref(null);
 const taskLogs = ref([]);
@@ -868,6 +870,8 @@ async function loadIngestOptions() {
     form.cloudMode = known ? 'custom' : 'auto';
     form.cloudAccountId = known ? lastId : null;
     form.downloadToLocal = false;
+    // 下载路径默认用系统设置的对应目录；用户可在弹窗里临时改成任意绝对路径
+    form.downloadDir = isSeries.value ? localSettings.value.tvDir : localSettings.value.movieDir;
   } catch (error) {
     ElMessage.error(error.message);
   }
@@ -895,6 +899,10 @@ async function openIngest(autoFollow = false) {
 }
 
 async function confirmIngest() {
+  if (form.downloadToLocal && !form.downloadDir?.trim()) {
+    ElMessage.warning('请填写下载路径，或取消勾选「下载到本地媒体目录」');
+    return;
+  }
   submitting.value = true;
   try {
     await api.settings.update(prefsToValues(searchPref));
@@ -906,6 +914,7 @@ async function confirmIngest() {
       provider: customId ? transferableAccounts.value.find((item) => item.id === customId)?.provider : 'quark',
       cloudAccountId: customId,
       downloadToLocal: form.downloadToLocal,
+      localDir: form.downloadToLocal ? form.downloadDir.trim() : null,
     });
     ingestDialog.value = false;
     ElMessage.success(result.deduplicated ? '已有添加任务在排队' : '已开始添加，可在下方查看进度');

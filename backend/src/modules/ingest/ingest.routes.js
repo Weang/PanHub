@@ -21,6 +21,7 @@ router.post('/run', (req, res) => {
     provider: req.body?.provider || 'quark',
     cloudAccountId: req.body?.cloudAccountId || null,
     downloadToLocal: Boolean(req.body?.downloadToLocal),
+    localDir: req.body?.localDir || null,
   }));
 });
 
