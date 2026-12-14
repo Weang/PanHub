@@ -2,6 +2,10 @@
   <div>
     <PageHeader title="自动追更" description="为连载中的剧集开启追更：定时检查已播出的缺失集，搜索并转存合适资源，再重新同步媒体库确认入库。">
       <template #actions>
+        <span class="ph-muted" style="font-size: 12.5px; display:inline-flex; align-items:center; gap:6px">
+          自动追更
+          <el-switch v-model="globalEnabled" :loading="savingPrefs" @change="toggleGlobal" />
+        </span>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon><span>刷新</span>
         </el-button>
@@ -13,71 +17,6 @@
         </el-button>
       </template>
     </PageHeader>
-
-    <el-collapse v-model="prefsOpen" class="ph-card" style="margin-bottom: 14px">
-      <el-collapse-item name="prefs">
-        <template #title>
-          <span class="ph-row" style="gap: 8px; width: 100%">
-            <span class="ph-card-title"><el-icon><Setting /></el-icon>追更偏好设置</span>
-            <span class="ph-chip" :class="globalEnabled ? 'accent' : ''">
-              总开关：{{ globalEnabled ? '已开启' : '已关闭' }}
-            </span>
-            <span class="ph-chip">{{ settings.follow.checkIntervalMinutes }} 分钟检查一次</span>
-            <span class="ph-spacer" />
-            <span class="ph-muted" style="font-size: 12px">新建追更默认继承这些偏好，也可到「系统设置」修改</span>
-          </span>
-        </template>
-        <div class="pref-grid">
-          <div class="pref-item">
-            <span>启用自动追更</span>
-            <el-switch v-model="settings.follow.enabled" />
-          </div>
-          <div class="pref-item">
-            <span>检查间隔（分钟）</span>
-            <el-input-number v-model="settings.follow.checkIntervalMinutes" :min="30" :max="10080" />
-          </div>
-          <div class="pref-item">
-            <span>每次最多转存</span>
-            <el-input-number v-model="settings.follow.maxTransfersPerRun" :min="1" :max="20" />
-          </div>
-          <div class="pref-item">
-            <span>最低分辨率</span>
-            <el-select v-model="settings.follow.minResolution" clearable placeholder="不限">
-              <el-option label="720p 及以上" value="720p" />
-              <el-option label="1080p 及以上" value="1080p" />
-              <el-option label="2160p（4K）" value="2160p" />
-            </el-select>
-          </div>
-          <div class="pref-item">
-            <span>编码偏好</span>
-            <el-select v-model="settings.follow.preferredCodec" clearable placeholder="不限">
-              <el-option label="H265 / HEVC" value="H265" />
-              <el-option label="H264" value="H264" />
-            </el-select>
-          </div>
-          <div class="pref-item">
-            <span>允许整季合集</span>
-            <el-switch v-model="settings.follow.allowCollection" />
-          </div>
-          <div class="pref-item">
-            <span>自动转存</span>
-            <el-switch v-model="settings.follow.autoTransfer" />
-          </div>
-          <div class="pref-item">
-            <span>转存后同步确认</span>
-            <el-switch v-model="settings.follow.autoScan" />
-          </div>
-          <div class="pref-item">
-            <span>转存后重新同步媒体库</span>
-            <el-switch v-model="settings.follow.confirmSync" />
-          </div>
-        </div>
-        <div class="ph-row" style="justify-content: flex-end; margin-top: 12px; gap: 8px">
-          <el-button link type="primary" @click="$router.push('/settings')">更多设置</el-button>
-          <el-button type="primary" :loading="savingPrefs" @click="savePreferences">保存偏好</el-button>
-        </div>
-      </el-collapse-item>
-    </el-collapse>
 
     <section class="ph-card" style="margin-top: 14px">
       <div class="ph-card-head">
@@ -224,7 +163,6 @@ import {
   Plus,
   Refresh,
   Search,
-  Setting,
   Timer,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -244,20 +182,6 @@ const runningId = ref(null);
 const rules = ref([]);
 const seriesOptions = ref([]);
 const globalEnabled = ref(false);
-const settings = reactive({
-  follow: {
-    enabled: false,
-    checkIntervalMinutes: 360,
-    maxTransfersPerRun: 3,
-    confirmSync: true,
-    minResolution: '1080p',
-    preferredCodec: '',
-    allowCollection: false,
-    autoTransfer: true,
-    autoScan: true,
-  },
-});
-const prefsOpen = ref([]);
 const savingPrefs = ref(false);
 
 const dialogVisible = ref(false);
@@ -337,9 +261,6 @@ async function load() {
     const trackedIds = new Set(ruleData.items.map((rule) => rule.mediaItemId));
     seriesOptions.value = media.items.filter((item) => isOngoing(item) || trackedIds.has(item.id));
     for (const item of allSettings) {
-      if (!item.key?.startsWith('follow.')) continue;
-      const [, field] = item.key.split('.');
-      settings.follow[field] = item.value;
       if (item.key === 'follow.enabled') globalEnabled.value = Boolean(item.value);
     }
   } catch (error) {
@@ -349,15 +270,13 @@ async function load() {
   }
 }
 
-async function savePreferences() {
+async function toggleGlobal(value) {
   savingPrefs.value = true;
   try {
-    const values = {};
-    for (const [field, value] of Object.entries(settings.follow)) values[`follow.${field}`] = value;
-    await api.settings.update(values);
-    globalEnabled.value = Boolean(settings.follow.enabled);
-    ElMessage.success('追更偏好已保存，新建追更会自动继承');
+    await api.settings.update({ 'follow.enabled': Boolean(value) });
+    ElMessage.success(value ? '已开启自动追更' : '已关闭自动追更');
   } catch (error) {
+    globalEnabled.value = !value;
     ElMessage.error(error.message);
   } finally {
     savingPrefs.value = false;
@@ -659,23 +578,5 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 5px 8px;
   font-size: 12px;
-}
-.pref-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px 18px;
-  padding: 14px 4px 4px;
-}
-.pref-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 13px;
-  color: var(--ph-text-2);
-}
-.pref-item .el-select,
-.pref-item .el-input-number {
-  width: 130px;
 }
 </style>
