@@ -282,6 +282,31 @@
               <span class="info-value">{{ detail.item.lastAddedAt ? formatDateTime(detail.item.lastAddedAt) : '—' }}</span>
             </div>
           </div>
+
+          <div v-if="local && detail.fileCount" class="info-card">
+            <el-collapse>
+              <el-collapse-item name="files">
+                <template #title>
+                  <span class="ph-card-title" style="font-size: 13px">文件路径与编码（{{ detail.fileCount }}）</span>
+                </template>
+                <div v-if="!detail.fileInfoAvailable" class="ph-muted" style="font-size: 12px; line-height: 1.6">
+                  媒体服务器未返回路径/编码信息（飞牛影视需通过 8005 Jellyfin 兼容接口读取，重做一次媒体库同步后可见）。
+                </div>
+                <div v-for="group in detail.fileGroups" :key="group.serverId" class="path-group">
+                  <div class="ph-muted" style="font-size: 12px; margin-bottom: 6px">{{ group.serverName }} · {{ group.libraryName }}</div>
+                  <div v-for="(file, i) in group.files" :key="file.externalItemId || i" class="path-file">
+                    <div class="ph-row wrap" style="gap: 5px">
+                      <span v-if="file.resolution" class="ph-chip">{{ file.resolution }}</span>
+                      <span v-if="file.videoCodec" class="ph-chip">{{ file.videoCodec }}</span>
+                      <span v-if="file.audioCodec" class="ph-chip">{{ file.audioCodec }}</span>
+                      <span v-if="file.sizeBytes" class="ph-chip">{{ formatBytes(file.sizeBytes) }}</span>
+                    </div>
+                    <div class="ph-mono path-line">{{ file.path || '服务器未返回路径' }}</div>
+                  </div>
+                </div>
+              </el-collapse-item>
+            </el-collapse>
+          </div>
         </aside>
       </div>
     </template>
@@ -1760,6 +1785,10 @@ onBeforeUnmount(() => {
   margin-top: 8px;
   background: var(--ph-panel-2);
 }
+.path-group + .path-group { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--ph-border); }
+.path-file { padding: 8px 0; border-bottom: 1px dashed var(--ph-border); }
+.path-file:last-child { border-bottom: none; }
+.path-line { font-size: 11.5px; color: var(--ph-text-3); word-break: break-all; margin-top: 5px; line-height: 1.5; }
 @media (max-width: 1100px) {
   .body-grid {
     grid-template-columns: 1fr;

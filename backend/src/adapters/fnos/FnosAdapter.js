@@ -3,6 +3,7 @@ import { MediaServerAdapter } from '../base/MediaServerAdapter.js';
 import { request, requestStream } from '../http.js';
 import { Errors } from '../../utils/errors.js';
 import { buildMatchKey } from '../normalize.js';
+import { FnosJellyfinPaths } from './FnosJellyfinPaths.js';
 
 /**
  * 飞牛影视（fnOS 影视应用，协议名 TriMeMedia）
@@ -127,6 +128,14 @@ export class FnosAdapter extends MediaServerAdapter {
     this._loginPromise = null;
     this._loginProtocol = null;
     this.compatReport = null;
+    // 飞牛 8005 Jellyfin 兼容接口可读真实文件路径；失败时静默降级为空索引
+    this.jellyfinPaths = new FnosJellyfinPaths({
+      baseUrl: options.baseUrl,
+      jellyfinBaseUrl: options.jellyfinBaseUrl,
+      username: this.username,
+      password: this.password,
+      logger: this.logger,
+    });
   }
 
   get type() {
@@ -465,6 +474,13 @@ export class FnosAdapter extends MediaServerAdapter {
     const page = cursor?.page ?? 1;
     const fetchedBefore = cursor?.fetched ?? 0;
     const pageResult = await this.fetchItemsPage({ libraryExternalId, itemType: 'Movie', page, pageSize });
+    // 从飞牛 8005 Jellyfin 接口补真实路径（TrimMedia 接口不返回）
+    await this.jellyfinPaths.ensureLoaded();
+    for (const raw of pageResult.items) {
+      if (raw.path || raw.file_path) continue;
+      const path = this.jellyfinPaths.moviePath(raw.title);
+      if (path) { raw.file_path = path; raw.path = path; }
+    }
     const items = pageResult.items.map((raw) => this.normalizeMovie(raw)).filter(Boolean);
     const fetched = fetchedBefore + pageResult.items.length;
     const hasMore =
@@ -513,11 +529,21 @@ export class FnosAdapter extends MediaServerAdapter {
 
   async fetchEpisodes(seasonExternalId, seasonNumber) {
     const list = (await this.callApi(`/episode/list/${encodeURIComponent(seasonExternalId)}`)) || [];
+    // 从飞牛 8005 Jellyfin 接口补真实路径（TrimMedia 接口不返回）
+    await this.jellyfinPaths.ensureLoaded();
     return list
       .map((raw) => {
         const episodeNumber = toNumber(raw.episode_number);
         if (episodeNumber === null) return null;
         const duration = toNumber(raw.duration);
+        if (!raw.path && !raw.file_path) {
+          const path = this.jellyfinPaths.episodePath({
+            episodeTitle: raw.title || '',
+            seasonNumber: toNumber(raw.season_number) ?? seasonNumber,
+            episodeNumber,
+          });
+          if (path) { raw.file_path = path; raw.path = path; }
+        }
         return {
           kind: 'episode',
           externalId: String(raw.guid),
