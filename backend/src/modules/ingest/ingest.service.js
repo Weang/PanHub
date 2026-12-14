@@ -469,23 +469,51 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
     }
   }
 
-  // 字幕跟随同名字幕重命名
+  // 字幕整理：优先跟随同名视频；不同名但自身能识别季集、且该季集尚无已整理字幕时，按季集号采用。
   const subtitles = files.filter((file) => isSubtitleFile(file.name));
+  // 已整理字幕的季集集合（含跟随视频生成的与按季集采用的），边整理边登记，避免同一季集重复采用
+  const subtitleKeys = new Set();
   for (const sub of subtitles) {
+    const ext = sub.name.slice(sub.name.lastIndexOf('.'));
     const subStem = sub.name.replace(/\.[^.]+$/, '').toLowerCase();
     const match = plan.find((entry) => {
       const videoStem = entry.file.name.replace(/\.[^.]+$/, '').toLowerCase();
       return videoStem === subStem || subStem.startsWith(videoStem) || videoStem.startsWith(subStem);
     });
-    if (!match) {
-      skipped.push(sub);
-      note(sub, '跳过', '找不到对应的同名视频，字幕无法跟随重命名');
+    if (match) {
+      const newStem = match.newName.slice(0, match.newName.lastIndexOf('.'));
+      plan.push({ file: sub, targetDir: match.targetDir, newName: `${newStem}${ext}` });
+      // 登记该字幕的季集，避免后续不同名字幕重复采用到同一集
+      const followed = parseEpisodeFromFileName(`${newStem}${ext}`);
+      if (followed?.episodeNumber) {
+        subtitleKeys.add(`${followed.seasonNumber ?? 1}:${followed.episodeNumber}`);
+      }
+      note(sub, '重命名', `字幕跟随视频「${match.file.name}」→ ${newStem}${ext}`);
       continue;
     }
-    const ext = sub.name.slice(sub.name.lastIndexOf('.'));
-    const newStem = match.newName.slice(0, match.newName.lastIndexOf('.'));
-    plan.push({ file: sub, targetDir: match.targetDir, newName: `${newStem}${ext}` });
-    note(sub, '重命名', `字幕跟随视频「${match.file.name}」→ ${newStem}${ext}`);
+    // 不同名字幕：仅当自身文件名能识别季集、且该季集还没有已整理好的字幕时才采用
+    const parsed = parseEpisodeFromFileName(sub.name);
+    const subSeason = parsed?.seasonNumber ?? inferSeasonFromPath(sub.path || sub.fullPath || '') ?? 1;
+    if (!parsed?.episodeNumber) {
+      skipped.push(sub);
+      note(sub, '跳过', '找不到对应的同名视频，字幕文件名也无法识别季集');
+      continue;
+    }
+    const key = `${subSeason}:${parsed.episodeNumber}`;
+    if (subtitleKeys.has(key)) {
+      skipped.push(sub);
+      note(sub, '跳过', `不同名字幕，但该季集 S${pad2(subSeason)}E${pad2(parsed.episodeNumber)} 已有整理好的字幕，跳过避免重复`);
+      continue;
+    }
+    if (onlyEpisodes && !onlyEpisodes.has(key)) {
+      skipped.push(sub);
+      note(sub, '跳过', `字幕识别为 S${pad2(subSeason)}E${pad2(parsed.episodeNumber)}，不在本次补缺范围内`);
+      continue;
+    }
+    const newName = `${safeName(title, '未命名')} - S${pad2(subSeason)}E${pad2(parsed.episodeNumber)}${ext}`;
+    plan.push({ file: sub, targetDir: `${folder}/Season ${pad2(subSeason)}`, newName });
+    subtitleKeys.add(key);
+    note(sub, '重命名', `不同名字幕按文件名识别季集 → ${newName}`);
   }
 
   const others = files.filter((file) => !isVideoFile(file.name) && !isSubtitleFile(file.name));

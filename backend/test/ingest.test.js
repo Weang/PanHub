@@ -315,3 +315,41 @@ test('inferSeasonFromPath 不把「年份+4K/1080p」里的分辨率数字当季
   assert.equal(inferSeasonFromPath('现在就出发.3（2025）/x.mkv'), 3);
   assert.equal(inferSeasonFromPath('综艺 2 (2024)/x.mkv'), 2);
 });
+
+test('不同名字幕：自身可识别季集且该季集无已整理字幕时按季集采用', async () => {
+  const { buildOrganizePlan } = await import('../src/modules/ingest/ingest.service.js');
+  const eps = [1, 2, 3].map((n) => ({ seasonNumber: 1, episodeNumber: n, airDate: null, title: 'x' }));
+  const base = { title: '测试剧', year: 2025, type: 'series', episodes: eps };
+  // 视频只有 E01，字幕 ep02 不同名但能识别成 E02 → 采用
+  const r = buildOrganizePlan([
+    { name: 'Show.S01E01.mp4', fid: 'v1', path: '/t/Show.S01E01.mp4', sizeBytes: 1e9 },
+    { name: 'ep02.srt', fid: 's2', path: '/t/ep02.srt', sizeBytes: 100 },
+  ], base);
+  assert.deepEqual(r.plan.map((p) => p.newName), ['测试剧 - S01E01.mp4', '测试剧 - S01E02.srt']);
+  assert.ok(r.plan.find((p) => p.file.fid === 's2').targetDir.endsWith('Season 01'));
+});
+
+test('不同名字幕：该季集已有同名字幕跟随时跳过，不重复采用', async () => {
+  const { buildOrganizePlan } = await import('../src/modules/ingest/ingest.service.js');
+  const eps = [1, 2].map((n) => ({ seasonNumber: 1, episodeNumber: n, airDate: null, title: 'x' }));
+  const r = buildOrganizePlan([
+    { name: 'Show.S01E01.mp4', fid: 'v1', path: '/t/Show.S01E01.mp4', sizeBytes: 1e9 },
+    { name: 'Show.S01E01.srt', fid: 's1', path: '/t/Show.S01E01.srt', sizeBytes: 100 },
+    { name: 'ep01-other.srt', fid: 's2', path: '/t/ep01-other.srt', sizeBytes: 100 },
+  ], { title: '测试剧', year: 2025, type: 'series', episodes: eps });
+  assert.equal(r.plan.length, 2, '视频 + 同名字幕，不同名字幕被跳过');
+  assert.deepEqual(r.plan.map((p) => p.newName), ['测试剧 - S01E01.mp4', '测试剧 - S01E01.srt']);
+  assert.match(r.decisions.find((d) => d.name === 'ep01-other.srt').detail, /已有整理好的字幕/);
+});
+
+test('不同名字幕：无可识别季集则跳过', async () => {
+  const { buildOrganizePlan } = await import('../src/modules/ingest/ingest.service.js');
+  const eps = [{ seasonNumber: 1, episodeNumber: 1, airDate: null, title: 'x' }];
+  const r = buildOrganizePlan([
+    { name: 'Show.S01E01.mp4', fid: 'v1', path: '/t/Show.S01E01.mp4', sizeBytes: 1e9 },
+    { name: '乱码字幕.srt', fid: 's4', path: '/t/乱码字幕.srt', sizeBytes: 100 },
+  ], { title: '测试剧', year: 2025, type: 'series', episodes: eps });
+  assert.equal(r.plan.length, 1);
+  assert.equal(r.skipped.length, 1);
+  assert.match(r.decisions.find((d) => d.name === '乱码字幕.srt').detail, /无法识别季集/);
+});
