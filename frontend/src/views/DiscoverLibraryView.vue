@@ -5,7 +5,7 @@
       <div class="online-search-inner">
         <el-input
           v-model="keyword"
-          placeholder="搜索影视名称，例如：沙丘 / 三体 / 飞驰人生"
+          placeholder="搜索影视名称"
           size="large"
           clearable
           @keyup.enter="runSearch"
@@ -233,7 +233,7 @@ onMounted(async () => {
   gap: 10px;
   align-items: center;
 }
-.online-search-inner :deep(.el-input) { max-width: 620px; }
+.online-search-inner :deep(.el-input) { flex: 1; width: auto; }
 .online-content { min-height: 40vh; }
 
 .rail-section { margin-bottom: 26px; }
@@ -292,6 +292,9 @@ onMounted(async () => {
   overflow: hidden;
   transition: transform 0.18s ease;
 }
+/* 横排海报高度比标准 2:3 再高 20%（宽高比 5:9） */
+.rail-card :deep(.feed-cover) { aspect-ratio: 5 / 9; }
+.rail-card :deep(.el-skeleton-item) { aspect-ratio: 5 / 9 !important; }
 .rail-card:hover { transform: translateY(-3px); }
 .rail-empty { padding: 20px 0; font-size: 12.5px; }
 

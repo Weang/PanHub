@@ -43,6 +43,12 @@ const routes = [
         meta: { title: '影视榜单', crumb: ['影视库', '在线影视', '榜单'] },
       },
       {
+        path: 'resource-search',
+        name: 'resource-search',
+        component: () => import('../views/ResourceSearchView.vue'),
+        meta: { title: '搜索资源', crumb: ['影视库', '搜索资源'] },
+      },
+      {
         // TMDB 条目详情：与本地详情共用 MediaDetailView（静态段在前，避免被 media/:id 吞掉）
         path: 'media/tmdb/:type(movie|series)/:tmdbId',
         name: 'media-tmdb',

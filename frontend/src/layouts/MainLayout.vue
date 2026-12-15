@@ -36,11 +36,20 @@
         <router-link
           to="/online"
           class="ph-nav-item"
-          :class="{ 'is-active': route.path === '/online' }"
+          :class="{ 'is-active': route.path === '/online' || route.path.startsWith('/online/') }"
           @click="sidebarOpen = false"
         >
           <el-icon><Compass /></el-icon>
           <span>在线影视</span>
+        </router-link>
+        <router-link
+          to="/resource-search"
+          class="ph-nav-item"
+          :class="{ 'is-active': route.path === '/resource-search' }"
+          @click="sidebarOpen = false"
+        >
+          <el-icon><Search /></el-icon>
+          <span>搜索资源</span>
         </router-link>
 
         <div class="ph-nav-group">追更与缺失</div>
@@ -165,6 +174,7 @@ import {
   Loading,
   Moon,
   Refresh,
+  Search,
   Setting,
   Sunny,
   Tickets,
