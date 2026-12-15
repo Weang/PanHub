@@ -1,6 +1,6 @@
 <template>
   <div class="bar-chart">
-    <div v-if="!rows.length" class="ph-muted" style="padding: 18px 0; text-align: center; font-size: 12.5px">
+    <div v-if="!rows.length" class="ph-muted" style="padding: 18px 0; text-align: center; font-size: 14.5px">
       暂无可统计的数据
     </div>
     <div v-for="row in rows" :key="row.label" class="bar-row">
@@ -43,7 +43,7 @@ const rows = computed(() => {
   gap: 10px;
 }
 .bar-label {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-2);
   white-space: nowrap;
   overflow: hidden;
@@ -62,7 +62,7 @@ const rows = computed(() => {
   transition: width 0.4s ease;
 }
 .bar-value {
-  font-size: 12px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   color: var(--ph-text-2);
   text-align: right;

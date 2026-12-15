@@ -2,13 +2,10 @@
   <div>
     <PageHeader title="自动追更" description="为连载中的剧集开启追更：定时检查已播出的缺失集，搜索并转存合适资源，再重新同步媒体库确认入库。">
       <template #actions>
-        <span class="ph-muted" style="font-size: 12.5px; display:inline-flex; align-items:center; gap:6px">
+        <span class="ph-muted" style="font-size: 14.5px; display:inline-flex; align-items:center; gap:6px">
           自动追更
           <el-switch v-model="globalEnabled" :loading="savingPrefs" @change="toggleGlobal" />
         </span>
-        <el-button :loading="loading" @click="load">
-          <el-icon><Refresh /></el-icon><span>刷新</span>
-        </el-button>
         <el-button :loading="checking" @click="checkNow">
           <el-icon><Timer /></el-icon><span>立即检查</span>
         </el-button>
@@ -21,7 +18,7 @@
     <section class="ph-card" style="margin-top: 14px">
       <div class="ph-card-head">
         <span class="ph-card-title"><el-icon><List /></el-icon>正在追更</span>
-        <span class="ph-muted" style="font-size: 12px">每部剧只保留一条追更；同一部剧不能重复添加</span>
+        <span class="ph-muted" style="font-size: 14px">每部剧只保留一条追更；同一部剧不能重复添加</span>
       </div>
       <div class="ph-card-body">
         <div v-if="loading" class="ph-muted" style="padding: 16px 0">加载中…</div>
@@ -81,7 +78,7 @@
       </el-form>
       <div class="section-label" style="margin: 4px 0 8px">搜寻偏好</div>
       <SearchPreference v-model="searchPref" />
-      <div class="ph-muted" style="font-size: 12px; margin-top: 8px">
+      <div class="ph-muted" style="font-size: 14px; margin-top: 8px">
         勾选的画质偏好会记住，新建追更时自动采用。
       </div>
       <template #footer>
@@ -98,7 +95,7 @@
           <span class="ph-chip danger">缺失 {{ preview.missing }} 集</span>
           <span class="ph-chip">关键词 {{ preview.keyword }}</span>
         </div>
-        <div class="ph-muted" style="font-size: 12px; margin: 10px 0">{{ preview.note }}</div>
+        <div class="ph-muted" style="font-size: 14px; margin: 10px 0">{{ preview.note }}</div>
 
         <div v-for="group in preview.groups" :key="group.seasonNumber" class="preview-block">
           <div class="preview-head">
@@ -137,7 +134,7 @@
         <div v-for="run in history" :key="run.id" class="history-row">
           <div class="history-head">
             <span class="ph-chip" :class="statusClass(run.status)">{{ statusText(run.status) }}</span>
-            <span class="ph-muted" style="font-size: 12px">{{ fromNow(run.createdAt) }} · {{ run.kind === 'supplement' ? '手动补集' : '自动追更' }}</span>
+            <span class="ph-muted" style="font-size: 14px">{{ fromNow(run.createdAt) }} · {{ run.kind === 'supplement' ? '手动补集' : '自动追更' }}</span>
           </div>
           <div class="history-body">
             缺失 {{ run.beforeMissing }} 集<template v-if="run.afterMissing !== null"> → {{ run.afterMissing }} 集</template>
@@ -161,7 +158,6 @@ import {
   Clock,
   List,
   Plus,
-  Refresh,
   Search,
   Timer,
 } from '@element-plus/icons-vue';
@@ -457,12 +453,12 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   flex-wrap: wrap;
 }
 .rule-sub {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-3);
   margin-top: 5px;
 }
@@ -499,11 +495,11 @@ onBeforeUnmount(() => {
   opacity: 0.75;
 }
 .candidate-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
 }
 .candidate-meta {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-3);
   margin-top: 4px;
 }
@@ -520,7 +516,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .history-body {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-2);
   margin-top: 6px;
 }
@@ -539,7 +535,7 @@ onBeforeUnmount(() => {
 .follow-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 @media (max-width: 1100px) { .follow-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .follow-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -556,14 +552,14 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 12px;
+  font-size: 14px;
 }
 .follow-status .el-tag {
   height: 20px;
-  font-size: 12px;
+  font-size: 14px;
 }
 .follow-meta {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -577,6 +573,6 @@ onBeforeUnmount(() => {
 .follow-actions .el-button {
   margin: 0;
   padding: 5px 8px;
-  font-size: 12px;
+  font-size: 14px;
 }
 </style>

@@ -78,7 +78,7 @@ const initials = computed(() => {
   place-items: center;
   padding: 14px;
   text-align: center;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 650;
   color: var(--ph-text-2);
   background: linear-gradient(150deg, var(--ph-panel-3), var(--ph-panel-2));
@@ -93,7 +93,7 @@ const initials = computed(() => {
   border-radius: 5px;
   background: rgba(10, 14, 22, 0.72);
   color: #fff;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -118,7 +118,7 @@ const initials = computed(() => {
   color: #fff;
 }
 .poster-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
@@ -128,7 +128,7 @@ const initials = computed(() => {
 }
 .poster-sub {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 14px;
   color: rgba(255, 255, 255, 0.82);
   display: flex;
   align-items: center;

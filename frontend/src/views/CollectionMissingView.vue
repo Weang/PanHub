@@ -21,7 +21,7 @@
         >
           <el-option v-for="item in collectionOptions" :key="item.id" :label="`${item.name}（缺 ${item.missingCount}）`" :value="item.id" />
         </el-select>
-        <span class="ph-muted" style="font-size: 12px">共 {{ total }} 部缺失</span>
+        <span class="ph-muted" style="font-size: 14px">共 {{ total }} 部缺失</span>
       </div>
     </div>
 
@@ -163,11 +163,16 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* 与影视库海报墙统一：6列/gap14/断点 1100-900-800-560 */
 .missing-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 14px;
 }
+@media (max-width: 1100px) { .missing-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .missing-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 800px) { .missing-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .missing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .missing-card {
   border: 1px dashed var(--ph-danger);
   border-radius: 10px;
@@ -191,7 +196,7 @@ onMounted(async () => {
   object-fit: cover;
 }
 .missing-cover-fallback {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
@@ -205,7 +210,7 @@ onMounted(async () => {
   padding: 9px 11px 11px;
 }
 .missing-title {
-  font-size: 12.5px;
+  font-size: 14.5px;
   font-weight: 600;
   color: #fff;
   overflow: hidden;
@@ -213,7 +218,7 @@ onMounted(async () => {
   white-space: nowrap;
 }
 .missing-sub {
-  font-size: 12px;
+  font-size: 14px;
   color: rgba(255, 255, 255, 0.82);
   margin-top: 3px;
   overflow: hidden;
@@ -231,7 +236,7 @@ onMounted(async () => {
   margin-top: 8px;
 }
 .tmdb-link {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-accent);
   text-decoration: none;
 }

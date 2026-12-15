@@ -58,7 +58,7 @@
         </section>
 
         <section class="ph-card pad">
-          <strong style="font-size: 14px">统计</strong>
+          <strong style="font-size: 16px">统计</strong>
           <div class="detail-stats" style="margin-top: 14px">
             <div class="detail-stat"><b>{{ server.counts.libraries }}</b><span>媒体库</span></div>
             <div class="detail-stat"><b>{{ server.counts.movies }}</b><span>电影</span></div>
@@ -69,12 +69,12 @@
           <template v-if="server.compatibility">
             <div class="ph-divider" />
             <div class="ph-row" style="gap: 8px">
-              <strong style="font-size: 13px">飞牛影视兼容性探测</strong>
+              <strong style="font-size: 15px">飞牛影视兼容性探测</strong>
               <span class="ph-chip" :class="server.compatibility.verified ? 'success' : 'warn'">
                 {{ server.compatibility.verified ? '已验证' : '未验证' }}
               </span>
             </div>
-            <div class="ph-muted" style="font-size: 12px; margin-top: 6px; line-height: 1.7">
+            <div class="ph-muted" style="font-size: 14px; margin-top: 6px; line-height: 1.7">
               探测模式：{{ server.compatibility.mode }} · 认证方式：{{ server.compatibility.authStyle || '无' }}
             </div>
             <ul v-if="server.compatibility.warnings?.length" class="warn-list">
@@ -104,14 +104,14 @@
             <el-icon><Collection /></el-icon>
             服务器上的媒体库
           </span>
-          <span class="ph-muted" style="font-size: 12px">共 {{ libraries.length }} 个</span>
+          <span class="ph-muted" style="font-size: 14px">共 {{ libraries.length }} 个</span>
         </div>
         <div class="ph-card-body">
           <el-table v-if="libraries.length" :data="libraries" size="small">
             <el-table-column label="名称" min-width="180">
               <template #default="{ row }">
                 <div style="font-weight: 600">{{ row.name }}</div>
-                <div class="ph-muted ph-mono" style="font-size: 12px">{{ row.externalId }}</div>
+                <div class="ph-muted ph-mono" style="font-size: 14px">{{ row.externalId }}</div>
               </template>
             </el-table-column>
             <el-table-column label="类型" width="110">
@@ -237,16 +237,16 @@ watch(() => route.params.id, load);
   border-bottom: 1px dashed var(--ph-border);
 }
 .info-list dt {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
 }
 .info-list dd {
   margin: 0;
-  font-size: 13px;
+  font-size: 15px;
   word-break: break-all;
 }
 .server-warning {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-warn);
   background: var(--ph-warn-soft);
   border-radius: 8px;
@@ -256,7 +256,7 @@ watch(() => route.params.id, load);
 .warn-list {
   margin: 8px 0 0;
   padding-left: 16px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-warn);
   line-height: 1.7;
 }

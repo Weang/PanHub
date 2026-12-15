@@ -1,13 +1,6 @@
 <template>
   <div class="settings-page">
-    <PageHeader title="系统设置" description="所有配置集中展示，修改后统一保存；配置会持久化到数据库，容器重建不会丢失。">
-      <template #actions>
-        <el-button :loading="loading" @click="load">
-          <el-icon><Refresh /></el-icon>
-          <span>重新加载</span>
-        </el-button>
-      </template>
-    </PageHeader>
+    <PageHeader title="系统设置" description="所有配置集中展示，修改后统一保存；配置会持久化到数据库，容器重建不会丢失。" />
 
     <div v-if="loading" class="ph-card pad">
       <el-skeleton :rows="8" animated />
@@ -305,7 +298,7 @@ onMounted(load);
   gap: 16px;
 }
 .savebar-hint {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
 }
 @media (max-width: 900px) {
@@ -316,7 +309,7 @@ onMounted(load);
 .dir-control { display: flex; gap: 8px; width: 100%; }
 .dir-control .el-input { flex: 1; min-width: 0; }
 .dir-control .el-button { flex: none; }
-.group-description { font-size: 14px; margin: 0 0 12px; line-height: 1.65; }
+.group-description { font-size: 16px; margin: 0 0 12px; line-height: 1.65; }
 .setting-row {
   display: flex;
   align-items: center;
@@ -329,11 +322,11 @@ onMounted(load);
   border-bottom: none;
 }
 .setting-label {
-  font-size: 15px;
+  font-size: 17px;
   min-width: 0;
 }
 .setting-label .ph-muted {
-  font-size: 13.5px;
+  font-size: 15.5px;
   line-height: 1.55;
   margin-top: 3px;
 }
@@ -347,7 +340,7 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: 9px;
-  font-size: 14px;
+  font-size: 16px;
 }
 .kv-list div {
   display: flex;
@@ -369,7 +362,7 @@ onMounted(load);
   border-radius: 9px;
   background: var(--ph-panel-2);
   border: 1px dashed var(--ph-border);
-  font-size: 13.5px;
+  font-size: 15.5px;
   color: var(--ph-text-2);
   line-height: 1.7;
 }
@@ -378,7 +371,7 @@ onMounted(load);
   background: var(--ph-panel-3);
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 13px;
+  font-size: 15px;
 }
 @media (max-width: 900px) {
   .setting-row {

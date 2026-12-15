@@ -47,13 +47,13 @@
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-checkbox v-if="!embedded" v-model="query.onlyMissing" @change="load">只看有缺失的合集</el-checkbox>
-        <span class="ph-muted" style="font-size: 12px">共 {{ total }} 个合集</span>
+        <span class="ph-muted" style="font-size: 14px">共 {{ total }} 个合集</span>
       </div>
     </div>
 
     <!-- 内嵌影视库 tab 时，与电影/电视剧 tab 一致显示条目数 -->
     <div v-if="embedded" class="ph-row" style="margin: 14px 0 12px">
-      <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
+      <span class="ph-muted" style="font-size: 14.5px">共 {{ total }} 条</span>
     </div>
 
     <div v-if="loading" class="collection-grid">
@@ -246,7 +246,7 @@ onMounted(load);
   border-radius: 9px;
   background: var(--ph-accent-soft);
   color: var(--ph-text-2);
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.7;
 }
 .hint-bar .el-icon {
@@ -302,7 +302,7 @@ onMounted(load);
   inset: 0;
 }
 .collection-cover-fallback {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--ph-text-3);
   letter-spacing: 2px;
@@ -313,7 +313,7 @@ onMounted(load);
   right: 8px;
   background: var(--ph-danger);
   color: #fff;
-  font-size: 12px;
+  font-size: 14px;
   border-radius: 6px;
   padding: 2px 7px;
 }
@@ -330,7 +330,7 @@ onMounted(load);
   padding: 10px 12px 12px;
 }
 .collection-name {
-  font-size: 13.5px;
+  font-size: 15.5px;
   font-weight: 600;
   color: #fff;
   overflow: hidden;
@@ -338,7 +338,7 @@ onMounted(load);
   white-space: nowrap;
 }
 .collection-sub {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: rgba(255, 255, 255, 0.82);
   margin-top: 3px;
 }

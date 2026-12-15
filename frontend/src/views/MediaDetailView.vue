@@ -36,7 +36,7 @@
               <span v-if="runtimeText">{{ runtimeText }}</span>
               <span v-for="genre in genres" :key="genre" class="dot-item">{{ genre }}</span>
               <span v-if="rating" class="rating">★ {{ rating.toFixed(1) }}</span>
-              <span v-if="voteCount" class="ph-muted" style="font-size: 12px">({{ voteCount }} 人评分)</span>
+              <span v-if="voteCount" class="ph-muted" style="font-size: 14px">({{ voteCount }} 人评分)</span>
               <a
                 v-for="link in externalLinks"
                 :key="link.href"
@@ -69,7 +69,7 @@
                   <el-icon><Clock /></el-icon>
                   <span>已预订（点击取消）</span>
                 </el-button>
-                <span v-if="isSeries" class="ph-muted" style="font-size: 12px; align-self: center">
+                <span v-if="isSeries" class="ph-muted" style="font-size: 14px; align-self: center">
                   上映播出后自动搜寻入库并追更
                 </span>
               </template>
@@ -134,7 +134,7 @@
           <section v-if="cast.length" class="block">
             <div class="block-head">
               <h2 class="block-title">演员阵容</h2>
-              <span class="ph-muted" style="font-size: 12px">共 {{ cast.length }} 位</span>
+              <span class="ph-muted" style="font-size: 14px">共 {{ cast.length }} 位</span>
             </div>
             <div class="cast-row">
               <div v-for="person in cast" :key="person.id" class="cast-card">
@@ -153,7 +153,7 @@
             <div class="block-head">
               <h2 class="block-title">季与集</h2>
               <div class="head-right">
-                <span class="ph-muted" style="font-size: 12px">
+                <span class="ph-muted" style="font-size: 14px">
                   {{ seasons.length }} 季 · {{ totalEpisodes }} 集已入库
                   <template v-if="local?.missingEpisodeCount"> · <b class="danger-text">缺 {{ local.missingEpisodeCount }} 集</b></template>
                 </span>
@@ -231,7 +231,7 @@
                 </div>
                 <div class="collection-poster-title" :title="member.title">{{ member.title }}</div>
               </div>
-              <div v-if="!collectionItems.length" class="ph-muted" style="padding: 8px 0; font-size: 12.5px">暂无成员海报</div>
+              <div v-if="!collectionItems.length" class="ph-muted" style="padding: 8px 0; font-size: 14.5px">暂无成员海报</div>
             </div>
           </section>
 
@@ -323,13 +323,13 @@
             <el-collapse>
               <el-collapse-item name="files">
                 <template #title>
-                  <span class="ph-card-title" style="font-size: 13px">文件路径与编码（{{ detail.fileCount }}）</span>
+                  <span class="ph-card-title" style="font-size: 15px">文件路径与编码（{{ detail.fileCount }}）</span>
                 </template>
-                <div v-if="!detail.fileInfoAvailable" class="ph-muted" style="font-size: 12px; line-height: 1.6">
+                <div v-if="!detail.fileInfoAvailable" class="ph-muted" style="font-size: 14px; line-height: 1.6">
                   媒体服务器未返回路径/编码信息（飞牛影视需通过 8005 Jellyfin 兼容接口读取，重做一次媒体库同步后可见）。
                 </div>
                 <div v-for="group in detail.fileGroups" :key="group.serverId" class="path-group">
-                  <div class="ph-muted" style="font-size: 12px; margin-bottom: 6px">{{ group.serverName }} · {{ group.libraryName }}</div>
+                  <div class="ph-muted" style="font-size: 14px; margin-bottom: 6px">{{ group.serverName }} · {{ group.libraryName }}</div>
                   <div v-for="(file, i) in group.files" :key="file.externalItemId || i" class="path-file">
                     <div class="ph-row wrap" style="gap: 5px">
                       <span v-if="file.resolution" class="ph-chip">{{ file.resolution }}</span>
@@ -368,12 +368,12 @@
             {{ STATUS_TEXT[activeEpisode.status] || '状态未知' }}
           </span>
         </div>
-        <p v-if="activeEpisode.overview" class="ph-muted" style="font-size: 13px; line-height: 1.7">
+        <p v-if="activeEpisode.overview" class="ph-muted" style="font-size: 15px; line-height: 1.7">
           {{ activeEpisode.overview }}
         </p>
         <div class="ph-divider" />
-        <strong style="font-size: 13px">入库文件</strong>
-        <div v-if="!activeEpisode.availability.length" class="ph-muted" style="font-size: 12.5px; margin-top: 8px">
+        <strong style="font-size: 15px">入库文件</strong>
+        <div v-if="!activeEpisode.availability.length" class="ph-muted" style="font-size: 14.5px; margin-top: 8px">
           没有任何媒体服务器入库这一集。
         </div>
         <div v-for="file in activeEpisode.availability" :key="`${file.serverId}-${file.externalItemId}`" class="file-item">
@@ -384,7 +384,7 @@
             <span v-if="file.audioCodec" class="ph-chip">{{ file.audioCodec }}</span>
             <span v-if="file.sizeBytes" class="ph-chip">{{ formatBytes(file.sizeBytes) }}</span>
           </div>
-          <div class="ph-mono" style="margin-top: 6px; font-size: 12.5px; color: var(--ph-text-3); word-break: break-all">
+          <div class="ph-mono" style="margin-top: 6px; font-size: 14.5px; color: var(--ph-text-3); word-break: break-all">
             {{ file.path || '服务器未返回路径' }}
           </div>
         </div>
@@ -401,7 +401,7 @@
         </el-radio-group>
 
         <div v-if="form.cloudMode === 'custom'" class="provider-list">
-          <div v-if="!transferableAccounts.length" class="ph-muted" style="font-size: 12px">
+          <div v-if="!transferableAccounts.length" class="ph-muted" style="font-size: 14px">
             没有可用的转存网盘账号，请先在「网盘管理」添加。
           </div>
           <div
@@ -426,7 +426,7 @@
           下载到本地媒体目录
         </el-checkbox>
         <div v-if="form.downloadToLocal" style="margin-top: 8px; padding-left: 22px">
-          <div class="ph-muted" style="font-size: 12.5px; margin-bottom: 6px">
+          <div class="ph-muted" style="font-size: 14.5px; margin-bottom: 6px">
             可直接使用系统设置的目录，也可在此临时指定；下载完成后会删除网盘上对应的文件。
           </div>
           <el-input v-model="form.downloadDir" placeholder="输入本地绝对路径，如 /Volumes/Media/电影" />
@@ -490,7 +490,7 @@
       </template>
       <EmptyState v-else title="没有可补的缺失集" description="该剧已播出的集都已入库，或尚未执行缺失检测。" />
       <template #footer>
-        <span class="ph-muted" style="font-size: 12.5px; margin-right: auto; padding-right: 16px">已选 {{ selectedEpisodeCount }} 集</span>
+        <span class="ph-muted" style="font-size: 14.5px; margin-right: auto; padding-right: 16px">已选 {{ selectedEpisodeCount }} 集</span>
         <el-button @click="supplementDialog = false">取消</el-button>
         <el-button type="primary" :disabled="!selectedEpisodeCount" :loading="supplementing" @click="confirmSupplement">
           开始补齐
@@ -503,7 +503,7 @@
       <template v-if="activeTask">
         <div class="ph-row wrap" style="gap: 8px">
           <TaskStatusTag :status="activeTask.status" />
-          <span class="ph-muted" style="font-size: 12.5px">{{ activeTask.currentStep || '—' }}</span>
+          <span class="ph-muted" style="font-size: 14.5px">{{ activeTask.currentStep || '—' }}</span>
         </div>
         <div style="margin: 16px 0 6px">
           <el-progress
@@ -512,7 +512,7 @@
           />
         </div>
         <div v-if="activeTask.error" class="error-box">{{ activeTask.error }}</div>
-        <div v-if="activeTask.result?.message" class="ph-muted" style="font-size: 12.5px; margin-top: 8px">
+        <div v-if="activeTask.result?.message" class="ph-muted" style="font-size: 14.5px; margin-top: 8px">
           {{ activeTask.result.message }}
         </div>
         <TransferDetailTable :details="activeTask.result?.organizeDetails || []" />
@@ -1379,7 +1379,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
@@ -1395,7 +1395,7 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
 }
 .hero-chip {
-  font-size: 12px;
+  font-size: 14px;
   padding: 2px 9px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.78);
@@ -1427,7 +1427,7 @@ onBeforeUnmount(() => {
   border-color: transparent;
 }
 .hero-title {
-  font-size: 34px;
+  font-size: 36px;
   font-weight: 800;
   line-height: 1.2;
   margin: 0 0 4px;
@@ -1436,10 +1436,10 @@ onBeforeUnmount(() => {
 .hero-year {
   font-weight: 400;
   color: var(--ph-text-3);
-  font-size: 24px;
+  font-size: 26px;
 }
 .hero-original {
-  font-size: 13.5px;
+  font-size: 15.5px;
   color: var(--ph-text-3);
   margin-bottom: 8px;
 }
@@ -1448,7 +1448,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-2);
   margin-bottom: 10px;
 }
@@ -1471,14 +1471,14 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   color: var(--ph-accent);
   text-decoration: none;
-  font-size: 12.5px;
+  font-size: 14.5px;
   transition: background 0.15s ease;
 }
 .hero-ext-link:hover {
   background: var(--ph-accent-soft);
 }
 .hero-tagline {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 500;
   color: var(--ph-text);
   margin: 0 0 16px;
@@ -1509,7 +1509,7 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
 }
 .block-title {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 700;
   margin: 0 0 10px;
   padding-left: 10px;
@@ -1524,7 +1524,7 @@ onBeforeUnmount(() => {
 .collection-enter {
   display: inline-flex; align-items: center; gap: 2px;
   border: none; background: none; color: var(--ph-text-3);
-  font-size: 12.5px; cursor: pointer; padding: 4px 2px;
+  font-size: 14.5px; cursor: pointer; padding: 4px 2px;
 }
 .collection-enter:hover { color: var(--ph-accent); }
 .collection-rail {
@@ -1541,15 +1541,15 @@ onBeforeUnmount(() => {
 .collection-poster-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .collection-poster-fallback {
   position: absolute; inset: 0; display: grid; place-items: center;
-  font-size: 12px; font-weight: 650; color: var(--ph-text-3);
+  font-size: 14px; font-weight: 650; color: var(--ph-text-3);
 }
 .collection-owned {
   position: absolute; top: 4px; right: 4px; z-index: 1;
-  font-size: 9px; padding: 1px 4px; border-radius: 3px;
+  font-size: 11px; padding: 1px 4px; border-radius: 3px;
   background: var(--ph-accent); color: #fff;
 }
 .collection-poster-title {
-  font-size: 11px; margin-top: 5px; line-height: 1.3;
+  font-size: 13px; margin-top: 5px; line-height: 1.3;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
@@ -1560,7 +1560,7 @@ onBeforeUnmount(() => {
   margin-left: auto;
 }
 .overview {
-  font-size: 13.5px;
+  font-size: 15.5px;
   line-height: 1.9;
   color: var(--ph-text-2);
   margin: 0;
@@ -1572,12 +1572,12 @@ onBeforeUnmount(() => {
   gap: 14px 20px;
 }
 .crew-job {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
   margin-bottom: 2px;
 }
 .crew-name {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--ph-text);
 }
@@ -1595,7 +1595,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--ph-border);
   background: var(--ph-panel);
   color: var(--ph-text-2);
-  font-size: 12.5px;
+  font-size: 14.5px;
   text-decoration: none;
   transition: all 0.15s ease;
 }
@@ -1638,19 +1638,19 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
 .cast-name {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .cast-role {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1685,7 +1685,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 19px;
+  font-size: 21px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
@@ -1693,7 +1693,7 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 6px;
   left: 6px;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
   color: #fff;
   background: rgba(0, 0, 0, 0.62);
@@ -1701,7 +1701,7 @@ onBeforeUnmount(() => {
   padding: 1px 6px;
 }
 .mini-title {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   margin-top: 6px;
   overflow: hidden;
@@ -1709,7 +1709,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .mini-year {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-3);
 }
 .body-side {
@@ -1729,7 +1729,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   padding: 9px 14px;
   border-bottom: 1px solid var(--ph-border);
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 .info-row:last-child {
   border-bottom: none;
@@ -1754,7 +1754,7 @@ onBeforeUnmount(() => {
 }
 .special-toggle-row {
   display: flex; align-items: center; gap: 10px; margin: -4px 0 12px;
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 .season-tab {
   flex: none;
@@ -1767,7 +1767,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-2);
   transition: all 0.15s ease;
 }
@@ -1796,12 +1796,12 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .season-count {
-  font-size: 12px;
+  font-size: 14px;
   font-family: var(--ph-mono);
   opacity: 0.8;
 }
 .season-missing {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-danger);
   background: var(--ph-danger-soft);
   border-radius: 4px;
@@ -1842,7 +1842,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   font-family: var(--ph-mono);
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
@@ -1872,7 +1872,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   font-family: var(--ph-mono);
-  font-size: 28px;
+  font-size: 30px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
@@ -1880,7 +1880,7 @@ onBeforeUnmount(() => {
   position: absolute;
   right: 6px;
   bottom: 6px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   padding: 1px 5px;
   border-radius: 4px;
   color: #fff;
@@ -1889,7 +1889,7 @@ onBeforeUnmount(() => {
 .episode-tag.missing { background: var(--ph-danger); }
 .episode-tag.pending { background: var(--ph-warn, #b8860b); }
 /* 补缺失集选择弹窗 */
-.supp-tip { font-size: 12.5px; margin-bottom: 12px; }
+.supp-tip { font-size: 14.5px; margin-bottom: 12px; }
 .supp-season { border: 1px solid var(--ph-border); border-radius: 9px; margin-bottom: 10px; overflow: hidden; }
 .supp-season-head {
   display: flex; align-items: center; gap: 10px; padding: 8px 12px;
@@ -1903,14 +1903,14 @@ onBeforeUnmount(() => {
 .supp-season-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .supp-season-cover-fallback {
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
-  font-family: var(--ph-mono); font-size: 11px; font-weight: 700; color: var(--ph-text-3);
+  font-family: var(--ph-mono); font-size: 13px; font-weight: 700; color: var(--ph-text-3);
 }
 .supp-season-info { flex: 1; min-width: 0; }
 .supp-season-title { display: flex; align-items: center; gap: 6px; }
-.supp-season-title b { font-size: 13px; }
-.supp-season-arrow { font-size: 12px; color: var(--ph-text-3); transition: transform 0.2s; }
+.supp-season-title b { font-size: 15px; }
+.supp-season-arrow { font-size: 14px; color: var(--ph-text-3); transition: transform 0.2s; }
 .supp-season-arrow.expanded { transform: rotate(90deg); }
-.supp-season-progress { font-size: 11.5px; margin-top: 2px; padding-left: 18px; }
+.supp-season-progress { font-size: 13.5px; margin-top: 2px; padding-left: 18px; }
 .supp-episodes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; padding: 10px 12px; border-top: 1px solid var(--ph-border); }
 .supp-episodes :deep(.el-checkbox) { margin-right: 0; height: 26px; }
 .supp-ep-code { font-family: var(--ph-mono); color: var(--ph-accent); margin-right: 6px; }
@@ -1924,13 +1924,13 @@ onBeforeUnmount(() => {
 }
 .episode-code {
   font-family: var(--ph-mono);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--ph-accent);
   flex: none;
 }
 .episode-name {
-  font-size: 12.5px;
+  font-size: 14.5px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1940,7 +1940,7 @@ onBeforeUnmount(() => {
   color: var(--ph-danger);
 }
 .episode-air {
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--ph-text-3);
   margin-top: 2px;
 }
@@ -1963,7 +1963,7 @@ onBeforeUnmount(() => {
 .path-group + .path-group { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--ph-border); }
 .path-file { padding: 8px 0; border-bottom: 1px dashed var(--ph-border); }
 .path-file:last-child { border-bottom: none; }
-.path-line { font-size: 11.5px; color: var(--ph-text-3); word-break: break-all; margin-top: 5px; line-height: 1.5; }
+.path-line { font-size: 13.5px; color: var(--ph-text-3); word-break: break-all; margin-top: 5px; line-height: 1.5; }
 @media (max-width: 1100px) {
   .body-grid {
     grid-template-columns: 1fr;
@@ -1989,7 +1989,7 @@ onBeforeUnmount(() => {
     width: 128px;
   }
   .hero-title {
-    font-size: 24px;
+    font-size: 26px;
   }
   .body-grid {
     padding: 14px;
@@ -2003,7 +2003,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .section-label {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ph-text-2);
   margin-bottom: 6px;
@@ -2038,11 +2038,11 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .provider-name {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
 }
 .provider-hint {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
   margin-top: 3px;
   line-height: 1.6;
@@ -2054,7 +2054,7 @@ onBeforeUnmount(() => {
   background: var(--ph-panel-2);
 }
 .picked-title {
-  font-size: 12.5px;
+  font-size: 14.5px;
   font-weight: 600;
   line-height: 1.6;
   word-break: break-all;
@@ -2063,7 +2063,7 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 9px;
   align-items: flex-start;
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.7;
   color: var(--ph-warn);
   background: var(--ph-panel-2);
@@ -2073,7 +2073,7 @@ onBeforeUnmount(() => {
 }
 .pick-failed p {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
 }
 .flow-note {
@@ -2082,7 +2082,7 @@ onBeforeUnmount(() => {
 .flow-note ol {
   margin: 0;
   padding-left: 18px;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.9;
   color: var(--ph-text-2);
 }
@@ -2091,18 +2091,18 @@ onBeforeUnmount(() => {
   background: var(--ph-panel-2);
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 14px;
 }
 /* 任务详情抽屉 */
 .error-box {
   margin-top: 12px; padding: 10px 12px; border-radius: 9px;
-  background: var(--ph-danger-soft); color: var(--ph-danger); font-size: 12.5px;
+  background: var(--ph-danger-soft); color: var(--ph-danger); font-size: 14.5px;
 }
 .log-box {
   background: var(--ph-panel-2); border: 1px solid var(--ph-border);
   border-radius: 9px; padding: 10px 12px; max-height: 280px; overflow: auto;
 }
-.log-line { display: flex; gap: 8px; color: var(--ph-text-2); font-size: 12.5px; line-height: 1.7; }
+.log-line { display: flex; gap: 8px; color: var(--ph-text-2); font-size: 14.5px; line-height: 1.7; }
 .log-line.error { color: var(--ph-danger); }
 .log-line.warn { color: var(--ph-warn); }
 .log-time { color: var(--ph-text-3); flex: none; font-family: var(--ph-mono); }

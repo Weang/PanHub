@@ -38,6 +38,6 @@ const set = (key, val) => {
 
 <style scoped>
 .search-pref { display: flex; flex-direction: column; gap: 8px; }
-.pref-row { display: flex; align-items: center; gap: 14px; font-size: 13px; }
+.pref-row { display: flex; align-items: center; gap: 14px; font-size: 15px; }
 .pref-row.wrap { flex-wrap: wrap; }
 </style>

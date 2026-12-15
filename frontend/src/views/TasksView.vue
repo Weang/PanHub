@@ -2,10 +2,6 @@
   <div>
     <PageHeader title="任务中心" description="所有耗时操作都在任务队列中执行，任务持久化保存，应用重启后会自动恢复。">
       <template #actions>
-        <el-button :loading="loading" @click="load">
-          <el-icon><Refresh /></el-icon>
-          <span>刷新</span>
-        </el-button>
         <el-button @click="cleanup">
           <el-icon><Delete /></el-icon>
           <span>清理历史任务</span>
@@ -27,7 +23,7 @@
             {{ tab.label }}
           </button>
         </div>
-        <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
+        <span class="ph-muted" style="font-size: 14.5px">共 {{ total }} 条</span>
         <div class="ph-spacer" />
         <el-select
           :model-value="type"
@@ -47,7 +43,7 @@
         <el-table-column label="任务" min-width="200">
           <template #default="{ row }">
             <div style="font-weight: 600">{{ row.typeLabel }}<template v-if="row.title"> · {{ row.title }}</template></div>
-            <div class="ph-muted" style="font-size: 12.5px">{{ row.currentStep || '—' }}</div>
+            <div class="ph-muted" style="font-size: 14.5px">{{ row.currentStep || '—' }}</div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -119,7 +115,7 @@
             :status="activeTask.status === 'failed' ? 'exception' : activeTask.status === 'completed' ? 'success' : undefined"
           />
         </div>
-        <div class="ph-muted" style="font-size: 12.5px">{{ activeTask.currentStep || '—' }}</div>
+        <div class="ph-muted" style="font-size: 14.5px">{{ activeTask.currentStep || '—' }}</div>
 
         <div v-if="activeTask.error" class="error-box">{{ activeTask.error }}</div>
         <div v-if="activeTask.result?.message" class="result-box">{{ activeTask.result.message }}</div>
@@ -161,7 +157,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Delete, Refresh, Tickets } from '@element-plus/icons-vue';
+import { Delete, Tickets } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import EmptyState from '../components/EmptyState.vue';
@@ -311,7 +307,7 @@ async function cancel(task) {
 
 async function cleanup() {
   try {
-    await ElMessageBox.confirm('将删除 7 天前已完成、失败和已取消的任务记录（不影响业务数据）。', '清理历史任务', {
+    await ElMessageBox.confirm('将删除所有已完成、失败和已取消的任务记录（不影响业务数据）。', '清理历史任务', {
       type: 'warning',
       confirmButtonText: '清理',
       cancelButtonText: '取消',
@@ -320,7 +316,7 @@ async function cleanup() {
     return;
   }
   try {
-    const result = await api.tasks.cleanup({ days: 7 });
+    const result = await api.tasks.cleanup({ all: true });
     ElMessage.success(`已清理 ${result.removed} 条任务`);
     load();
   } catch (error) {
@@ -380,7 +376,7 @@ onBeforeUnmount(() => {
   border: none;
   background: transparent;
   color: var(--ph-text-2);
-  font-size: 12.5px;
+  font-size: 14.5px;
   padding: 6px 13px;
   border-radius: 7px;
   cursor: pointer;
@@ -399,13 +395,13 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: center;
   padding: 14px 16px;
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 .kv {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px 16px;
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 .kv span {
   color: var(--ph-text-3);
@@ -417,7 +413,7 @@ onBeforeUnmount(() => {
   border-radius: 9px;
   background: var(--ph-danger-soft);
   color: var(--ph-danger);
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.6;
   word-break: break-word;
 }
@@ -427,7 +423,7 @@ onBeforeUnmount(() => {
   border-radius: 9px;
   background: var(--ph-warn-soft, var(--ph-panel-2));
   color: var(--ph-warn, var(--ph-text-2));
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.6;
   word-break: break-word;
 }
@@ -439,7 +435,7 @@ onBeforeUnmount(() => {
   max-height: 280px;
   overflow: auto;
   font-family: var(--ph-mono);
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.7;
 }
 .log-line {

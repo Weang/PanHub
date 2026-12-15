@@ -2,10 +2,6 @@
   <div>
     <PageHeader :title="pageTitle" :description="pageDesc">
       <template #actions>
-        <el-button :loading="loading" @click="fetchData">
-          <el-icon><Refresh /></el-icon>
-          <span>刷新</span>
-        </el-button>
         <el-button @click="$router.push('/libraries')">
           <el-icon><Monitor /></el-icon>
           <span>媒体服务器</span>
@@ -70,9 +66,9 @@
       </div>
 
       <div class="ph-row" style="margin: 14px 0 12px">
-        <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
+        <span class="ph-muted" style="font-size: 14.5px">共 {{ total }} 条</span>
         <div class="ph-spacer" />
-        <span v-if="loading" class="ph-muted" style="font-size: 12px">加载中…</span>
+        <span v-if="loading" class="ph-muted" style="font-size: 14px">加载中…</span>
       </div>
 
       <PosterGrid :items="items" :loading="loading" @select="openDetail">
@@ -105,7 +101,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Close, Film, Monitor, Refresh, Search } from '@element-plus/icons-vue';
+import { Close, Film, Monitor, Search } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import PosterGrid from '../components/PosterGrid.vue';
 import EmptyState from '../components/EmptyState.vue';
@@ -336,7 +332,7 @@ onMounted(async () => {
   border: none;
   background: transparent;
   color: var(--ph-text-2);
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 500;
   padding: 7px 18px;
   border-radius: 8px;
@@ -356,6 +352,6 @@ onMounted(async () => {
   display: flex;
   justify-content: center;
   margin-top: 18px;
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 </style>

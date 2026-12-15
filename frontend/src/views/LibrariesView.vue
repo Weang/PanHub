@@ -50,7 +50,7 @@
             </div>
             <div class="ph-row" style="gap: 6px">
               <span class="ph-dot" :class="server.status" />
-              <span class="ph-muted" style="font-size: 12.5px">{{ statusLabel(server.status) }}</span>
+              <span class="ph-muted" style="font-size: 14.5px">{{ statusLabel(server.status) }}</span>
             </div>
           </div>
 
@@ -129,7 +129,7 @@
             <el-icon><Collection /></el-icon>
             媒体库
           </span>
-          <span class="ph-muted" style="font-size: 12px">共 {{ collections.length }} 个</span>
+          <span class="ph-muted" style="font-size: 14px">共 {{ collections.length }} 个</span>
         </div>
         <div class="ph-card-body">
           <div class="entry-row">
@@ -162,7 +162,7 @@
                   <span style="font-weight: 600">{{ row.name }}</span>
                   <span v-if="!row.supported" class="ph-chip">非影视库</span>
                 </div>
-                <div class="ph-muted" style="font-size: 12.5px">{{ row.serverName }} · {{ row.serverType }}</div>
+                <div class="ph-muted" style="font-size: 14.5px">{{ row.serverName }} · {{ row.serverType }}</div>
               </template>
             </el-table-column>
             <el-table-column label="类型" width="110">
@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--ph-border);
   background: var(--ph-panel-2);
   color: var(--ph-text-2);
-  font-size: 12.5px;
+  font-size: 14.5px;
   text-decoration: none;
   transition: all 0.15s ease;
 }
@@ -391,7 +391,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--ph-text-2);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 15px;
   transition: all 0.16s ease;
 }
 .add-server:hover {

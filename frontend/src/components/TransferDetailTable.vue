@@ -69,18 +69,18 @@ const open = () => { dialogVisible.value = true; };
 
 <style scoped>
 .transfer-detail { margin-top: 10px; }
-.dialog-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; margin-bottom: 8px; }
+.dialog-head { display: flex; align-items: center; gap: 8px; font-size: 14.5px; margin-bottom: 8px; }
 .table-wrap { max-height: 60vh; overflow: auto; border: 1px solid var(--color-border-tertiary); border-radius: 8px; }
-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--color-border-tertiary); vertical-align: top; }
 th { position: sticky; top: 0; background: var(--color-background-secondary); font-weight: 500; white-space: nowrap; }
 tr.failed { opacity: 0.6; }
 tr.skipped { opacity: 0.65; }
-.skip-tag { margin-left: 4px; font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--color-warning, #FAEEDA); color: var(--color-text-warning, #854F0B); }
+.skip-tag { margin-left: 4px; font-size: 12px; padding: 0 4px; border-radius: 3px; background: var(--color-warning, #FAEEDA); color: var(--color-text-warning, #854F0B); }
 .path { max-width: 300px; word-break: break-all; color: var(--color-text-secondary); }
 .size { white-space: nowrap; color: var(--color-text-tertiary); }
 .ep-code { font-family: var(--font-mono); }
-.fail-tag { margin-left: 4px; font-size: 10px; padding: 0 4px; border-radius: 3px; }
+.fail-tag { margin-left: 4px; font-size: 12px; padding: 0 4px; border-radius: 3px; }
 .fail-tag { background: var(--color-danger, #FCEBEB); color: var(--color-text-danger, #A32D2D); }
-.more-btn { margin-top: 6px; font-size: 12px; background: none; border: none; color: var(--color-text-info, #185FA5); cursor: pointer; padding: 0; }
+.more-btn { margin-top: 6px; font-size: 14px; background: none; border: none; color: var(--color-text-info, #185FA5); cursor: pointer; padding: 0; }
 </style>

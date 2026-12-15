@@ -77,17 +77,17 @@
       <el-form-item label="自动同步">
         <div class="ph-row" style="width: 100%">
           <el-switch v-model="form.syncEnabled" />
-          <span class="ph-muted" style="font-size: 12.5px">开启后按间隔自动同步媒体库</span>
+          <span class="ph-muted" style="font-size: 14.5px">开启后按间隔自动同步媒体库</span>
         </div>
       </el-form-item>
       <el-form-item v-if="form.syncEnabled" label="同步间隔（分钟）">
         <el-input-number v-model="form.syncIntervalMinutes" :min="5" :max="43200" :step="30" style="width: 180px" />
-        <span class="ph-muted" style="margin-left: 10px; font-size: 12.5px">建议 180–720 分钟</span>
+        <span class="ph-muted" style="margin-left: 10px; font-size: 14.5px">建议 180–720 分钟</span>
       </el-form-item>
       <el-form-item v-if="!isEdit" label="自动追更">
         <div class="ph-row" style="width: 100%">
           <el-switch v-model="form.autoFollowOngoing" />
-          <span class="ph-muted" style="font-size: 12.5px">同步完成后，自动为连载中的剧集开启追更</span>
+          <span class="ph-muted" style="font-size: 14.5px">同步完成后，自动为连载中的剧集开启追更</span>
         </div>
       </el-form-item>
     </el-form>
@@ -102,7 +102,7 @@
               <strong>{{ testResult.serverName || '未知服务器' }}</strong>
               <span class="ph-muted"> · {{ testResult.version ? `v${testResult.version} · ` : '' }}{{ testResult.latencyMs }}ms</span>
             </div>
-            <div v-if="testResult.apiBasePath" class="ph-muted" style="font-size: 12px; margin-top: 2px">
+            <div v-if="testResult.apiBasePath" class="ph-muted" style="font-size: 14px; margin-top: 2px">
               API 路径：{{ testResult.apiBasePath }}
             </div>
             <div v-if="testResult.libraries?.length" class="lib-list">
@@ -330,7 +330,7 @@ async function handleSave() {
   gap: 12px;
 }
 .field-hint {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
   line-height: 1.6;
   margin-top: 4px;
@@ -339,7 +339,7 @@ async function handleSave() {
   margin-top: 4px;
   border-radius: 10px;
   padding: 12px 14px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.6;
 }
 .test-result.success {

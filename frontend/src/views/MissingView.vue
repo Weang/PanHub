@@ -2,10 +2,6 @@
   <div>
     <PageHeader title="缺失媒体" description="缺失剧集用 TMDB 完整剧集与播出日期对比入库情况；合集缺失按合集展示还没收全的系列。">
       <template #actions>
-        <el-button :loading="loading" @click="refresh">
-          <el-icon><Refresh /></el-icon>
-          <span>刷新</span>
-        </el-button>
         <el-button v-if="tab === 'series'" :loading="scanning" @click="scan">
           <el-icon><Search /></el-icon>
           <span>扫描并检测</span>
@@ -55,7 +51,7 @@
       </div>
 
       <template v-else>
-        <div class="scan-hint ph-muted" style="font-size: 12px; margin-bottom: 10px">
+        <div class="scan-hint ph-muted" style="font-size: 14px; margin-bottom: 10px">
           <template v-if="overview.lastScannedAt">上次检测：{{ fromNow(overview.lastScannedAt) }}</template>
           <template v-else>还没有检测过，点右上角「扫描并检测」</template>
         </div>
@@ -63,7 +59,7 @@
         <section class="ph-card" style="margin-top: 0">
           <div class="ph-card-head">
             <span class="ph-card-title"><el-icon><List /></el-icon>待补剧集</span>
-            <span class="ph-muted" style="font-size: 12px">共 {{ total }} 部 · 只统计已播出且无文件的集</span>
+            <span class="ph-muted" style="font-size: 14px">共 {{ total }} 部 · 只统计已播出且无文件的集</span>
           </div>
           <div class="ph-card-body">
             <div v-if="loading" class="ph-muted" style="padding: 12px 0">加载中…</div>
@@ -93,7 +89,7 @@
       <section class="ph-card" style="margin-top: 0">
         <div class="ph-card-head">
           <span class="ph-card-title"><el-icon><Grid /></el-icon>还没收全的合集</span>
-          <span class="ph-muted" style="font-size: 12px">共 {{ collectionTotal }} 个合集 · 点击查看合集详情</span>
+          <span class="ph-muted" style="font-size: 14px">共 {{ collectionTotal }} 个合集 · 点击查看合集详情</span>
         </div>
         <div class="ph-card-body">
           <div v-if="collectionLoading && !collectionItems.length" class="ph-muted" style="padding: 12px 0">加载中…</div>
@@ -182,7 +178,6 @@ import {
   CircleCheck,
   Grid,
   List,
-  Refresh,
   Search,
   Warning,
 } from '@element-plus/icons-vue';
@@ -514,7 +509,7 @@ onBeforeUnmount(() => {
   border: none;
   background: transparent;
   color: var(--ph-text-2);
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 500;
   padding: 7px 18px;
   border-radius: 8px;
@@ -574,7 +569,7 @@ onBeforeUnmount(() => {
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
@@ -584,7 +579,7 @@ onBeforeUnmount(() => {
   right: 8px;
   background: var(--ph-danger);
   color: #fff;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   border-radius: 6px;
   padding: 2px 7px;
@@ -594,7 +589,7 @@ onBeforeUnmount(() => {
   color: var(--ph-text);
 }
 .collection-missing-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -602,14 +597,14 @@ onBeforeUnmount(() => {
 }
 .collection-missing-sub {
   margin-top: 3px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-3);
 }
 .load-more {
   display: flex;
   justify-content: center;
   padding: 14px 16px 4px;
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 .season-block {
   margin-top: 16px;
@@ -630,7 +625,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   border-bottom: 1px solid var(--ph-border);
   background: var(--ph-panel-2);
 }

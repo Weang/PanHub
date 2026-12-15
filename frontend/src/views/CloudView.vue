@@ -10,7 +10,7 @@
     <section class="ph-card" style="margin-bottom: 14px">
       <div class="ph-card-head">
         <span class="ph-card-title"><el-icon><Cloudy /></el-icon> 网盘账号</span>
-        <span class="ph-muted" style="font-size: 12.5px">
+        <span class="ph-muted" style="font-size: 14.5px">
           共 {{ accounts.length }} 个账号 · 同一网盘可添加多个
         </span>
       </div>
@@ -247,7 +247,7 @@
             <el-icon><Camera /></el-icon>
             {{ qrStatusText }}
           </div>
-          <div class="ph-muted" style="font-size: 12px; line-height: 1.6; margin-top: 6px">
+          <div class="ph-muted" style="font-size: 14px; line-height: 1.6; margin-top: 6px">
             请用<strong>{{ providerLabel(qrProvider) }} App</strong> 扫码并在手机上确认登录；成功后会自动创建账号并刷新列表。
           </div>
         </template>
@@ -839,11 +839,11 @@ onMounted(async () => {
 }
 .empty-accounts b {
   color: var(--ph-text);
-  font-size: 13px;
+  font-size: 15px;
 }
 .empty-accounts p {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-3);
   line-height: 1.6;
 }
@@ -877,14 +877,14 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   font-weight: 700;
-  font-size: 15px;
+  font-size: 17px;
 }
 .account-info {
   flex: 1;
   min-width: 0;
 }
 .account-name {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -892,7 +892,7 @@ onMounted(async () => {
   flex-wrap: wrap;
 }
 .account-sub {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
   display: flex;
   align-items: center;
@@ -912,7 +912,7 @@ onMounted(async () => {
   margin-top: 10px;
   padding-top: 9px;
   border-top: 1px dashed var(--ph-border);
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 .path-item {
   display: flex;
@@ -931,7 +931,7 @@ onMounted(async () => {
 }
 .account-warn {
   margin-top: 8px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-warn);
 }
 .provider-pick {
@@ -965,11 +965,11 @@ onMounted(async () => {
   object-fit: contain;
 }
 .pick-name {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
 }
 .pick-desc {
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
   margin-top: 3px;
   line-height: 1.6;
@@ -988,13 +988,13 @@ onMounted(async () => {
   gap: 12px;
 }
 .form-label {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ph-text-2);
   margin-bottom: 5px;
 }
 .form-hint {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-3);
   margin-top: 5px;
   line-height: 1.6;
@@ -1014,7 +1014,7 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-success);
   font-weight: 600;
 }
@@ -1029,7 +1029,7 @@ onMounted(async () => {
 }
 .picker-unlinked p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.6;
 }
 .picker-head {
@@ -1040,7 +1040,7 @@ onMounted(async () => {
   margin-bottom: 9px;
 }
 .picker-title {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ph-text-2);
 }
@@ -1055,7 +1055,7 @@ onMounted(async () => {
   border: none;
   background: transparent;
   color: var(--ph-accent);
-  font-size: 12px;
+  font-size: 14px;
   cursor: pointer;
   padding: 2px 4px;
   border-radius: 4px;
@@ -1065,10 +1065,10 @@ onMounted(async () => {
 }
 .picker-crumb .sep {
   color: var(--ph-text-3);
-  font-size: 12px;
+  font-size: 14px;
 }
 .picker-empty {
-  font-size: 12.5px;
+  font-size: 14.5px;
   padding: 6px 0;
 }
 .picker-list {
@@ -1094,7 +1094,7 @@ onMounted(async () => {
   border: none;
   background: transparent;
   color: var(--ph-text);
-  font-size: 12.5px;
+  font-size: 14.5px;
   cursor: pointer;
   text-align: left;
   padding: 4px 2px;
@@ -1115,7 +1115,7 @@ onMounted(async () => {
   margin-top: 9px;
   padding-top: 8px;
   border-top: 1px dashed var(--ph-border);
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
 }
 .picker-current code {
@@ -1152,7 +1152,7 @@ onMounted(async () => {
   gap: 8px;
 }
 .provider-name {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
 }
 .provider-caps {
@@ -1162,7 +1162,7 @@ onMounted(async () => {
 }
 .provider-note {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.65;
   color: var(--ph-text-3);
 }
@@ -1180,7 +1180,7 @@ onMounted(async () => {
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.65;
   color: var(--ph-warn);
   background: var(--ph-panel-2);
@@ -1192,11 +1192,11 @@ onMounted(async () => {
   display: flex;
   gap: 12px;
   align-items: flex-start;
-  font-size: 13px;
+  font-size: 15px;
 }
 .notice-block p {
   margin: 6px 0 10px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.7;
 }
 .notice-block code {
@@ -1222,7 +1222,7 @@ onMounted(async () => {
   flex: none;
 }
 .account-name {
-  font-size: 13.5px;
+  font-size: 15.5px;
   font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1246,7 +1246,7 @@ onMounted(async () => {
 }
 .quota-text {
   margin-top: 6px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-3);
 }
 .qr-entry {
@@ -1290,7 +1290,7 @@ onMounted(async () => {
   align-items: center;
   gap: 6px;
   margin-top: 14px;
-  font-size: 13px;
+  font-size: 15px;
   color: var(--ph-accent);
 }
 </style>

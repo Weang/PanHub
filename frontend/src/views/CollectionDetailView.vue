@@ -79,7 +79,7 @@
               <div class="progress-bar">
                 <div class="progress-fill" :style="{ width: `${completeness}%` }" />
               </div>
-              <span class="ph-muted" style="font-size: 12px">{{ completeness }}%</span>
+              <span class="ph-muted" style="font-size: 14px">{{ completeness }}%</span>
             </div>
           </div>
         </div>
@@ -288,7 +288,7 @@ watch(() => route.params.id, load);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
@@ -304,7 +304,7 @@ watch(() => route.params.id, load);
   margin-bottom: 10px;
 }
 .hero-chip {
-  font-size: 12px;
+  font-size: 14px;
   padding: 2px 9px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.78);
@@ -335,14 +335,14 @@ watch(() => route.params.id, load);
   color: var(--ph-accent);
 }
 .hero-title {
-  font-size: 34px;
+  font-size: 36px;
   font-weight: 800;
   line-height: 1.2;
   margin: 0 0 4px;
   letter-spacing: -0.5px;
 }
 .hero-original {
-  font-size: 13.5px;
+  font-size: 15.5px;
   color: var(--ph-text-3);
   margin-bottom: 8px;
 }
@@ -351,7 +351,7 @@ watch(() => route.params.id, load);
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-text-2);
   margin-bottom: 10px;
 }
@@ -361,7 +361,7 @@ watch(() => route.params.id, load);
   color: var(--ph-text-3);
 }
 .hero-tagline {
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.85;
   color: var(--ph-text);
   margin: 0 0 16px;
@@ -407,20 +407,20 @@ watch(() => route.params.id, load);
   flex-wrap: wrap;
 }
 .section-title {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 700;
   padding-left: 9px;
   border-left: 3px solid var(--ph-accent);
   margin-right: auto;
 }
 .empty-hint {
-  font-size: 12.5px;
+  font-size: 14.5px;
   padding: 8px 0;
 }
 .member-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 12px;
+  gap: 14px;
 }
 .member-card {
   border: 1px solid var(--ph-border);
@@ -454,7 +454,7 @@ watch(() => route.params.id, load);
   object-fit: cover;
 }
 .member-cover-fallback {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--ph-text-3);
 }
@@ -462,7 +462,7 @@ watch(() => route.params.id, load);
   position: absolute;
   top: 6px;
   left: 6px;
-  font-size: 12px;
+  font-size: 14px;
   border-radius: 5px;
   padding: 1px 6px;
   color: #fff;
@@ -480,14 +480,14 @@ watch(() => route.params.id, load);
   padding: 8px 10px 10px;
 }
 .member-title {
-  font-size: 12.5px;
+  font-size: 14.5px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .member-sub {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ph-text-3);
   margin-top: 3px;
 }
@@ -500,7 +500,7 @@ watch(() => route.params.id, load);
     width: 140px;
   }
   .hero-title {
-    font-size: 26px;
+    font-size: 28px;
   }
 }
 </style>

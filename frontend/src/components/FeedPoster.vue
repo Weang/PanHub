@@ -52,7 +52,7 @@ const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.i
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 650;
   color: var(--ph-text-3);
 }
@@ -71,17 +71,17 @@ const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.i
   z-index: 1;
   background: #f5c518;
   color: #1a1a1a;
-  font-size: 11px;
+  font-size: 16px;
   font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
 }
 .feed-source {
   position: absolute;
   top: 6px;
   right: 6px;
   z-index: 1;
-  font-size: 10px;
+  font-size: 12px;
   padding: 1px 5px;
   border-radius: 4px;
   color: #fff;
@@ -107,14 +107,14 @@ const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.i
 .feed-cover:hover .feed-hover { opacity: 1; }
 .feed-hover-genres { display: flex; flex-wrap: wrap; gap: 5px; }
 .feed-hover-genre {
-  font-size: 10.5px;
+  font-size: 12.5px;
   padding: 1px 7px;
   border-radius: 10px;
   background: var(--ph-accent, #5b8def);
   color: #fff;
 }
 .feed-hover-overview {
-  font-size: 11.5px;
+  font-size: 13.5px;
   line-height: 1.5;
   display: -webkit-box;
   -webkit-line-clamp: 4;
@@ -126,13 +126,13 @@ const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.i
 .feed-caption {
   position: absolute;
   inset: auto 0 0 0;
-  padding: 22px 8px 8px;
+  padding: 26px 9px 9px;
   background: linear-gradient(180deg, transparent, rgba(6, 9, 14, 0.88));
   color: #fff;
   transition: opacity 0.2s ease;
 }
 .feed-title {
-  font-size: 12px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
@@ -141,7 +141,7 @@ const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.i
 }
 .feed-sub {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 14.5px;
   color: rgba(255, 255, 255, 0.8);
   white-space: nowrap;
   overflow: hidden;

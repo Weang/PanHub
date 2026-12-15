@@ -6,10 +6,10 @@
       </div>
       <div style="flex: 1; min-width: 0">
         <div class="ph-row" style="gap: 8px">
-          <strong style="font-size: 15px">{{ title }}</strong>
+          <strong style="font-size: 17px">{{ title }}</strong>
           <span class="ph-chip warn">{{ stage }}</span>
         </div>
-        <p class="ph-muted" style="margin: 8px 0 0; font-size: 13px; line-height: 1.7">{{ description }}</p>
+        <p class="ph-muted" style="margin: 8px 0 0; font-size: 15px; line-height: 1.7">{{ description }}</p>
 
         <div v-if="planned && planned.length" class="planned">
           <div class="planned-title">该页面在实现后会提供</div>
@@ -59,7 +59,7 @@ defineProps({
   border: 1px dashed var(--ph-border);
 }
 .planned-title {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ph-text-2);
   margin-bottom: 6px;
@@ -68,7 +68,7 @@ defineProps({
   margin: 0;
   padding-left: 18px;
   color: var(--ph-text-2);
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.9;
 }
 .blocked {
@@ -76,7 +76,7 @@ defineProps({
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--ph-warn);
   background: var(--ph-warn-soft);
   padding: 10px 12px;

@@ -176,7 +176,7 @@ function changePage(next) {
   background: none;
   cursor: pointer;
   color: var(--ph-text-3);
-  font-size: 12.5px;
+  font-size: 14.5px;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -197,16 +197,16 @@ function changePage(next) {
   gap: 10px;
   padding: 9px 12px;
   border-bottom: 1px solid var(--ph-border);
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 .fb-row:last-child { border-bottom: none; }
 .fb-row.dir { cursor: pointer; }
 .fb-row.dir:hover { background: var(--ph-hover, rgba(0, 0, 0, 0.03)); }
-.fb-icon { color: var(--ph-text-3); font-size: 16px; }
+.fb-icon { color: var(--ph-text-3); font-size: 18px; }
 .fb-row.dir .fb-icon { color: var(--ph-accent); }
 .fb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-size { width: 90px; text-align: right; color: var(--ph-text-3); }
-.fb-time { width: 130px; text-align: right; color: var(--ph-text-3); font-size: 12.5px; }
+.fb-time { width: 130px; text-align: right; color: var(--ph-text-3); font-size: 14.5px; }
 .fb-arrow { color: var(--ph-text-3); }
 .fb-pager {
   display: flex;
