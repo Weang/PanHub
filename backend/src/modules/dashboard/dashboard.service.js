@@ -48,6 +48,8 @@ export function getDashboard() {
     },
     follow: {
       available: true,
+      // 只统计仍有关联追更规则的任务：规则删除后会残留 running 状态的僵尸任务，
+      // 不能让它们把首页「正在追更」计数撑起来。
       active: db
         .prepare(
           `SELECT fr.id, fr.media_item_id, fr.kind, fr.status, fr.before_missing, fr.after_missing,
@@ -56,6 +58,7 @@ export function getDashboard() {
            FROM follow_run fr
            JOIN media_item mi ON mi.id = fr.media_item_id
            WHERE fr.status IN ('pending', 'running', 'confirming')
+             AND EXISTS (SELECT 1 FROM follow_rule r WHERE r.media_item_id = fr.media_item_id)
            ORDER BY fr.id DESC LIMIT 10`,
         )
         .all(),
