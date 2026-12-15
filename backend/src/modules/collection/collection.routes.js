@@ -52,6 +52,16 @@ router.post('/:id/ingest-missing', (req, res, next) => {
   }
 });
 
+/** 按勾选入库合集电影：body { tmdbIds: string[] }，已入库/非本合集项会被忽略 */
+router.post('/:id/ingest-selected', (req, res, next) => {
+  try {
+    const data = service.ingestSelectedMovies(req.params.id, req.body?.tmdbIds || []);
+    res.json({ ok: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
 /** 刷新单个合集（同步返回结果，合集成员通常几十条，耗时可接受） */
 router.post('/:id/refresh', async (req, res, next) => {
   try {

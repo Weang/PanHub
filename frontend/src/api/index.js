@@ -30,6 +30,7 @@ export const api = {
     detail: (id) => http.get(`/movie-collections/${id}`),
     refreshOne: (id) => http.post(`/movie-collections/${id}/refresh`),
     ingestMissing: (id) => http.post(`/movie-collections/${id}/ingest-missing`),
+    ingestSelected: (id, tmdbIds) => http.post(`/movie-collections/${id}/ingest-selected`, { tmdbIds }),
     refreshAll: () => http.post('/movie-collections/refresh'),
     /** 扫描本地电影补齐合集归属 + 拉取成员（修复存量合集不显示） */
     syncFromLibrary: (force = false) => http.post('/movie-collections/sync', { force }),

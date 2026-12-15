@@ -126,6 +126,44 @@ test('一键补齐：为已上映缺失电影创建独立添加任务，重复�
   assert.match(second.body.data.skippedItems[0].reason, /已有添加任务|排队/);
 });
 
+test('按勾选入库：已入库/非本合集的电影被忽略，空勾选报错', async () => {
+  const list = await h.api('/api/movie-collections');
+  const id = list.body.data.items[0].id;
+
+  // 438631 已入库、999999 不属于本合集：都不应创建任务
+  const result = await h.api(`/api/movie-collections/${id}/ingest-selected`, {
+    method: 'POST',
+    body: { tmdbIds: ['438631', '999999'] },
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.data.created, 0);
+  assert.equal(result.body.data.requested, 2);
+  assert.equal(result.body.data.skipped, 2);
+  assert.equal(result.body.data.tasks.length, 0);
+
+  const empty = await h.api(`/api/movie-collections/${id}/ingest-selected`, {
+    method: 'POST',
+    body: { tmdbIds: [] },
+  });
+  assert.equal(empty.status, 422);
+});
+
+test('按勾选入库：缺失电影被接受，重复勾选不会重复排队', async () => {
+  const list = await h.api('/api/movie-collections');
+  const id = list.body.data.items[0].id;
+  // 693134 是已上映但本地缺失的电影（前面 ingest-missing 已为其排队）
+  const result = await h.api(`/api/movie-collections/${id}/ingest-selected`, {
+    method: 'POST',
+    body: { tmdbIds: ['693134'] },
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.data.requested, 1);
+  // 前面 ingest-missing 已为 693134 排队，重复勾选不会创建第二个任务：进 skipped 并说明原因
+  assert.equal(result.body.data.created, 0);
+  assert.equal(result.body.data.skipped, 1);
+  assert.match(result.body.data.skippedItems[0].reason, /已有添加任务|排队/);
+});
+
 test('合集详情：成员按上映顺序返回，并标注哪些已入库', async () => {
   const list = await h.api('/api/movie-collections');
   const id = list.body.data.items[0].id;

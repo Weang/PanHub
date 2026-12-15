@@ -199,6 +199,30 @@
             </template>
           </section>
 
+          <!-- 所属合集：电影归属 TMDB 合集时展示，支持勾选入库合集内电影 -->
+          <section v-if="movieCollection" class="block collection-block">
+            <div class="block-head">
+              <h2 class="block-title">所属合集</h2>
+            </div>
+            <div class="collection-card">
+              <div class="collection-cover">
+                <img v-if="movieCollection.posterUrl" :src="movieCollection.posterUrl" :alt="movieCollection.name" loading="lazy" />
+                <div v-else class="collection-cover-fallback">{{ (movieCollection.name || '集').slice(0, 2) }}</div>
+              </div>
+              <div class="collection-info">
+                <div class="collection-name">{{ movieCollection.name }}</div>
+                <div class="collection-meta ph-muted">
+                  {{ movieCollection.memberCount || movieCollection.itemCount || 0 }} 部电影
+                  <span v-if="movieCollection.ownedCount != null"> · 已入库 {{ movieCollection.ownedCount }} 部</span>
+                </div>
+                <div v-if="movieCollection.overview" class="collection-overview">{{ movieCollection.overview }}</div>
+              </div>
+              <el-button type="primary" size="small" class="collection-action" @click="openCollectionIngest">
+                <el-icon style="margin-right: 4px"><Plus /></el-icon>一键入库合集
+              </el-button>
+            </div>
+          </section>
+
           <!-- 推荐：同国家 + 同类型的热门条目 -->
           <section v-if="recommendations.length" class="block">
             <div class="block-head">
@@ -354,6 +378,56 @@
         </div>
       </template>
     </el-drawer>
+
+    <!-- 所属合集：勾选要入库的电影 -->
+    <el-dialog v-model="collectionIngestDialog" :title="`入库合集 · ${movieCollection?.name || ''}`" width="min(640px, 94vw)" append-to-body>
+      <div v-if="collectionItemsLoading" class="ph-muted" style="padding: 16px 0">加载合集电影…</div>
+      <template v-else-if="collectionItems.length">
+        <div class="supp-tip ph-muted">
+          勾选要入库的电影。已入库的影片显示为勾选且不可取消；每部电影会各自创建一个添加任务。
+        </div>
+        <div class="collection-select-head">
+          <el-checkbox
+            :model-value="allMissingChecked"
+            :indeterminate="someMissingChecked"
+            :disabled="!selectableCollectionItems.length"
+            @change="toggleAllCollectionItems"
+          >
+            全选未入库（{{ selectableCollectionItems.length }}）
+          </el-checkbox>
+          <span class="ph-muted" style="font-size: 12.5px">已选 {{ collectionSelected.size }} 部</span>
+        </div>
+        <div class="collection-item-list">
+          <div v-for="item in collectionItems" :key="item.tmdbMovieId" class="collection-item" :class="{ owned: item.owned }">
+            <el-checkbox
+              :model-value="item.owned || collectionSelected.has(String(item.tmdbMovieId))"
+              :disabled="item.owned || !item.released"
+              @change="toggleCollectionItem(String(item.tmdbMovieId), $event)"
+            >
+              <div class="collection-item-body">
+                <div class="collection-item-cover">
+                  <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" />
+                  <div v-else class="collection-item-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+                </div>
+                <div class="collection-item-text">
+                  <div class="collection-item-title">{{ item.title || '未命名' }}</div>
+                  <div class="collection-item-sub ph-muted">{{ item.year || '年份未知' }}</div>
+                </div>
+                <span v-if="item.owned" class="ph-chip success">已入库</span>
+                <span v-else-if="!item.released" class="ph-chip">未上映</span>
+              </div>
+            </el-checkbox>
+          </div>
+        </div>
+      </template>
+      <EmptyState v-else title="暂无合集电影" description="合集成员尚未拉取，可先在电影合集页刷新该合集。" />
+      <template #footer>
+        <el-button @click="collectionIngestDialog = false">取消</el-button>
+        <el-button type="primary" :disabled="!collectionSelected.size" :loading="collectionIngesting" @click="confirmCollectionIngest">
+          开始入库（{{ collectionSelected.size }}）
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 添加入库弹窗：TMDB 条目或本地 0 文件条目使用 -->
     <el-dialog v-model="ingestDialog" title="添加入库" width="min(560px, 94vw)">
@@ -536,6 +610,13 @@ const supplementSeasons = ref([]);          // [{seasonNumber, missing:[{episode
 const selectedEpisodes = ref(new Set());    // `${season}:${episode}`
 const expandedSeasons = ref(new Set());     // 展开的季号集合，默认全收起
 const pendingFollow = ref(false);   // 入库完成后自动建追更规则
+
+// 所属合集：勾选入库合集内电影
+const collectionIngestDialog = ref(false);
+const collectionItemsLoading = ref(false);
+const collectionItems = ref([]);           // 合集成员（含 owned/released）
+const collectionSelected = ref(new Set()); // 勾选的未入库 tmdbId
+const collectionIngesting = ref(false);
 let pollTimer = null;
 let followTimer = null;
 let unsubscribeEvents = null;
@@ -596,6 +677,19 @@ const backdropUrl = computed(() => tmdb.value?.backdropUrl || detail.value?.item
 const posterUrl = computed(() => tmdb.value?.posterUrl || detail.value?.item?.posterUrl || null);
 const cast = computed(() => tmdb.value?.cast || []);
 const recommendations = computed(() => tmdb.value?.recommendations || []);
+
+// 所属合集：本地详情里带 collection；TMDB 模式复用本地详情时同样有
+const movieCollection = computed(() => (isSeries.value ? null : detail.value?.collection || null));
+// 可勾选的电影：未入库且已上映
+const selectableCollectionItems = computed(() =>
+  collectionItems.value.filter((item) => !item.owned && item.released),
+);
+const allMissingChecked = computed(() =>
+  selectableCollectionItems.value.length > 0 && selectableCollectionItems.value.every((item) => collectionSelected.value.has(String(item.tmdbMovieId))),
+);
+const someMissingChecked = computed(() =>
+  selectableCollectionItems.value.some((item) => collectionSelected.value.has(String(item.tmdbMovieId))) && !allMissingChecked.value,
+);
 
 const runtimeText = computed(() => {
   const minutes = tmdb.value?.runtimeMinutes || detail.value?.item?.runtimeMinutes;
@@ -949,6 +1043,65 @@ async function confirmIngest() {
     ElMessage.error(error.message);
   } finally {
     submitting.value = false;
+  }
+}
+
+// ===== 所属合集：勾选入库 =====
+async function openCollectionIngest() {
+  const collection = movieCollection.value;
+  if (!collection?.id) {
+    ElMessage.warning('该合集尚未同步成员，请先在电影合集页刷新');
+    return;
+  }
+  collectionIngestDialog.value = true;
+  collectionItems.value = [];
+  collectionSelected.value = new Set();
+  collectionItemsLoading.value = true;
+  try {
+    const result = await api.movieCollections.detail(collection.id);
+    collectionItems.value = result?.items || [];
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    collectionItemsLoading.value = false;
+  }
+}
+
+function toggleCollectionItem(tmdbId, checked) {
+  const next = new Set(collectionSelected.value);
+  if (checked) next.add(tmdbId);
+  else next.delete(tmdbId);
+  collectionSelected.value = next;
+}
+
+function toggleAllCollectionItems(checked) {
+  const next = new Set(collectionSelected.value);
+  for (const item of selectableCollectionItems.value) {
+    if (checked) next.add(String(item.tmdbMovieId));
+    else next.delete(String(item.tmdbMovieId));
+  }
+  collectionSelected.value = next;
+}
+
+async function confirmCollectionIngest() {
+  const collection = movieCollection.value;
+  if (!collection?.id || !collectionSelected.value.size) return;
+  collectionIngesting.value = true;
+  try {
+    const result = await api.movieCollections.ingestSelected(collection.id, [...collectionSelected.value]);
+    collectionIngestDialog.value = false;
+    if (result.deduplicated) {
+      ElMessage.success(`已提交 ${result.created} 个添加任务（${result.skipped} 个已跳过）`);
+    } else {
+      ElMessage.success(`已提交 ${result.created} 个添加任务，可在任务中心查看进度`);
+    }
+    // 若其中有任务被创建，打开第一个任务详情跟踪
+    const first = result.tasks?.find((task) => task.taskId);
+    if (first) startPolling(first.taskId);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    collectionIngesting.value = false;
   }
 }
 
@@ -1387,6 +1540,66 @@ onBeforeUnmount(() => {
 .block-head .block-title {
   margin-bottom: 0;
 }
+
+/* 所属合集卡片 */
+.collection-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--ph-border, var(--color-border-tertiary));
+  border-radius: 10px;
+  background: var(--ph-panel-2, var(--color-background-secondary));
+}
+.collection-cover {
+  width: 56px;
+  height: 78px;
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--ph-panel-3, var(--color-background-tertiary));
+}
+.collection-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.collection-cover-fallback {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px; color: var(--ph-text-3);
+}
+.collection-info { flex: 1; min-width: 0; }
+.collection-name { font-size: 14px; font-weight: 600; line-height: 1.4; }
+.collection-meta { font-size: 12px; margin-top: 3px; }
+.collection-overview {
+  font-size: 12px; color: var(--ph-text-3); margin-top: 6px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.collection-action { flex: none; }
+
+/* 合集勾选弹窗 */
+.collection-select-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 0 10px; margin-bottom: 6px;
+  border-bottom: 1px solid var(--ph-border, var(--color-border-tertiary));
+}
+.collection-item-list { max-height: 46vh; overflow-y: auto; padding-right: 4px; }
+.collection-item { padding: 4px 0; }
+.collection-item :deep(.el-checkbox) { height: auto; align-items: flex-start; white-space: normal; }
+.collection-item :deep(.el-checkbox__input) { margin-top: 12px; }
+.collection-item-body {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+}
+.collection-item-cover {
+  width: 34px; height: 46px; flex: none; border-radius: 4px; overflow: hidden;
+  background: var(--ph-panel-3, var(--color-background-tertiary));
+}
+.collection-item-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.collection-item-fallback {
+  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  font-size: 11px; color: var(--ph-text-3);
+}
+.collection-item-text { flex: 1; min-width: 0; }
+.collection-item-title { font-size: 12.5px; line-height: 1.4; }
+.collection-item-sub { font-size: 11.5px; margin-top: 2px; }
+
 .head-right {
   display: flex;
   align-items: center;

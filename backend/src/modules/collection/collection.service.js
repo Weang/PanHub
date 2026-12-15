@@ -160,6 +160,69 @@ export function ingestMissingMovies(collectionId, { max = 50 } = {}) {
   };
 }
 
+/**
+ * 按勾选入库合集里的电影（详情页「所属合集」弹窗使用）。
+ *
+ * 安全性：只接受属于该合集、且本地尚未入库（media_item_id IS NULL）且已上映的电影，
+ * 前端传来的已入库项或伪造 tmdbId 一律忽略，避免重复排队或入库合集外的影片。
+ * 每部电影独立走 ingest.run，互不影响；已有添加任务的影片由 startIngest 去重。
+ */
+export function ingestSelectedMovies(collectionId, tmdbIds = [], { max = 100 } = {}) {
+  const id = Number(collectionId);
+  const collection = repo.getCollection(id);
+  if (!collection) throw Errors.notFound('合集不存在');
+
+  const limit = Math.min(Math.max(Number(max) || 100, 1), 100);
+  const wanted = new Set(
+    (Array.isArray(tmdbIds) ? tmdbIds : [])
+      .map((value) => String(value || '').trim())
+      .filter((value) => /^\d+$/.test(value)),
+  );
+  if (!wanted.size) throw Errors.validation('请至少勾选一部要入库的电影');
+
+  // 合集成员 -> 只允许「属于本合集 + 未入库 + 已上映 + 在勾选列表」的电影
+  const allowed = new Map(
+    repo.listCollectionItems(id)
+      .map((row) => itemDto(row))
+      .filter((item) => item.owned === false && item.released && wanted.has(String(item.tmdbMovieId)))
+      .map((item) => [String(item.tmdbMovieId), item]),
+  );
+
+  const tasks = [];
+  const skipped = [];
+  for (const tmdbId of wanted) {
+    const item = allowed.get(tmdbId);
+    if (!item) {
+      skipped.push({ tmdbId, reason: '不属于该合集、已入库或尚未上映' });
+      continue;
+    }
+    try {
+      const created = startIngest({ tmdbId: String(item.tmdbMovieId), type: 'movie' });
+      tasks.push({
+        tmdbId: String(item.tmdbMovieId),
+        title: item.title,
+        year: item.year,
+        runId: created.run.id,
+        taskId: created.task.id,
+        deduplicated: Boolean(created.deduplicated),
+      });
+    } catch (error) {
+      skipped.push({ tmdbId, title: item.title, reason: error.message });
+    }
+    if (tasks.length + skipped.length >= limit) break;
+  }
+
+  return {
+    collectionId: id,
+    collectionName: collection.name,
+    requested: wanted.size,
+    created: tasks.length,
+    skipped: skipped.length,
+    tasks,
+    skippedItems: skipped,
+  };
+}
+
 /** 某部电影所属合集（详情页入口） */
 export function collectionOfMovie(mediaItemId) {
   const row = repo.collectionOfMovie(mediaItemId);
