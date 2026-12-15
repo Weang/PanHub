@@ -5,6 +5,7 @@ import { Errors } from '../../utils/errors.js';
 import { buildMatchKey } from '../normalize.js';
 import { qualityFromFileName } from '../../utils/fileNaming.js';
 import { FnosJellyfinPaths } from './FnosJellyfinPaths.js';
+import { resolveConnectBase } from './FnosConnectResolver.js';
 
 /**
  * 飞牛影视（fnOS 影视应用，协议名 TriMeMedia）
@@ -171,27 +172,54 @@ export class FnosAdapter extends MediaServerAdapter {
     return [...this.cookieJar].map(([key, value]) => `${key}=${value}`).join('; ') || null;
   }
 
+  /**
+   * 先把 FN Connect 官方 SPA 地址（https://fnos.net/<FN_ID>）解析成中继域名，
+   * 再用得到的地址探测 /v 前缀。中继域名/局域网地址原样返回。
+   * 解析结果按实例缓存，避免每次请求都握手。
+   */
+  async resolveBaseUrl() {
+    if (this._resolvedBase) return this._resolvedBase;
+    try {
+      const relay = await resolveConnectBase(this.rootUrl, { logger: this.logger, timeoutMs: this.timeoutMs });
+      this._resolvedBase = relay || this.rootUrl;
+      if (relay) {
+        this.logger.info('已解析 FN Connect 中继地址', { from: this.rootUrl, to: relay });
+      }
+    } catch (error) {
+      // 解析失败不应静默吞掉：FN Connect 地址若拿不到中继域名，后续连接必然失败，
+      // 抛出可读错误让用户在测试连接阶段就看到原因。
+      throw error;
+    }
+    return this._resolvedBase;
+  }
+
   /** 探测 /v 前缀，返回可用的服务根地址 */
   async resolveHost(force = false) {
     if (this._fnHost && !force) return this._fnHost;
 
+    const baseUrl = await this.resolveBaseUrl();
+
     if (this.apiBasePath !== null && !force) {
-      // 复用上次探测结果：rootUrl 可能已带 /v，也可能需要补上保存的前缀
-      const base = this.rootUrl.replace(/\/+$/, '');
-      if (/\/v$/i.test(base)) this._fnHost = base;
-      else if (this.apiBasePath && this.apiBasePath !== '/') this._fnHost = `${base}${this.apiBasePath}`;
-      else this._fnHost = base;
+      // 复用上次探测结果：apiBasePath 是完整的 pathname（形如 /v），
+      // 必须基于 origin 重建，不能拼到已含路径的 baseUrl 上——否则 FN Connect 中继
+      // 这类带前缀的地址会变成 /xxx/xxx/v。
+      const url = new URL(baseUrl);
+      const savedPath = this.apiBasePath && this.apiBasePath !== '/' ? this.apiBasePath.replace(/\/+$/, '') : '';
+      url.pathname = savedPath || '/';
+      url.search = '';
+      url.hash = '';
+      this._fnHost = url.toString().replace(/\/+$/, '');
       return this._fnHost;
     }
 
-    const url = new URL(this.rootUrl);
+    const url = new URL(baseUrl);
     const rootPath = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '');
     const candidates = [];
     if (/\/v$/i.test(rootPath)) {
-      candidates.push(this.rootUrl);
+      candidates.push(baseUrl);
     } else {
-      candidates.push(`${this.rootUrl}/v`);
-      candidates.push(this.rootUrl);
+      candidates.push(`${baseUrl}/v`);
+      candidates.push(baseUrl);
     }
 
     const failures = [];
@@ -210,8 +238,8 @@ export class FnosAdapter extends MediaServerAdapter {
     }
 
     throw Errors.upstream(
-      '无法连接飞牛影视。请确认地址与端口（影视应用通常是 http://飞牛IP:5666 或 http://飞牛IP:5666/v），并确认影视应用已启动。',
-      { failures },
+      '无法连接飞牛影视服务。请确认地址可访问、影视应用已启动；局域网用 http://IP:5666，远程用 FN Connect 地址 https://fnos.net/你的FN_ID。',
+      { failures, baseUrl },
     );
   }
 
@@ -697,7 +725,13 @@ export class FnosAdapter extends MediaServerAdapter {
     const startedAt = Date.now();
     const warnings = [];
     const host = await this.resolveHost(true);
-    const version = await this.sysVersionAt(host);
+    // 版本探测失败不致命，继续走登录，让真实错误在认证阶段暴露。
+    let version = null;
+    try {
+      version = await this.sysVersionAt(host);
+    } catch (error) {
+      this.logger.warn('飞牛影视版本探测失败，继续尝试登录', { message: error.message });
+    }
     const token = await this.ensureSession();
     const user = await this.getUserInfo(true);
 

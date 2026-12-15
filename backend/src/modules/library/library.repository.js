@@ -43,6 +43,7 @@ export function createServer({
   passwordEnc,
   accessCodeEnc,
   playHost,
+  jellyfinBaseUrl,
   syncEnabled,
   syncIntervalMinutes,
   autoFollowOngoing,
@@ -51,9 +52,9 @@ export function createServer({
   const info = getDb()
     .prepare(
       `INSERT INTO library_server
-        (name, type, base_url, api_key, user_id, username, password, access_code, play_host,
+        (name, type, base_url, api_key, user_id, username, password, access_code, play_host, jellyfin_base_url,
          sync_enabled, sync_interval_minutes, auto_follow_ongoing, created_at, updated_at)
-       VALUES (@name, @type, @baseUrl, @apiKeyEnc, @userId, @username, @passwordEnc, @accessCodeEnc, @playHost,
+       VALUES (@name, @type, @baseUrl, @apiKeyEnc, @userId, @username, @passwordEnc, @accessCodeEnc, @playHost, @jellyfinBaseUrl,
          @syncEnabled, @syncIntervalMinutes, @autoFollowOngoing, @createdAt, @updatedAt)`,
     )
     .run({
@@ -66,6 +67,7 @@ export function createServer({
       passwordEnc: passwordEnc || null,
       accessCodeEnc: accessCodeEnc || null,
       playHost: playHost || null,
+      jellyfinBaseUrl: jellyfinBaseUrl || null,
       syncEnabled: syncEnabled ? 1 : 0,
       syncIntervalMinutes: syncIntervalMinutes ?? 360,
       autoFollowOngoing: autoFollowOngoing ? 1 : 0,
@@ -88,6 +90,7 @@ export function updateServer(id, patch) {
     passwordEnc: 'password',
     accessCodeEnc: 'access_code',
     playHost: 'play_host',
+    jellyfinBaseUrl: 'jellyfin_base_url',
     enabled: 'enabled',
     syncEnabled: 'sync_enabled',
     syncIntervalMinutes: 'sync_interval_minutes',

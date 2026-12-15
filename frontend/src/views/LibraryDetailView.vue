@@ -42,6 +42,7 @@
               <div><dt>密码</dt><dd>{{ server.hasPassword ? '已保存（加密）' : '未配置' }}</dd></div>
               <div><dt>设备访问码</dt><dd>{{ server.accessCodeEnabled ? server.accessCodeMask : '未启用' }}</dd></div>
               <div><dt>外网播放地址</dt><dd>{{ server.playHost || '未配置' }}</dd></div>
+              <div><dt>路径补全地址</dt><dd class="ph-mono">{{ server.jellyfinBaseUrl || '自动推导 / 未启用' }}</dd></div>
             </template>
             <template v-else>
               <div><dt>用户</dt><dd>{{ server.userId || '自动（管理员）' }}</dd></div>

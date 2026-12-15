@@ -36,6 +36,7 @@ export function toPublic(server) {
     accessCodeMask: maskSecret(decryptSecret(server.access_code)),
     accessCodeEnabled: Boolean(server.access_code),
     playHost: server.play_host || null,
+    jellyfinBaseUrl: server.jellyfin_base_url || null,
     authMode: server.type === 'fnos' ? 'password' : 'apiKey',
     enabled: Boolean(server.enabled),
     status: server.status,
@@ -101,6 +102,7 @@ export function createServer(payload = {}) {
     passwordEnc: credentials.password ? encryptSecret(credentials.password) : null,
     accessCodeEnc: credentials.accessCode ? encryptSecret(credentials.accessCode) : null,
     playHost: credentials.playHost,
+    jellyfinBaseUrl: credentials.jellyfinBaseUrl,
     syncEnabled,
     syncIntervalMinutes,
     autoFollowOngoing,
@@ -144,6 +146,9 @@ export function updateServer(id, payload = {}) {
   }
   if (payload.playHost !== undefined) {
     patch.playHost = str(payload.playHost, { field: '播放地址', max: 512 });
+  }
+  if (payload.jellyfinBaseUrl !== undefined) {
+    patch.jellyfinBaseUrl = str(payload.jellyfinBaseUrl, { field: 'Jellyfin 兼容地址', max: 512 });
   }
   if (payload.userId !== undefined) patch.userId = str(payload.userId, { field: '用户 ID', max: 128 });
   if (payload.enabled !== undefined) patch.enabled = payload.enabled === true || payload.enabled === 'true';
@@ -242,6 +247,7 @@ export async function testConfig(payload = {}) {
     password: credentials.password,
     accessCode: credentials.accessCode,
     playHost: credentials.playHost,
+    jellyfinBaseUrl: credentials.jellyfinBaseUrl,
     logger,
   });
   const result = await adapter.testConnection({ includeLibraries: true });
@@ -261,11 +267,12 @@ function readCredentials(type, payload = {}, { requireAll = true } = {}) {
     if (requireAll && !password) throw Errors.validation('飞牛影视需要填写密码');
     const accessCode = str(payload.accessCode, { field: '设备访问码', max: 128, trim: false });
     const playHost = str(payload.playHost, { field: '外网播放地址', max: 512 });
-    return { apiKey: '', userId: null, username, password, accessCode, playHost };
+    const jellyfinBaseUrl = str(payload.jellyfinBaseUrl, { field: 'Jellyfin 兼容地址', max: 512 });
+    return { apiKey: '', userId: null, username, password, accessCode, playHost, jellyfinBaseUrl };
   }
   const apiKey = str(payload.apiKey, { field: 'API Key', required: requireAll, max: 2048, trim: false });
   const userId = str(payload.userId, { field: '用户 ID', max: 128 });
-  return { apiKey, userId, username: null, password: null, accessCode: null, playHost: null };
+  return { apiKey, userId, username: null, password: null, accessCode: null, playHost: null, jellyfinBaseUrl: null };
 }
 
 /** 触发同步（进入任务队列，返回任务 ID） */

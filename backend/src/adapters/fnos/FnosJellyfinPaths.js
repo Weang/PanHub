@@ -25,10 +25,22 @@ function normalizeTitle(value) {
     .trim();
 }
 
-/** 从 fnos 的 5666 地址推导 jellyfin 8005 地址 */
+/**
+ * 从 fnos 的 5666 局域网地址推导 jellyfin 8005 地址。
+ *
+ * 仅在 http + 标准端口（5666 或未写端口）时推导。远程场景（FN Connect 中继、
+ * https、反代、DDNS）下 8005 通常不可达：FN Connect 只转发 443/5666/5667，
+ * 强行推导会让每次同步卡在 8005 认证重试上。返回空串时路径补全安静跳过，
+ * 用户可通过 jellyfinBaseUrl 显式指定可达的兼容层地址。
+ */
 function deriveJellyfinBase(baseUrl) {
   try {
     const url = new URL(baseUrl);
+    if (url.protocol === 'https:') return '';
+    const host = url.hostname.toLowerCase();
+    if (host === 'fnos.net' || host.endsWith('.fnos.net')) return '';
+    // 仅标准 5666（或未写端口，飞牛默认）推导；反代到其它端口时不猜 8005
+    if (url.port && url.port !== '5666') return '';
     url.port = '8005';
     url.pathname = '';
     url.search = '';

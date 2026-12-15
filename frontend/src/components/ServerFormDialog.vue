@@ -49,6 +49,13 @@
           <el-input v-model="form.playHost" placeholder="例如 https://media.example.com" />
           <div class="field-hint">仅用于生成跳转链接，不参与同步。</div>
         </el-form-item>
+        <el-form-item label="文件路径补全地址（可选）">
+          <el-input v-model="form.jellyfinBaseUrl" placeholder="例如 http://192.168.1.10:8005" />
+          <div class="field-hint">
+            本地直连（http + 5666）会自动用 8005 端口补全文件路径。FN Connect / 反代 / DDNS 远程访问时 8005 通常不可达，
+            可在此填写自行暴露的 Jellyfin 兼容层地址；留空则跳过补全，不影响媒体库同步。
+          </div>
+        </el-form-item>
       </template>
 
       <template v-else>
@@ -152,6 +159,7 @@ const form = reactive({
   password: '',
   accessCode: '',
   playHost: '',
+  jellyfinBaseUrl: '',
   syncEnabled: false,
   syncIntervalMinutes: 360,
   autoFollowOngoing: false,
@@ -168,13 +176,13 @@ const isPasswordAuth = computed(() => currentType.value?.authMode === 'password'
 
 const baseUrlPlaceholder = computed(() =>
   isPasswordAuth.value
-    ? 'http://192.168.1.10:5666 或 http://192.168.1.10:5666/v'
+    ? 'http://192.168.1.10:5666 或 https://fnos.net/你的FN_ID'
     : 'http://192.168.1.10:8096 或 http://192.168.1.10:8096/emby',
 );
 
 const baseUrlHint = computed(() =>
   isPasswordAuth.value
-    ? '填飞牛影视的访问地址即可，带不带 /v 都会自动探测。容器内访问请用局域网 IP。'
+    ? '局域网填 http://IP:5666（带不带 /v 都会探测）。远程访问填 FN Connect 官方地址 https://fnos.net/你的FN_ID，系统会自动解析到中继域名；也可以直接填中继域名 https://你的FN_ID.fnos.net。'
     : '从 Docker 容器访问时请用局域网 IP，不要用 127.0.0.1。地址可带或不带 /emby 前缀，系统会自动探测。',
 );
 
@@ -191,6 +199,7 @@ function handleOpen() {
     password: '',
     accessCode: '',
     playHost: '',
+    jellyfinBaseUrl: '',
     syncEnabled: false,
     syncIntervalMinutes: 360,
     autoFollowOngoing: false,
@@ -203,6 +212,7 @@ function handleOpen() {
       userId: props.server.userId || '',
       username: props.server.username || '',
       playHost: props.server.playHost || '',
+      jellyfinBaseUrl: props.server.jellyfinBaseUrl || '',
       syncEnabled: Boolean(props.server.syncEnabled),
       syncIntervalMinutes: props.server.syncIntervalMinutes || 360,
     });
@@ -257,6 +267,7 @@ async function handleTest() {
         payload.password = form.password;
         payload.accessCode = form.accessCode;
         payload.playHost = form.playHost;
+        payload.jellyfinBaseUrl = form.jellyfinBaseUrl;
       } else {
         payload.apiKey = form.apiKey;
       }
@@ -289,6 +300,7 @@ async function handleSave() {
       if (form.password) payload.password = form.password;
       if (form.accessCode) payload.accessCode = form.accessCode;
       payload.playHost = form.playHost.trim();
+      payload.jellyfinBaseUrl = form.jellyfinBaseUrl.trim();
     } else if (form.apiKey.trim()) {
       payload.apiKey = form.apiKey;
     }
