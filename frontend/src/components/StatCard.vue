@@ -1,5 +1,9 @@
 <template>
-  <div class="ph-card stat-card" :class="`tone-${tone}`">
+  <div
+    class="ph-card stat-card"
+    :class="[`tone-${tone}`, { 'stat-clickable': !!to }]"
+    @click="handleClick"
+  >
     <div class="stat-top">
       <span class="stat-icon" :style="{ color: toneColor, background: toneBg }">
         <el-icon v-if="icon"><component :is="icon" /></el-icon>
@@ -19,6 +23,12 @@
 
 <script setup>
 import { computed } from 'vue';
+import { useRouter } from 'vue-router';
+
+const router = useRouter();
+function handleClick() {
+  if (props.to) router.push(props.to);
+}
 
 const props = defineProps({
   label: { type: String, required: true },
@@ -29,6 +39,8 @@ const props = defineProps({
   tone: { type: String, default: 'accent' },
   loading: { type: Boolean, default: false },
   format: { type: Boolean, default: false },
+  /** 传入路由地址后整卡可点击跳转（快捷入口），不传则保持纯展示 */
+  to: { type: String, default: '' },
 });
 
 const TONES = {
@@ -48,3 +60,15 @@ const displayValue = computed(() => {
   return value;
 });
 </script>
+
+<style scoped>
+.stat-card.stat-clickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.stat-card.stat-clickable:hover {
+  border-color: var(--ph-accent);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
+}
+</style>
