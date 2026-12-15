@@ -59,6 +59,20 @@
                   <span>已入库待媒体库刷新</span>
                 </el-button>
               </template>
+              <!-- 未入库且未播出：只显示预定按钮，上映后自动搜寻入库并追更 -->
+              <template v-else-if="!inLibrary && isUnaired">
+                <el-button v-if="!myReservation" type="primary" size="large" :loading="reserving" @click="reserve">
+                  <el-icon><Clock /></el-icon>
+                  <span>预定</span>
+                </el-button>
+                <el-button v-else size="large" plain @click="cancelReserve">
+                  <el-icon><Clock /></el-icon>
+                  <span>已预订（点击取消）</span>
+                </el-button>
+                <span v-if="isSeries" class="ph-muted" style="font-size: 12px; align-self: center">
+                  上映播出后自动搜寻入库并追更
+                </span>
+              </template>
               <!-- 未入库：已完结显示「添加入库」，未完结显示「入库并添加追更」 -->
               <template v-else-if="!inLibrary">
                 <el-button type="primary" size="large" @click="openIngest(false)">
@@ -559,6 +573,15 @@ const selectedEpisodes = ref(new Set());    // `${season}:${episode}`
 const expandedSeasons = ref(new Set());     // 展开的季号集合，默认全收起
 const pendingFollow = ref(false);   // 入库完成后自动建追更规则
 
+// 预定（未播出影视到期自动入库并追更）
+const reservations = ref([]);
+const reserving = ref(false);
+const myReservation = computed(() => {
+  const id = String(tmdbId.value || '').trim();
+  const kind = isSeries.value ? 'series' : 'movie';
+  return reservations.value.find((item) => String(item.tmdbId) === id && item.type === kind) || null;
+});
+
 // 所属合集：海报墙成员（点击进合集详情）
 const collectionItems = ref([]);
 let pollTimer = null;
@@ -601,6 +624,14 @@ const isOngoing = computed(() => {
   return Boolean(tmdb.value?.nextEpisodeAirDate || detail.value?.item?.nextEpisodeAirDate);
 });
 const hasFollowRule = computed(() => Boolean(detail.value?.follow?.hasRule));
+
+// 未播出：上映/首播日期在未来（截图里 2026 年「制作中」的剧集即属此类）
+const releaseDate = computed(() => tmdb.value?.releaseDate || detail.value?.item?.releaseDate || null);
+const isUnaired = computed(() => {
+  const date = String(releaseDate.value || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  return date > new Date().toISOString().slice(0, 10);
+});
 
 // 播放：取第一个有 webUrl 的媒体服务器组
 const playUrl = computed(() => {
@@ -939,6 +970,51 @@ function play() {
   window.open(playUrl.value, '_blank', 'noopener,noreferrer');
 }
 
+async function loadReservations() {
+  try {
+    const result = await api.reservations.list();
+    reservations.value = result?.items || [];
+  } catch {
+    reservations.value = [];
+  }
+}
+
+async function reserve() {
+  const id = String(tmdbId.value || '').trim();
+  if (!/^\d+$/.test(id)) {
+    ElMessage.warning('该条目没有 TMDB ID，无法预定');
+    return;
+  }
+  reserving.value = true;
+  try {
+    await api.reservations.create({
+      tmdbId: id,
+      type: isSeries.value ? 'series' : 'movie',
+      title: title.value,
+      posterUrl: posterUrl.value,
+      releaseDate: releaseDate.value,
+    });
+    await loadReservations();
+    ElMessage.success('已预定，上映播出后将自动搜寻入库' + (isSeries.value ? '并追更' : ''));
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    reserving.value = false;
+  }
+}
+
+async function cancelReserve() {
+  const current = myReservation.value;
+  if (!current) return;
+  try {
+    await api.reservations.cancel(current.id);
+    await loadReservations();
+    ElMessage.success('已取消预定');
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+}
+
 async function openIngest(autoFollow = false) {
   pendingFollow.value = autoFollow;
   const id = String(tmdbId.value || '').trim();
@@ -1217,6 +1293,7 @@ async function load() {
     // 所属合集：加载成员海报（不阻塞详情页主体）
     if (movieCollection.value?.id) loadCollectionMembers();
     else collectionItems.value = [];
+    loadReservations();
   } catch (error) {
     ElMessage.error(error.message);
     detail.value = null;

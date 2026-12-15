@@ -16,6 +16,7 @@ import {
 } from '../follow/follow.service.js';
 import { refreshAllCollections, syncCollectionsFromLibrary } from '../collection/collection.service.js';
 import { runIngest } from '../ingest/ingest.service.js';
+import { runReservation } from '../reservation/reservation.service.js';
 
 /** 注册任务处理器：所有耗时操作统一在任务队列中执行 */
 export function registerTaskHandlers(queue = taskQueue) {
@@ -140,6 +141,9 @@ export function registerTaskHandlers(queue = taskQueue) {
 
   // 添加入库：搜索 → 自动选优 → 转存临时目录 → 整理重命名 → 移动到正式目录
   queue.register('ingest.run', async (ctx) => runIngest(ctx, ctx.task.payload || {}));
+
+  // 预定到期：自动搜寻入库，入库完成后为剧集建追更规则
+  queue.register('reservation.run', async (ctx) => runReservation(ctx.task.payload || {}, ctx));
 
   return queue;
 }

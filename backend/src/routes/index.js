@@ -16,6 +16,7 @@ import followRoutes from '../modules/follow/follow.routes.js';
 import movieCollectionRoutes from '../modules/collection/collection.routes.js';
 import ingestRoutes from '../modules/ingest/ingest.routes.js';
 import discoverRoutes from '../modules/discover/discover.routes.js';
+import reservationRoutes from '../modules/reservation/reservation.routes.js';
 import { getLibraryDetail, listLibraries } from '../modules/library/library.service.js';
 import { ok } from '../utils/respond.js';
 
@@ -38,6 +39,7 @@ router.use('/follow', followRoutes);
 router.use('/movie-collections', movieCollectionRoutes);
 router.use('/ingest', ingestRoutes);
 router.use('/discover', discoverRoutes);
+router.use('/reservations', reservationRoutes);
 router.use('/', eventsRoutes);
 
 // 扁平媒体库列表（跨服务器）

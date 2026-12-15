@@ -3,6 +3,7 @@ import { createLogger } from '../utils/logger.js';
 import * as libraryRepo from '../modules/library/library.repository.js';
 import { taskQueue } from '../modules/task/task.queue.js';
 import { getSetting } from '../modules/settings/settings.service.js';
+import { scheduleDueReservations } from '../modules/reservation/reservation.service.js';
 
 const logger = createLogger({ module: 'scheduler' });
 let timer = null;
@@ -32,10 +33,21 @@ function tickFollow() {
 }
 
 /** 按各服务器配置的间隔触发同步；未到间隔不重复入队（队列内部还会按 dedupeKey 去重） */
+/** 检查到上映时间的预定，入队自动入库任务（每次 tick 检查，队列内按 dedupeKey 去重） */
+function tickReservations() {
+  try {
+    const result = scheduleDueReservations(taskQueue);
+    if (result.queued) logger.info('到期预定已入队', { due: result.due, queued: result.queued });
+  } catch (error) {
+    logger.error('预定调度异常', { message: error.message });
+  }
+}
+
 function tick() {
   try {
     // 追更检查与媒体库同步开关相互独立，先执行避免被 autoSyncEnabled=false 提前返回。
     tickFollow();
+    tickReservations();
     if (!getSetting('sync.autoSyncEnabled')) return;
     const servers = libraryRepo.listSyncableServers();
     const nowMs = Date.now();
