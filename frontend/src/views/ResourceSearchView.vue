@@ -2,9 +2,9 @@
   <div>
     <PageHeader title="搜索资源" description="跨 PanSou / 片库 / SeedHub 搜索网盘资源，按网盘筛选、预览文件、检测有效性后一键转存。">
       <template #actions>
-        <el-button :loading="searching" type="primary" @click="doSearch">
-          <el-icon><Search /></el-icon>
-          <span>搜索</span>
+        <el-button type="primary" plain @click="openDirectDialog">
+          <el-icon><Link /></el-icon>
+          <span>分享链接直接转存</span>
         </el-button>
       </template>
     </PageHeader>
@@ -20,39 +20,10 @@
         >
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
+        <el-button type="primary" size="large" :loading="searching" @click="doSearch">搜索</el-button>
       </div>
       <div class="hint-row ph-muted">
         搜索源由系统设置里的搜索渠道决定（PanSou / 片库 / SeedHub）；转存目录按网盘配置自动处理。
-      </div>
-    </div>
-
-    <!-- 分享链接直接转存 -->
-    <div class="ph-card pad direct-card">
-      <div class="direct-head">
-        <div>
-          <div class="direct-title">分享链接直接转存</div>
-          <div class="ph-muted direct-hint">粘贴网盘分享链接，自动识别网盘类型并转存到已配置的目标目录。</div>
-        </div>
-      </div>
-      <div class="direct-row">
-        <el-input
-          v-model="shareLink"
-          placeholder="粘贴分享链接，例如 https://pan.quark.cn/s/xxxxxxxx"
-          clearable
-          @keyup.enter="doDirectTransfer"
-        >
-          <template #prefix><el-icon><Link /></el-icon></template>
-        </el-input>
-        <el-input v-model="shareCode" class="direct-code" placeholder="提取码（可选）" clearable />
-        <el-button type="primary" :loading="directTransferring" @click="doDirectTransfer">直接转存</el-button>
-      </div>
-      <div v-if="detectedCloud" class="direct-detected ph-muted">
-        识别为：<b>{{ detectedCloudLabel }}</b>
-        <template v-if="!detectedCloudConfigured">
-          <span class="direct-warn"> · 未添加{{ detectedCloudLabel }}</span>
-          <el-button link type="primary" size="small" @click="goAddCloud">去添加网盘</el-button>
-        </template>
-        <span v-else class="direct-ok"> · 已配置账号，可直接转存</span>
       </div>
     </div>
 
@@ -145,6 +116,40 @@
     <div v-else class="ph-card pad">
       <EmptyState :icon="Search" title="输入关键词搜索资源" description="支持跨多个搜索源，结果按网盘类型筛选。" />
     </div>
+
+    <!-- 分享链接直接转存弹窗 -->
+    <el-dialog v-model="directDialog" title="分享链接直接转存" width="min(560px, 94vw)" append-to-body>
+      <div class="direct-hint ph-muted">
+        粘贴网盘分享链接，自动识别网盘类型并转存到已配置的目标目录。
+      </div>
+      <div class="direct-field">
+        <div class="direct-label">分享链接</div>
+        <el-input
+          v-model="shareLink"
+          placeholder="例如 https://pan.quark.cn/s/xxxxxxxx"
+          clearable
+          @keyup.enter="doDirectTransfer"
+        >
+          <template #prefix><el-icon><Link /></el-icon></template>
+        </el-input>
+      </div>
+      <div class="direct-field">
+        <div class="direct-label">提取码（可选）</div>
+        <el-input v-model="shareCode" placeholder="如有提取码请填写" clearable />
+      </div>
+      <div v-if="detectedCloud" class="direct-detected ph-muted">
+        识别为：<b>{{ detectedCloudLabel }}</b>
+        <template v-if="!detectedCloudConfigured">
+          <span class="direct-warn"> · 未添加{{ detectedCloudLabel }}</span>
+          <el-button link type="primary" size="small" @click="goAddCloud">去添加网盘</el-button>
+        </template>
+        <span v-else class="direct-ok"> · 已配置账号，可直接转存</span>
+      </div>
+      <template #footer>
+        <el-button @click="directDialog = false">取消</el-button>
+        <el-button type="primary" :loading="directTransferring" @click="doDirectTransfer">直接转存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -168,6 +173,7 @@ const channelErrors = ref([]);
 const activeCloud = ref('all');
 
 // 分享链接直接转存
+const directDialog = ref(false);
 const shareLink = ref('');
 const shareCode = ref('');
 const directTransferring = ref(false);
@@ -209,7 +215,14 @@ async function loadCloudData() {
 }
 
 function goAddCloud() {
+  directDialog.value = false;
   router.push({ path: '/cloud', query: { add: detectedCloud.value || '' } });
+}
+
+function openDirectDialog() {
+  shareLink.value = '';
+  shareCode.value = '';
+  directDialog.value = true;
 }
 
 async function doDirectTransfer() {
@@ -236,6 +249,7 @@ async function doDirectTransfer() {
       ElMessage.success('已创建转存任务，可在任务中心查看进度');
       shareLink.value = '';
       shareCode.value = '';
+      directDialog.value = false;
     } else {
       ElMessage.error(result.rejected?.[0]?.reason || '转存失败');
     }
@@ -425,47 +439,42 @@ async function transferOne(item) {
 .search-card { margin-bottom: 14px; }
 .search-row { display: flex; align-items: center; gap: 10px; }
 .search-row :deep(.el-input:first-child) { flex: 1; }
-.hint-row { font-size: 12px; margin-top: 8px; }
+.hint-row { font-size: 14px; margin-top: 8px; }
 
-.direct-card { margin-bottom: 14px; }
-.direct-head { margin-bottom: 10px; }
-.direct-title { font-size: 13.5px; font-weight: 600; }
-.direct-hint { font-size: 12px; margin-top: 3px; }
-.direct-row { display: flex; gap: 10px; align-items: center; }
-.direct-row :deep(.el-input:first-child) { flex: 1; }
-.direct-code { width: 150px; flex: none; }
-.direct-detected { font-size: 12px; margin-top: 8px; }
+.direct-hint { font-size: 14.5px; margin-bottom: 16px; }
+.direct-field { margin-bottom: 14px; }
+.direct-label { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+.direct-detected { font-size: 14.5px; margin-top: 2px; }
 .direct-warn { color: var(--ph-warn); }
 .direct-ok { color: var(--ph-success, #16a34a); }
-@media (max-width: 640px) { .direct-row { flex-wrap: wrap; } .direct-code { width: 100%; } }
 
 .cloud-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .cloud-tab {
   border: 1px solid var(--ph-border); background: transparent; color: var(--ph-text-2);
-  font-size: 12.5px; padding: 6px 14px; border-radius: 16px; cursor: pointer;
+  font-size: 14.5px; padding: 6px 14px; border-radius: 16px; cursor: pointer;
 }
 .cloud-tab:hover { border-color: var(--ph-accent); }
 .cloud-tab.is-active { background: var(--ph-accent); color: #fff; border-color: var(--ph-accent); }
-.tab-count { margin-left: 4px; opacity: 0.8; font-size: 11px; }
+.tab-count { margin-left: 4px; opacity: 0.8; font-size: 13px; }
 
-.result-meta { font-size: 12.5px; margin: 10px 2px; }
-.error-block { display: flex; gap: 8px; align-items: flex-start; color: var(--ph-warn); font-size: 12.5px; margin-bottom: 10px; }
+.result-meta { font-size: 14.5px; margin: 10px 2px; }
+.error-block { display: flex; gap: 8px; align-items: flex-start; color: var(--ph-warn); font-size: 14.5px; margin-bottom: 10px; }
 .resource-list { display: flex; flex-direction: column; gap: 10px; }
 .resource-card { padding: 12px 14px; }
 .resource-main { min-width: 0; }
-.resource-title { font-size: 13.5px; font-weight: 600; line-height: 1.4; word-break: break-word; }
+.resource-title { font-size: 15.5px; font-weight: 600; line-height: 1.4; word-break: break-word; }
 .resource-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
-.res-tag { font-size: 11px; padding: 1px 7px; border-radius: 4px; background: var(--ph-panel-3); color: var(--ph-text-2); }
+.res-tag { font-size: 13px; padding: 1px 7px; border-radius: 4px; background: var(--ph-panel-3); color: var(--ph-text-2); }
 .res-tag.source.pansou { background: #2d6cdf; color: #fff; }
 .res-tag.source.pianku { background: #8b5cf6; color: #fff; }
 .res-tag.source.seedhub { background: #0d9488; color: #fff; }
 .res-tag.valid { background: #16a34a; color: #fff; }
 .res-tag.invalid { background: #dc2626; color: #fff; }
 .res-tag.checking, .res-tag.unknown { background: var(--ph-panel-3); color: var(--ph-text-3); }
-.resource-date { font-size: 11.5px; margin-top: 6px; }
+.resource-date { font-size: 13.5px; margin-top: 6px; }
 .resource-actions { display: flex; gap: 8px; margin-top: 10px; }
 
-.preview-panel { margin-top: 10px; padding: 10px 12px; background: var(--ph-panel-2); border-radius: 7px; font-size: 12px; }
+.preview-panel { margin-top: 10px; padding: 10px 12px; background: var(--ph-panel-2); border-radius: 7px; font-size: 14px; }
 .preview-head { margin-bottom: 6px; }
 .file-list { max-height: 240px; overflow-y: auto; }
 .file-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
