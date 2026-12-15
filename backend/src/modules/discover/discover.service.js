@@ -212,6 +212,10 @@ function tmdbItem(adapter, raw, type) {
     originalTitle: isTv ? raw.original_name : raw.original_title,
     year: date ? Number(String(date).slice(0, 4)) : null,
     overview: raw.overview || null,
+    genres: (raw.genre_ids || [])
+      .map((id) => (GENRES[isTv ? 'tv' : 'movie'] || []).find((g) => g.value === String(id))?.label)
+      .filter(Boolean)
+      .slice(0, 2),
     posterUrl: IMAGE(adapter, raw.poster_path, 'w342'),
     backdropUrl: IMAGE(adapter, raw.backdrop_path, 'w780'),
     rating: Number.isFinite(raw.vote_average) ? Number(raw.vote_average.toFixed(1)) : null,
@@ -427,6 +431,8 @@ async function fetchDouban({ type = 'movie', tag = '热门', page = 1, pageSize 
     originalTitle: null,
     year: null,
     overview: null,
+    // 豆瓣接口给出的是类型名字符串数组（如 ["剧情","犯罪"]）
+    genres: Array.isArray(raw.genres) ? raw.genres.slice(0, 2) : [],
     // 豆瓣图片有防盗链，统一走后端代理
     posterUrl: raw.cover ? `/api/discover/douban-image?url=${encodeURIComponent(raw.cover)}` : null,
     backdropUrl: null,
