@@ -106,6 +106,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { skipNextScroll } from '../router/index.js';
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import FeedPoster from '../components/FeedPoster.vue';
@@ -154,7 +155,12 @@ function syncQuery() {
   } else if (filters.tag) {
     query.tag = filters.tag;
   }
-  router.replace({ path: '/online/list', query });
+  // 只有 URL 真的变化才标记跳过滚动（否则标志会残留到下次正常导航）
+  const target = router.resolve({ path: '/online/list', query }).fullPath;
+  if (target !== route.fullPath) {
+    skipNextScroll();
+    router.replace({ path: '/online/list', query });
+  }
 }
 
 const sortOptions = computed(() => options.value.sorts || []);

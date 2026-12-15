@@ -122,10 +122,22 @@ const routes = [
   },
 ];
 
+// 列表页同步筛选/页码到 URL 时标记跳过滚动，避免触底加载更多后被拉回顶部
+let skipScrollOnce = false;
+export function skipNextScroll() {
+  skipScrollOnce = true;
+}
+
 const router = createRouter({
   history: createWebHistory(),
   routes,
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior: () => {
+    if (skipScrollOnce) {
+      skipScrollOnce = false;
+      return false; // 保持当前滚动位置
+    }
+    return { top: 0 };
+  },
 });
 
 router.afterEach((to) => {
