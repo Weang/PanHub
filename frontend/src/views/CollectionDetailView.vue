@@ -53,7 +53,17 @@
 
             <div class="hero-actions">
               <el-button
-                v-if="missingCount"
+                v-if="showIngestAll"
+                type="primary"
+                size="large"
+                :loading="ingesting"
+                @click="ingestMissing"
+              >
+                <el-icon><Plus /></el-icon>
+                <span>一键入库所有电影</span>
+              </el-button>
+              <el-button
+                v-else-if="missingCount"
                 type="primary"
                 plain
                 size="large"
@@ -61,23 +71,8 @@
                 @click="ingestMissing"
               >
                 <el-icon><Plus /></el-icon>
-                <span>一键补齐已上映电影</span>
+                <span>一键补齐</span>
               </el-button>
-              <el-button type="primary" size="large" :loading="refreshing" @click="refreshOne">
-                <el-icon><Refresh /></el-icon>
-                <span>从 TMDB 刷新成员</span>
-              </el-button>
-              <a
-                class="tmdb-link"
-                :href="`https://www.themoviedb.org/collection/${collection.tmdbCollectionId}`"
-                target="_blank"
-                rel="noopener"
-              >
-                <el-button size="large">
-                  <el-icon><Link /></el-icon>
-                  <span>TMDB 页面</span>
-                </el-button>
-              </a>
             </div>
 
             <div class="progress-wrap">
@@ -101,7 +96,7 @@
             </el-radio-group>
           </div>
           <div v-if="!items.length" class="ph-muted empty-hint">
-            该合集还没有成员数据。点「从 TMDB 刷新成员」拉取完整成员列表。
+            该合集还没有成员数据，可在电影合集页刷新该合集后重试。
           </div>
           <div v-else-if="!visibleItems.length" class="ph-muted empty-hint">
             当前筛选下没有影片。
@@ -145,14 +140,13 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Back, Link, Plus, Refresh } from '@element-plus/icons-vue';
+import { Back, Plus } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 
 const route = useRoute();
 const router = useRouter();
 const loading = ref(true);
-const refreshing = ref(false);
 const ingesting = ref(false);
 const detail = ref(null);
 const posterFailed = ref(false);
@@ -163,6 +157,8 @@ const items = computed(() => detail.value?.items || []);
 const ownedCount = computed(() => items.value.filter((item) => item.owned).length);
 // 未上映（released=false）不计缺失，与后端统计口径一致
 const missingCount = computed(() => items.value.filter((item) => !item.owned && item.released !== false).length);
+// 一部都没入库时显示「一键入库所有电影」，部分入库且有缺失时显示「一键补齐」
+const showIngestAll = computed(() => items.value.length > 0 && ownedCount.value === 0 && missingCount.value > 0);
 const upcomingCount = computed(() => items.value.filter((item) => !item.owned && item.released === false).length);
 // 应入库总数只算已上映（未上映不计缺失）
 const dueCount = computed(() => items.value.filter((item) => item.owned || item.released !== false).length);
@@ -221,18 +217,6 @@ async function ingestMissing() {
     ElMessage.error(error.message);
   } finally {
     ingesting.value = false;
-  }
-}
-
-async function refreshOne() {
-  refreshing.value = true;
-  try {
-    detail.value = await api.movieCollections.refreshOne(route.params.id);
-    ElMessage.success('已从 TMDB 刷新合集成员');
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    refreshing.value = false;
   }
 }
 
