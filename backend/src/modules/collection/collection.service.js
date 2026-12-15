@@ -223,6 +223,19 @@ export function ingestSelectedMovies(collectionId, tmdbIds = [], { max = 100 } =
   };
 }
 
+/**
+ * 按 TMDB 合集 ID 解析出本地合集详情（搜索结果点击进入合集详情用）。
+ * 本地已有直接返回；没有则从 TMDB 拉取成员落库，避免搜索到的合集点进去是空的。
+ */
+export async function resolveCollectionByTmdbId(tmdbCollectionId) {
+  const id = String(tmdbCollectionId || '').trim();
+  if (!/^\d+$/.test(id)) throw Errors.validation('合集 TMDB ID 不合法');
+  const existing = repo.getCollectionByTmdbId(id);
+  if (existing) return getCollectionDetail(existing.id);
+  const detail = await refreshCollection(id);
+  return detail;
+}
+
 /** 某部电影所属合集（详情页入口） */
 export function collectionOfMovie(mediaItemId) {
   const row = repo.collectionOfMovie(mediaItemId);

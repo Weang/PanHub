@@ -38,6 +38,16 @@ router.post('/sync', (req, res) => {
   res.json({ ok: true, data: { task, deduplicated } });
 });
 
+/** 搜索结果点合集用：按 TMDB ID 找本地合集，没有就从 TMDB 拉取 */
+router.post('/resolve', async (req, res, next) => {
+  try {
+    const data = await service.resolveCollectionByTmdbId(req.body?.tmdbId || req.body?.tmdbCollectionId);
+    res.json({ ok: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/:id', (req, res) => {
   res.json({ ok: true, data: service.getCollectionDetail(req.params.id) });
 });

@@ -24,7 +24,13 @@
       <!-- 搜索结果 -->
       <template v-if="searchMode">
         <div class="section-head">
-          <h2 class="section-title">搜索结果<span class="section-count">· {{ items.length }} 条</span></h2>
+          <h2 class="section-title">搜索结果<span class="section-count">· {{ filteredItems.length }} 条</span></h2>
+        </div>
+        <div class="search-tabs">
+          <button v-for="tab in searchTabs" :key="tab.value" type="button" class="search-tab"
+            :class="{ 'is-active': searchType === tab.value }" @click="searchType = tab.value">
+            {{ tab.label }}
+          </button>
         </div>
         <div v-if="searching" class="poster-grid">
           <div v-for="n in 12" :key="n" class="ph-card" style="overflow: hidden">
@@ -39,8 +45,8 @@
             </el-skeleton>
           </div>
         </div>
-        <div v-else-if="items.length" class="poster-grid">
-          <div v-for="item in items" :key="feedItemKey(item)" class="feed-card" @click="openItem(item)">
+        <div v-else-if="filteredItems.length" class="poster-grid">
+          <div v-for="item in filteredItems" :key="feedItemKey(item)" class="feed-card" @click="openItem(item)">
             <FeedPoster :item="item" />
           </div>
         </div>
@@ -99,7 +105,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { ArrowRight, Film, Refresh, Search, Warning } from '@element-plus/icons-vue';
@@ -129,6 +135,16 @@ const keyword = ref('');
 const items = ref([]);
 const errorMessage = ref('');
 const opening = ref(false);
+const searchType = ref('all');
+const searchTabs = [
+  { value: 'all', label: '全部' },
+  { value: 'movie', label: '电影' },
+  { value: 'series', label: '电视剧' },
+  { value: 'collection', label: '合集' },
+];
+const filteredItems = computed(() =>
+  searchType.value === 'all' ? items.value : items.value.filter((item) => item.type === searchType.value),
+);
 const sections = ref(SECTION_DEFS.map((def) => ({ ...def, items: [] })));
 
 function sectionParams(def, page = 1, pageSize = 14) {
@@ -203,7 +219,16 @@ function exitSearch() {
   items.value = [];
 }
 
-function openItem(item) {
+async function openItem(item) {
+  if (item?.type === 'collection' && item.tmdbId) {
+    try {
+      const result = await api.movieCollections.resolve(item.tmdbId);
+      router.push({ name: 'collection-detail', params: { id: result.collection.id } });
+    } catch (error) {
+      ElMessage.error(error.message);
+    }
+    return;
+  }
   openDiscoverItem(item, router, opening);
 }
 
@@ -235,6 +260,14 @@ onMounted(async () => {
 }
 .online-search-inner :deep(.el-input) { flex: 1; width: auto; }
 .online-content { min-height: 40vh; }
+
+.search-tabs { display: flex; gap: 8px; margin: 4px 0 14px; }
+.search-tab {
+  border: 1px solid var(--ph-border); background: transparent; color: var(--ph-text-2);
+  font-size: 12.5px; padding: 5px 16px; border-radius: 16px; cursor: pointer;
+}
+.search-tab:hover { border-color: var(--ph-accent); }
+.search-tab.is-active { background: var(--ph-accent); color: #fff; border-color: var(--ph-accent); }
 
 .rail-section { margin-bottom: 26px; }
 .section-head {

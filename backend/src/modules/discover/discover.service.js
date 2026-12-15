@@ -566,10 +566,35 @@ export async function search(query = {}) {
   if (!type || type === 'tv') {
     tasks.push(adapter.get('/search/tv', { query: keyword, language: adapter.language, page, include_adult: 'false' }).then((d) => ['tv', d]));
   }
+  if (!type || type === 'collection') {
+    tasks.push(
+      adapter.get('/search/collection', { query: keyword, language: adapter.language, page })
+        .then((d) => ['collection', d])
+        .catch(() => ['collection', { results: [] }]),
+    );
+  }
   const settled = await Promise.all(tasks);
   const items = [];
   for (const [kind, data] of settled) {
-    for (const raw of data?.results || []) items.push(tmdbItem(adapter, raw, kind));
+    for (const raw of data?.results || []) {
+      if (kind === 'collection') {
+        items.push({
+          source: 'tmdb',
+          type: 'collection',
+          tmdbId: String(raw.id),
+          title: raw.name,
+          originalTitle: raw.original_name || null,
+          overview: raw.overview || null,
+          posterUrl: adapter.imageUrl(raw.poster_path, 'w342'),
+          backdropUrl: adapter.imageUrl(raw.backdrop_path, 'w780'),
+          year: null,
+          rating: null,
+          popularity: 0,
+        });
+      } else {
+        items.push(tmdbItem(adapter, raw, kind));
+      }
+    }
   }
   // 电影与剧集混排时按热度排序，避免结果顺序忽上忽下
   items.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
