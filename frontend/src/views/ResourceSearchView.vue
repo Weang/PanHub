@@ -228,13 +228,15 @@ async function doSearch() {
     const result = await api.resources.search({ keyword: q });
     resources.value = result.items || [];
     channelErrors.value = result.channelErrors || [];
+    // 结果先展示，有效性检测放后台跑，不阻塞页面（否则骨架屏要等全部检测完才消失）
     if (!resources.value.length) ElMessage.info('没有找到资源');
-    await checkAll(resources.value);
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
     searching.value = false;
   }
+  // 后台逐条检测，边检测边更新状态；不 await
+  checkAll(resources.value);
 }
 
 /** 并发（限 5）逐条检测资源有效性 */
@@ -257,7 +259,7 @@ async function checkAll(items) {
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(5, targets.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(10, targets.length) }, worker));
   checking.value = false;
 }
 
