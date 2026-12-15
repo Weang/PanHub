@@ -26,6 +26,36 @@
       </div>
     </div>
 
+    <!-- 分享链接直接转存 -->
+    <div class="ph-card pad direct-card">
+      <div class="direct-head">
+        <div>
+          <div class="direct-title">分享链接直接转存</div>
+          <div class="ph-muted direct-hint">粘贴网盘分享链接，自动识别网盘类型并转存到已配置的目标目录。</div>
+        </div>
+      </div>
+      <div class="direct-row">
+        <el-input
+          v-model="shareLink"
+          placeholder="粘贴分享链接，例如 https://pan.quark.cn/s/xxxxxxxx"
+          clearable
+          @keyup.enter="doDirectTransfer"
+        >
+          <template #prefix><el-icon><Link /></el-icon></template>
+        </el-input>
+        <el-input v-model="shareCode" class="direct-code" placeholder="提取码（可选）" clearable />
+        <el-button type="primary" :loading="directTransferring" @click="doDirectTransfer">直接转存</el-button>
+      </div>
+      <div v-if="detectedCloud" class="direct-detected ph-muted">
+        识别为：<b>{{ detectedCloudLabel }}</b>
+        <template v-if="!detectedCloudConfigured">
+          <span class="direct-warn"> · 未添加{{ detectedCloudLabel }}</span>
+          <el-button link type="primary" size="small" @click="goAddCloud">去添加网盘</el-button>
+        </template>
+        <span v-else class="direct-ok"> · 已配置账号，可直接转存</span>
+      </div>
+    </div>
+
     <!-- 网盘 tab -->
     <div v-if="hasSearched" class="cloud-tabs">
       <button
@@ -119,13 +149,16 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Film, Search, Warning } from '@element-plus/icons-vue';
+import { Film, Link, Search, Warning } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { formatBytes, formatDateTime } from '../utils/format.js';
+
+const router = useRouter();
 
 const keyword = ref('');
 const searching = ref(false);
@@ -133,6 +166,87 @@ const hasSearched = ref(false);
 const resources = ref([]);
 const channelErrors = ref([]);
 const activeCloud = ref('all');
+
+// 分享链接直接转存
+const shareLink = ref('');
+const shareCode = ref('');
+const directTransferring = ref(false);
+const cloudAccounts = ref([]);
+const cloudProviders = ref([]);
+
+/** 按链接域名识别网盘类型 */
+function detectCloudType(url) {
+  const u = String(url || '').toLowerCase();
+  if (!u) return null;
+  if (/pan\.quark\.cn|quark/.test(u)) return 'quark';
+  if (/drive\.uc\.cn|uc\.cn/.test(u)) return 'uc';
+  if (/115\.com|115cdn/.test(u)) return '115';
+  if (/123pan\.com|123684\.com/.test(u)) return '123';
+  if (/aliyundrive\.com|alipan\.com/.test(u)) return 'aliyun';
+  if (/caiyun\.139\.com/.test(u)) return 'tianyi';
+  return null;
+}
+const detectedCloud = computed(() => detectCloudType(shareLink.value));
+const detectedProvider = computed(() =>
+  cloudProviders.value.find((p) => p.value === detectedCloud.value) || null,
+);
+const detectedCloudLabel = computed(() =>
+  detectedProvider.value?.label || detectedCloud.value || '未知网盘',
+);
+const detectedCloudConfigured = computed(() =>
+  Boolean(detectedCloud.value) && cloudAccounts.value.some((a) => a.provider === detectedCloud.value),
+);
+
+async function loadCloudData() {
+  try {
+    const [accounts, providers] = await Promise.all([api.cloud.accounts(), api.cloud.providers()]);
+    cloudAccounts.value = Array.isArray(accounts) ? accounts : (accounts?.items || []);
+    cloudProviders.value = providers || [];
+  } catch {
+    cloudAccounts.value = [];
+    cloudProviders.value = [];
+  }
+}
+
+function goAddCloud() {
+  router.push({ path: '/cloud', query: { add: detectedCloud.value || '' } });
+}
+
+async function doDirectTransfer() {
+  const url = shareLink.value.trim();
+  if (!url) {
+    ElMessage.warning('请粘贴网盘分享链接');
+    return;
+  }
+  const cloudType = detectCloudType(url);
+  if (!cloudType) {
+    ElMessage.warning('无法识别该链接的网盘类型，请确认链接是否正确');
+    return;
+  }
+  if (!cloudAccounts.value.some((a) => a.provider === cloudType)) {
+    ElMessage.warning(`请先添加${detectedCloudLabel.value}账号后再转存`);
+    return;
+  }
+  directTransferring.value = true;
+  try {
+    const result = await api.transfers.create({
+      items: [{ shareUrl: url, cloudType, accessCode: shareCode.value.trim() }],
+    });
+    if (result.transfers?.length) {
+      ElMessage.success('已创建转存任务，可在任务中心查看进度');
+      shareLink.value = '';
+      shareCode.value = '';
+    } else {
+      ElMessage.error(result.rejected?.[0]?.reason || '转存失败');
+    }
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    directTransferring.value = false;
+  }
+}
+
+onMounted(loadCloudData);
 
 const validity = reactive({});   // id -> { supported, valid, message }
 const previewFiles = reactive({});
@@ -312,6 +426,18 @@ async function transferOne(item) {
 .search-row { display: flex; align-items: center; gap: 10px; }
 .search-row :deep(.el-input:first-child) { flex: 1; }
 .hint-row { font-size: 12px; margin-top: 8px; }
+
+.direct-card { margin-bottom: 14px; }
+.direct-head { margin-bottom: 10px; }
+.direct-title { font-size: 13.5px; font-weight: 600; }
+.direct-hint { font-size: 12px; margin-top: 3px; }
+.direct-row { display: flex; gap: 10px; align-items: center; }
+.direct-row :deep(.el-input:first-child) { flex: 1; }
+.direct-code { width: 150px; flex: none; }
+.direct-detected { font-size: 12px; margin-top: 8px; }
+.direct-warn { color: var(--ph-warn); }
+.direct-ok { color: var(--ph-success, #16a34a); }
+@media (max-width: 640px) { .direct-row { flex-wrap: wrap; } .direct-code { width: 100%; } }
 
 .cloud-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .cloud-tab {

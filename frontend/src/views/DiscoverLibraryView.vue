@@ -14,9 +14,6 @@
         </el-input>
         <el-button type="primary" size="large" :loading="searching" @click="runSearch">搜索</el-button>
         <el-button v-if="searchMode" size="large" @click="exitSearch">退出搜索</el-button>
-        <el-button size="large" :loading="loading" @click="reload">
-          <el-icon><Refresh /></el-icon>
-        </el-button>
       </div>
     </div>
 
@@ -64,7 +61,7 @@
           <el-icon><Warning /></el-icon>
           <div>
             <b>{{ errorMessage }}</b>
-            <p>豆瓣接口为非官方 JSON 接口，可能限流；TMDB 需配置 API Key。可点刷新重试。</p>
+            <p>豆瓣接口为非官方 JSON 接口，可能限流；TMDB 需配置 API Key。</p>
           </div>
         </div>
 
@@ -108,7 +105,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { ArrowRight, Film, Refresh, Search, Warning } from '@element-plus/icons-vue';
+import { ArrowRight, Film, Search, Warning } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import FeedPoster from '../components/FeedPoster.vue';
 import { api } from '../api/index.js';
@@ -184,12 +181,6 @@ function openList(section) {
     if (section.genre) query.genre = section.genre;
   } else query.tag = section.tag || '热门';
   router.push({ path: '/online/list', query });
-}
-
-function reload() {
-  searchMode.value = false;
-  keyword.value = '';
-  loadSections();
 }
 
 async function runSearch() {
