@@ -27,6 +27,8 @@
             {{ tab.label }}
           </button>
         </div>
+        <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
+        <div class="ph-spacer" />
         <el-select
           :model-value="type"
           placeholder="全部类型"
@@ -37,8 +39,6 @@
           <el-option label="全部类型" value="" />
           <el-option v-for="item in types" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
-        <div class="ph-spacer" />
-        <span class="ph-muted" style="font-size: 12.5px">共 {{ total }} 条</span>
       </div>
     </div>
 
@@ -46,7 +46,7 @@
       <el-table v-loading="loading" :data="tasks" size="small" @row-click="openDetail">
         <el-table-column label="任务" min-width="200">
           <template #default="{ row }">
-            <div style="font-weight: 600">{{ row.typeLabel }}</div>
+            <div style="font-weight: 600">{{ row.typeLabel }}<template v-if="row.title"> · {{ row.title }}</template></div>
             <div class="ph-muted" style="font-size: 12.5px">{{ row.currentStep || '—' }}</div>
           </template>
         </el-table-column>
@@ -103,7 +103,11 @@
       </div>
     </div>
 
-    <el-drawer v-model="drawerVisible" :title="activeTask ? activeTask.typeLabel : '任务详情'" size="min(620px, 94vw)">
+    <el-drawer
+      v-model="drawerVisible"
+      :title="activeTask ? (activeTask.title ? `${activeTask.typeLabel} · ${activeTask.title}` : activeTask.typeLabel) : '任务详情'"
+      size="min(620px, 94vw)"
+    >
       <template v-if="activeTask">
         <div class="ph-row wrap" style="gap: 8px">
           <TaskStatusTag :status="activeTask.status" />

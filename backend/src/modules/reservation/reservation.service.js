@@ -75,7 +75,7 @@ export async function runReservation({ reservationId }, ctx) {
   ctx?.update?.({ progress: 5, step: '开始自动搜寻入库' });
   ctx?.log?.('info', `预定到期，自动入库：${reservation.title || reservation.tmdb_id}`);
 
-  const created = startIngest({ tmdbId: reservation.tmdb_id, type: reservation.type });
+  const created = startIngest({ tmdbId: reservation.tmdb_id, type: reservation.type, title: reservation.title || null });
   ctx?.log?.('info', `入库任务已创建：${created.task?.id || '-'}${created.deduplicated ? '（已存在任务，复用）' : ''}`);
 
   repo.markRunning(reservation.id, created.task?.id || null);

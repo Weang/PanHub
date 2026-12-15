@@ -98,16 +98,34 @@ export function getTask(id) {
   return row ? hydrate(row) : null;
 }
 
+/** 从任务载荷解析关联的影视名：优先 payload.title，再按 mediaItemId / tmdbId 反查本地条目 */
+function resolveTaskTitle(payload) {
+  if (!payload) return null;
+  if (payload.title) return String(payload.title);
+  const db = getDb();
+  if (payload.mediaItemId != null) {
+    const row = db.prepare('SELECT title FROM media_item WHERE id = ?').get(payload.mediaItemId);
+    if (row?.title) return row.title;
+  }
+  if (payload.tmdbId != null) {
+    const row = db.prepare('SELECT title FROM media_item WHERE tmdb_id = ? LIMIT 1').get(String(payload.tmdbId));
+    if (row?.title) return row.title;
+  }
+  return null;
+}
+
 function hydrate(row) {
+  const payload = row.payload ? safeParse(row.payload) : null;
   return {
     id: row.id,
     type: row.type,
     typeLabel: TASK_TYPE_LABELS[row.type] || row.type,
+    title: resolveTaskTitle(payload),
     status: row.status,
     priority: row.priority,
     progress: row.progress,
     currentStep: row.current_step,
-    payload: row.payload ? safeParse(row.payload) : null,
+    payload,
     result: row.result ? safeParse(row.result) : null,
     error: row.error,
     attempts: row.attempts,

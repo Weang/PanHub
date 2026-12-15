@@ -136,7 +136,7 @@ export function ingestMissingMovies(collectionId, { max = 50 } = {}) {
       continue;
     }
     try {
-      const created = startIngest({ tmdbId: String(item.tmdbMovieId), type: 'movie' });
+      const created = startIngest({ tmdbId: String(item.tmdbMovieId), type: 'movie', title: item.title || null });
       tasks.push({
         ...base,
         runId: created.run.id,
@@ -197,7 +197,7 @@ export function ingestSelectedMovies(collectionId, tmdbIds = [], { max = 100 } =
       continue;
     }
     try {
-      const created = startIngest({ tmdbId: String(item.tmdbMovieId), type: 'movie' });
+      const created = startIngest({ tmdbId: String(item.tmdbMovieId), type: 'movie', title: item.title || null });
       tasks.push({
         tmdbId: String(item.tmdbMovieId),
         title: item.title,

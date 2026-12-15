@@ -226,6 +226,7 @@ export async function previewIngest({ tmdbId, type = 'movie', keyword = null } =
 export function startIngest({
   tmdbId,
   type = 'movie',
+  title = null,
   provider = 'quark',
   cloudAccountId = null,
   downloadToLocal = false,
@@ -288,6 +289,7 @@ export function startIngest({
       runId: run.id,
       tmdbId: String(tmdbId),
       type: normalizedType,
+      title: title || null,
       provider: meta.value,
       cloudAccountId: accountId,
       downloadToLocal: Boolean(downloadToLocal),

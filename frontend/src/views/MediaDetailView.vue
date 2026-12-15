@@ -1041,6 +1041,7 @@ async function confirmIngest() {
     const result = await api.ingest.run({
       tmdbId: String(tmdbId.value),
       type: isSeries.value ? 'series' : 'movie',
+      title: title.value || null,
       provider: customId ? transferableAccounts.value.find((item) => item.id === customId)?.provider : 'quark',
       cloudAccountId: customId,
       downloadToLocal: form.downloadToLocal,

@@ -18,6 +18,7 @@ router.post('/run', (req, res) => {
   ok(res, startIngest({
     tmdbId: req.body?.tmdbId,
     type: req.body?.type || 'movie',
+    title: req.body?.title || null,
     provider: req.body?.provider || 'quark',
     cloudAccountId: req.body?.cloudAccountId || null,
     downloadToLocal: Boolean(req.body?.downloadToLocal),
