@@ -229,9 +229,8 @@ useInfiniteScroll({
 function reload() { filters.page = 1; load(); }
 function switchType(value) {
   filters.type = value;
+  // 风格(genre)的 ID 与类型绑定，换类型后旧 ID 不适用需清空；排序/标签保留用户选择
   filters.genre = '';
-  filters.sort = 'trending';
-  filters.tag = '热门';
   reload();
 }
 function pickSort(value) { filters.sort = value; reload(); }
