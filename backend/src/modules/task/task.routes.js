@@ -47,11 +47,13 @@ router.post('/:id/cancel', (req, res) => {
 });
 
 router.post('/cleanup', (req, res) => {
+  const all = req.body?.all === true;
   const days = Number(req.body?.days ?? 7);
   const beforeIso = new Date(Date.now() - Math.max(1, days) * 86400000).toISOString();
   const removed = repo.cleanupTasks({
     statuses: req.body?.statuses,
     beforeIso,
+    all,
   });
   ok(res, { removed });
 });

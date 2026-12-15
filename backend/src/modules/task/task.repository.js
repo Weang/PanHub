@@ -338,14 +338,14 @@ export function retryTask(id) {
   return getTask(id);
 }
 
-export function cleanupTasks({ statuses = ['completed', 'failed', 'cancelled'], beforeIso }) {
+export function cleanupTasks({ statuses = ['completed', 'failed', 'cancelled'], beforeIso = null, all = false }) {
   const list = Array.isArray(statuses) && statuses.length ? statuses : ['completed', 'failed', 'cancelled'];
   const db = getDb();
-  const info = db
-    .prepare(
-      `DELETE FROM task WHERE status IN (${list.map(() => '?').join(',')})
-        AND created_at < ?`,
-    )
-    .run(...list, beforeIso || new Date(Date.now() - 7 * 86400000).toISOString());
+  // all=true 清除全部终态任务（不限时间）；否则只清理 beforeIso 之前的
+  const clause = all
+    ? `DELETE FROM task WHERE status IN (${list.map(() => '?').join(',')})`
+    : `DELETE FROM task WHERE status IN (${list.map(() => '?').join(',')}) AND created_at < ?`;
+  const params = all ? list : [...list, beforeIso || new Date(Date.now() - 7 * 86400000).toISOString()];
+  const info = db.prepare(clause).run(...params);
   return info.changes;
 }
