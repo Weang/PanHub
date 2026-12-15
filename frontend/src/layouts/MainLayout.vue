@@ -154,7 +154,10 @@
       <main class="ph-content">
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
-            <component :is="Component" />
+            <!-- 只缓存榜单列表页：进详情再返回时不重新加载、不丢筛选与页码 -->
+            <KeepAlive :include="['DiscoverListView']">
+              <component :is="Component" />
+            </KeepAlive>
           </transition>
         </router-view>
       </main>

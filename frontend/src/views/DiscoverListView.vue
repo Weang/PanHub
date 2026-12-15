@@ -104,7 +104,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { skipNextScroll } from '../router/index.js';
 import PageHeader from '../components/PageHeader.vue';
@@ -114,6 +114,12 @@ import { Film, Refresh, Warning } from '@element-plus/icons-vue';
 import { api } from '../api/index.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
 import { feedItemKey, openDiscoverItem } from '../utils/discoverOpen.js';
+
+// 显式命名，供 MainLayout 的 KeepAlive 精确缓存该页面（进详情再返回不重新加载）
+defineOptions({ name: 'DiscoverListView' });
+
+// 离开列表前记录滚动位置，返回时恢复（KeepAlive 下组件不重新 mount）
+let savedScrollY = 0;
 
 const router = useRouter();
 const route = useRoute();
@@ -248,6 +254,35 @@ function openItem(item) { openDiscoverItem(item, router, opening); }
 onMounted(async () => {
   try { options.value = await api.discover.options(); } catch { options.value = {}; }
   await load();
+});
+
+// KeepAlive 缓存：进详情再返回时组件不重新 mount，数据与页码都保留；仅恢复滚动位置
+onDeactivated(() => {
+  savedScrollY = window.scrollY;
+});
+onActivated(async () => {
+  await nextTick();
+  // 从详情返回：URL 与当前筛选一致，直接恢复滚动位置，不重新加载
+  const q = route.query;
+  const queryChanged =
+    String(q.source || 'tmdb') !== source.value ||
+    String(q.type || 'movie') !== filters.type ||
+    String(q.page || 1) !== String(filters.page) ||
+    (source.value === 'tmdb' && (
+      String(q.sort || 'trending') !== filters.sort ||
+      String(q.genre || '') !== filters.genre
+    )) ||
+    (source.value === 'douban' && String(q.tag || '热门') !== filters.tag);
+  if (queryChanged) {
+    // 带新筛选参数进入（而非从详情返回）：同步并重新加载
+    filters.type = String(q.type || 'movie');
+    filters.sort = String(q.sort || 'trending');
+    filters.genre = String(q.genre || '');
+    filters.page = Math.max(Number(q.page) || 1, 1);
+    savedScrollY = 0;
+    await load();
+  }
+  window.scrollTo(0, savedScrollY);
 });
 </script>
 

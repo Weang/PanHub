@@ -131,11 +131,15 @@ export function skipNextScroll() {
 const router = createRouter({
   history: createWebHistory(),
   routes,
-  scrollBehavior: () => {
+  scrollBehavior: (to, from, savedPosition) => {
     if (skipScrollOnce) {
       skipScrollOnce = false;
       return false; // 保持当前滚动位置
     }
+    // 从详情返回榜单列表页：不自动滚顶，由列表页 onActivated 恢复原滚动位置
+    if (to.name === 'online-list' && from.name && from.name !== 'online-list') return false;
+    // 浏览器前进/后退恢复历史滚动位置
+    if (savedPosition) return savedPosition;
     return { top: 0 };
   },
 });
