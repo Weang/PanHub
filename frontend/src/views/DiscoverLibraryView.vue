@@ -309,16 +309,14 @@ onMounted(async () => {
 .rail::-webkit-scrollbar { height: 6px; }
 .rail::-webkit-scrollbar-thumb { background: var(--ph-border-strong, var(--ph-border)); border-radius: 3px; }
 .rail-card {
-  flex: 0 0 132px;
+  /* 宽高均比原 132×198 放大 20% → 158×237，比例仍是 2:3 */
+  flex: 0 0 158px;
   scroll-snap-align: start;
   cursor: pointer;
   border-radius: 8px;
   overflow: hidden;
   transition: transform 0.18s ease;
 }
-/* 横排海报高度比标准 2:3 再高 20%（宽高比 5:9） */
-.rail-card :deep(.feed-cover) { aspect-ratio: 5 / 9; }
-.rail-card :deep(.el-skeleton-item) { aspect-ratio: 5 / 9 !important; }
 .rail-card:hover { transform: translateY(-3px); }
 .rail-empty { padding: 20px 0; font-size: 12.5px; }
 

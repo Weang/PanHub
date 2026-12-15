@@ -14,7 +14,7 @@
       <div class="source-row">
         <span class="filter-title">筛选条件</span>
         <span class="ph-spacer" />
-        <span class="ph-muted source-hint">{{ source === 'douban' ? '豆瓣标签一次只应用一个' : `共 ${total} 条` }}</span>
+        <span v-if="source === 'douban'" class="ph-muted source-hint">豆瓣标签一次只应用一个</span>
         <el-button size="small" text @click="resetFilters">重置</el-button>
       </div>
       <div class="tag-rows">
@@ -133,10 +133,29 @@ const filters = reactive({
   sort: String(route.query.sort || 'trending'),
   tag: String(route.query.tag || '热门'),
   genre: String(route.query.genre || ''),
-  region: '',
-  decade: '',
-  page: 1,
+  region: String(route.query.region || ''),
+  decade: String(route.query.decade || ''),
+  page: Math.max(Number(route.query.page) || 1, 1),
 });
+
+/** 把当前筛选与页码同步到 URL，保证进详情再返回时状态不丢 */
+function syncQuery() {
+  const query = {
+    source: source.value,
+    title: sectionTitle.value,
+    type: filters.type,
+    page: String(filters.page),
+  };
+  if (source.value === 'tmdb') {
+    if (filters.sort) query.sort = filters.sort;
+    if (filters.genre) query.genre = filters.genre;
+    if (filters.region) query.region = filters.region;
+    if (filters.decade) query.decade = filters.decade;
+  } else if (filters.tag) {
+    query.tag = filters.tag;
+  }
+  router.replace({ path: '/online/list', query });
+}
 
 const sortOptions = computed(() => options.value.sorts || []);
 const genreOptions = computed(() => options.value.genres?.[filters.type === 'tv' ? 'tv' : 'movie'] || []);
@@ -184,6 +203,8 @@ async function load({ append = false } = {}) {
   } finally {
     loading.value = false;
     loadingMore.value = false;
+    // 每次加载（含翻页）后同步状态到 URL，返回列表时可完整恢复
+    syncQuery();
   }
 }
 
@@ -228,18 +249,18 @@ onMounted(async () => {
 <style scoped>
 .filter-card { margin-bottom: 14px; }
 .source-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-.filter-title { font-weight: 600; font-size: 13px; }
-.source-hint { font-size: 12px; }
-.tag-rows { display: flex; flex-direction: column; gap: 8px; }
-.tag-row { display: flex; align-items: flex-start; gap: 10px; }
-.tag-label { flex: none; width: 40px; font-size: 12.5px; color: var(--ph-text-3); padding-top: 5px; }
-.tag-items { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-title { font-weight: 600; font-size: 15px; }
+.source-hint { font-size: 13px; }
+.tag-rows { display: flex; flex-direction: column; gap: 12px; }
+.tag-row { display: flex; align-items: flex-start; gap: 14px; }
+.tag-label { flex: none; width: 44px; font-size: 14px; color: var(--ph-text-3); padding-top: 6px; }
+.tag-items { display: flex; flex-wrap: wrap; gap: 10px; }
 .tag-chip {
   border: 1px solid var(--ph-border);
   background: transparent;
   color: var(--ph-text-2);
-  font-size: 12px;
-  padding: 4px 10px;
+  font-size: 13.5px;
+  padding: 5px 14px;
   border-radius: 14px;
   cursor: pointer;
 }
