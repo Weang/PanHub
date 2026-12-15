@@ -128,7 +128,7 @@ export async function searchResources({
       const res = name === 'pansou'
         ? await adapter.search({ keyword: kw, cloudTypes, source })
         : await adapter.search({ keyword: kw, source: name });
-      for (const item of res.items || []) mergedItems.push(item);
+      for (const item of res.items || []) mergedItems.push({ ...item, searchChannel: name });
     } catch (error) {
       channelErrors.push(`${name}: ${error.message}`);
       logger.warn('搜索渠道失败', { channel: name, message: error.message });
@@ -177,6 +177,7 @@ export async function searchResources({
       parsed,
       keyword: kw,
       source: item.source,
+      searchChannel: item.searchChannel || null,
       publishedAt: item.publishedAt,
       matchScore: score,
       raw: {
@@ -231,6 +232,7 @@ export async function searchResources({
       publishedAt: payload.publishedAt,
       coverUrl: item.coverUrl,
       matchScore: score,
+      searchChannel: payload.searchChannel,
       favorited: row.favorited,
       valid: row.valid,
       // 与当前剧目标集的关系，供 UI 提示
