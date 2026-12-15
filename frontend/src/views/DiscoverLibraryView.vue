@@ -117,6 +117,9 @@ const SECTION_DEFS = [
   { key: 'tmdb-movie', title: 'TMDB热门电影', source: 'tmdb', type: 'movie', sort: 'trending' },
   { key: 'douban-movie', title: '豆瓣热门电影', source: 'douban', type: 'movie', tag: '热门' },
   { key: 'douban-tv', title: '豆瓣热门电视剧', source: 'douban', type: 'tv', tag: '热门' },
+  { key: 'anime', title: '热门动漫', source: 'tmdb', type: 'tv', sort: 'popularity.desc', genre: '16' },
+  { key: 'top-tv', title: '高分剧', source: 'tmdb', type: 'tv', sort: 'vote_average.desc' },
+  { key: 'top-movie', title: '高分电影', source: 'tmdb', type: 'movie', sort: 'vote_average.desc' },
 ];
 
 const loading = ref(true);
@@ -132,6 +135,7 @@ function sectionParams(def, page = 1, pageSize = 14) {
   const params = { source: def.source, type: def.type, page, pageSize };
   if (def.source === 'tmdb') {
     if (def.sort) params.sort = def.sort;
+    if (def.genre) params.genre = def.genre;
   } else {
     params.tag = def.tag || '热门';
   }
@@ -159,8 +163,10 @@ function openList(section) {
     type: section.type,
     title: section.title,
   };
-  if (section.source === 'tmdb') query.sort = section.sort || 'trending';
-  else query.tag = section.tag || '热门';
+  if (section.source === 'tmdb') {
+    query.sort = section.sort || 'trending';
+    if (section.genre) query.genre = section.genre;
+  } else query.tag = section.tag || '热门';
   router.push({ path: '/online/list', query });
 }
 

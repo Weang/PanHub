@@ -11,9 +11,7 @@
         @error="$event.target.style.display = 'none'"
       />
       <span v-if="item.rating" class="feed-rating">{{ item.rating.toFixed(1) }}</span>
-      <span v-if="item.source === 'douban'" class="feed-source douban">豆瓣</span>
-      <span v-else-if="item.local" class="feed-source local">已入库</span>
-      <span v-else class="feed-source tmdb">TMDB</span>
+      <span v-if="item.local" class="feed-source local">已入库</span>
       <div class="feed-caption">
         <div class="feed-title" :title="item.title">{{ item.title }}</div>
         <div class="feed-sub">{{ item.year || (item.type === 'series' ? '剧集' : '电影') }}</div>
@@ -77,7 +75,6 @@ defineProps({
   color: #fff;
   background: rgba(10, 14, 22, 0.72);
 }
-.feed-source.douban { background: #2ea44f; }
 .feed-source.local { background: var(--ph-accent); }
 .feed-caption {
   position: absolute;

@@ -132,7 +132,7 @@ const filters = reactive({
   type: String(route.query.type || 'movie'),
   sort: String(route.query.sort || 'trending'),
   tag: String(route.query.tag || '热门'),
-  genre: '',
+  genre: String(route.query.genre || ''),
   region: '',
   decade: '',
   page: 1,
