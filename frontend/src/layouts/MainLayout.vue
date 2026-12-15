@@ -83,7 +83,7 @@
         >
           <el-icon><component :is="item.icon" /></el-icon>
           <span>{{ item.label }}</span>
-          <span v-if="item.stage" class="ph-chip" style="margin-left: auto; height: 18px; font-size: 12.5px">
+          <span v-if="item.stage" class="ph-chip" style="margin-left: auto; height: 18px; font-size: 14.5px">
             {{ item.stage }}
           </span>
         </router-link>
@@ -121,36 +121,6 @@
     <div v-if="sidebarOpen" class="ph-sidebar-mask" @click="sidebarOpen = false" />
 
     <div class="ph-main">
-      <header class="ph-topbar">
-        <button class="ph-icon-btn ph-menu-btn" type="button" aria-label="打开菜单" @click="sidebarOpen = true">
-          <el-icon><Expand /></el-icon>
-        </button>
-        <div>
-          <div class="ph-topbar-title">{{ route.meta.title || 'PanHub' }}</div>
-          <div v-if="(route.meta.crumb || []).length > 1" class="ph-topbar-crumb">
-            <template v-for="(item, index) in route.meta.crumb || []" :key="item">
-              <span v-if="index > 0">/</span>
-              <span>{{ item }}</span>
-            </template>
-          </div>
-        </div>
-        <div class="ph-spacer" />
-        <div class="ph-status-pill hide-sm">
-          <span class="ph-dot" :class="serverOnline > 0 ? 'online' : serversTotal ? 'offline' : 'unknown'" />
-          <span>服务器 {{ serverOnline }}/{{ serversTotal }}</span>
-        </div>
-        <div v-if="app.activeTaskCount" class="ph-status-pill hide-sm">
-          <el-icon class="is-loading"><Loading /></el-icon>
-          <span>{{ app.activeTaskCount }} 个任务执行中</span>
-        </div>
-        <button class="ph-icon-btn" type="button" :aria-label="app.isDark ? '切换到浅色' : '切换到深色'" @click="app.toggleTheme()">
-          <el-icon>
-            <Sunny v-if="app.isDark" />
-            <Moon v-else />
-          </el-icon>
-        </button>
-      </header>
-
       <main class="ph-content">
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
@@ -171,15 +141,11 @@ import { useRoute } from 'vue-router';
 import {
   Cloudy,
   Compass,
-  Expand,
   Film,
   HomeFilled,
-  Loading,
-  Moon,
   Refresh,
   Search,
   Setting,
-  Sunny,
   Tickets,
   Warning,
 } from '@element-plus/icons-vue';
@@ -190,8 +156,6 @@ const route = useRoute();
 const app = useAppStore();
 
 const sidebarOpen = ref(false);
-const serversTotal = ref(0);
-const serverOnline = ref(0);
 const version = computed(() => app.meta?.app?.version || '0.1.0');
 
 const primaryNav = [{ to: '/', label: '首页', icon: HomeFilled }];
@@ -205,16 +169,6 @@ function isActive(item) {
 
 let unsubscribe = null;
 let countTimer = null;
-
-async function refreshServerStatus() {
-  try {
-    const servers = await api.servers.list();
-    serversTotal.value = servers.length;
-    serverOnline.value = servers.filter((item) => item.status === 'online').length;
-  } catch {
-    /* 顶部状态条失败不打断页面 */
-  }
-}
 
 async function refreshActiveCount() {
   try {
@@ -236,7 +190,6 @@ function scheduleCountRefresh() {
 onMounted(async () => {
   app.initTheme();
   app.connectEvents();
-  refreshServerStatus();
   refreshActiveCount();
   try {
     await app.loadMeta();
@@ -244,7 +197,6 @@ onMounted(async () => {
     /* meta 失败时使用默认版本号 */
   }
   unsubscribe = onServerEvent((type) => {
-    if (type === 'server.updated' || type === 'server.deleted') refreshServerStatus();
     if (type.startsWith('task.')) scheduleCountRefresh();
   });
 });
@@ -254,14 +206,3 @@ onBeforeUnmount(() => {
   if (countTimer) clearTimeout(countTimer);
 });
 </script>
-
-<style scoped>
-.hide-sm {
-  display: inline-flex;
-}
-@media (max-width: 900px) {
-  .hide-sm {
-    display: none;
-  }
-}
-</style>
