@@ -20,11 +20,9 @@
         >
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
-        <span class="target-label">转存目录</span>
-        <el-input v-model="targetPath" size="large" class="target-input" placeholder="/PanHub" />
       </div>
       <div class="hint-row ph-muted">
-        搜索源由系统设置里的搜索渠道决定（PanSou / 片库 / SeedHub）；转存目录为网盘内路径，不存在会自动创建。
+        搜索源由系统设置里的搜索渠道决定（PanSou / 片库 / SeedHub）；转存目录按网盘配置自动处理。
       </div>
     </div>
 
@@ -130,7 +128,6 @@ import { api } from '../api/index.js';
 import { formatBytes, formatDateTime } from '../utils/format.js';
 
 const keyword = ref('');
-const targetPath = ref('/PanHub');
 const searching = ref(false);
 const hasSearched = ref(false);
 const resources = ref([]);
@@ -294,7 +291,6 @@ async function transferOne(item) {
   try {
     const result = await api.transfers.create({
       items: [{ resourceId: item.id }],
-      targetPath: targetPath.value.trim() || null,
     });
     if (result.transfers?.length) {
       ElMessage.success('已创建转存任务，可在任务中心查看进度');
@@ -313,8 +309,6 @@ async function transferOne(item) {
 .search-card { margin-bottom: 14px; }
 .search-row { display: flex; align-items: center; gap: 10px; }
 .search-row :deep(.el-input:first-child) { flex: 1; }
-.target-label { font-size: 12.5px; color: var(--ph-text-3); flex: none; }
-.target-input { width: 200px; flex: none; }
 .hint-row { font-size: 12px; margin-top: 8px; }
 
 .cloud-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
@@ -348,5 +342,4 @@ async function transferOne(item) {
 .file-list { max-height: 240px; overflow-y: auto; }
 .file-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
 .file-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 640px) { .search-row { flex-wrap: wrap; } .target-input { width: 100%; } }
 </style>
