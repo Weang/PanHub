@@ -30,14 +30,10 @@
           </button>
         </div>
         <div v-if="searching" class="poster-grid">
-          <div v-for="n in 12" :key="n" class="ph-card" style="overflow: hidden">
+          <div v-for="n in 12" :key="n" class="skeleton-card">
             <el-skeleton animated>
               <template #template>
-                <el-skeleton-item variant="image" style="width: 100%; aspect-ratio: 2 / 3" />
-                <div style="padding: 10px">
-                  <el-skeleton-item variant="text" style="width: 80%" />
-                  <el-skeleton-item variant="text" style="width: 45%; margin-top: 6px" />
-                </div>
+                <el-skeleton-item class="skeleton-cover" />
               </template>
             </el-skeleton>
           </div>
@@ -76,10 +72,10 @@
             </button>
           </div>
           <div v-if="loading" class="rail">
-            <div v-for="n in 12" :key="n" class="rail-card ph-card">
+            <div v-for="n in 12" :key="n" class="rail-card">
               <el-skeleton animated>
                 <template #template>
-                  <el-skeleton-item variant="image" style="width: 100%; aspect-ratio: 2 / 3" />
+                  <el-skeleton-item class="skeleton-cover" />
                 </template>
               </el-skeleton>
             </div>
@@ -175,6 +171,8 @@ function openList(section) {
     source: section.source,
     type: section.type,
     title: section.title,
+    // 分区入口类型已固定（如「TMDB热门电视剧」只能是电视剧），列表页据此隐藏类型切换
+    fixedType: '1',
   };
   if (section.source === 'tmdb') {
     query.sort = section.sort || 'trending';
@@ -255,7 +253,7 @@ onMounted(async () => {
 .search-tabs { display: flex; gap: 8px; margin: 4px 0 14px; }
 .search-tab {
   border: 1px solid var(--ph-border); background: transparent; color: var(--ph-text-2);
-  font-size: 12.5px; padding: 5px 16px; border-radius: 16px; cursor: pointer;
+  font-size: 14.5px; padding: 5px 16px; border-radius: 16px; cursor: pointer;
 }
 .search-tab:hover { border-color: var(--ph-accent); }
 .search-tab.is-active { background: var(--ph-accent); color: #fff; border-color: var(--ph-accent); }
@@ -272,12 +270,12 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 700;
   margin: 0;
   line-height: 1.2;
 }
-.section-count { font-size: 12.5px; font-weight: 400; color: var(--ph-text-3); }
+.section-count { font-size: 14.5px; font-weight: 400; color: var(--ph-text-3); }
 .section-bar {
   display: inline-block;
   width: 3px;
@@ -293,7 +291,7 @@ onMounted(async () => {
   border: none;
   background: none;
   color: var(--ph-text-3);
-  font-size: 12.5px;
+  font-size: 14.5px;
   cursor: pointer;
   padding: 4px 2px;
 }
@@ -317,25 +315,29 @@ onMounted(async () => {
   overflow: hidden;
   transition: transform 0.18s ease;
 }
-.rail-card:hover { transform: translateY(-3px); }
-.rail-empty { padding: 20px 0; font-size: 12.5px; }
-
-.poster-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
+/* 骨架图高度与实际海报一致：覆盖 el-skeleton-item 默认的 16px 固定高度 */
+.skeleton-cover {
+  height: auto !important;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 8px;
+  display: block;
 }
-@media (max-width: 1400px) { .poster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@media (max-width: 1100px) { .poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (max-width: 800px) { .poster-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 520px) { .poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.skeleton-card {
+  border-radius: 8px;
+  overflow: hidden;
+}
+.rail-card:hover { transform: translateY(-3px); }
+.rail-empty { padding: 20px 0; font-size: 14.5px; }
+
+/* poster-grid 使用全局统一标准：6列/gap14/断点 1100-900-800-560 */
 
 .error-block {
   display: flex;
   gap: 10px;
   align-items: flex-start;
   color: var(--ph-warn);
-  font-size: 12.5px;
+  font-size: 14.5px;
   margin-bottom: 18px;
 }
 .error-block p { margin: 4px 0 0; }

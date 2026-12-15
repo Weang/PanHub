@@ -6,8 +6,14 @@ export function feedItemKey(item) {
   return `${item?.source}-${item?.tmdbId || item?.doubanId}`;
 }
 
+/** 在新标签页打开站内详情路由；只开新标签页，不改变当前页 */
+function openDetailInNewTab(router, path) {
+  const { href } = router.resolve(path);
+  window.open(href, '_blank', 'noopener,noreferrer');
+}
+
 /**
- * 打开「在线影视」条目：
+ * 打开「在线影视」条目（新标签页）：
  * - TMDB 条目直接进影视详情（未入库也能看 TMDB 信息与添加入库）
  * - 豆瓣条目没有 TMDB ID，先按标题在 TMDB 匹配，匹配到进详情，否则打开豆瓣原页
  * openingRef 用于防止豆瓣异步匹配期间重复点击。
@@ -15,7 +21,7 @@ export function feedItemKey(item) {
 export async function openDiscoverItem(item, router, openingRef) {
   if (!item) return;
   if (item.source === 'tmdb') {
-    router.push(`/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
+    openDetailInNewTab(router, `/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
     return;
   }
   if (openingRef?.value) return;
@@ -38,7 +44,7 @@ export async function openDiscoverItem(item, router, openingRef) {
     });
     const match = (result.items || []).find((candidate) => candidate.tmdbId);
     if (match) {
-      router.push(`/media/tmdb/${match.type === 'series' ? 'series' : 'movie'}/${match.tmdbId}`);
+      openDetailInNewTab(router, `/media/tmdb/${match.type === 'series' ? 'series' : 'movie'}/${match.tmdbId}`);
     } else {
       fallbackToDouban();
     }

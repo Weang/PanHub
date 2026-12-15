@@ -1,13 +1,6 @@
 <template>
   <div>
-    <PageHeader :title="sectionTitle" description="浏览该榜单的完整影视列表，可切换筛选条件。">
-      <template #actions>
-        <el-button :loading="loading" @click="reload">
-          <el-icon><Refresh /></el-icon>
-          <span>刷新</span>
-        </el-button>
-      </template>
-    </PageHeader>
+    <PageHeader :title="sectionTitle" description="浏览该榜单的完整影视列表，可切换筛选条件。" />
 
     <!-- 筛选：TMDB 用排序/风格/地区/年代，豆瓣用标签 -->
     <div class="ph-card pad filter-card">
@@ -18,7 +11,7 @@
         <el-button size="small" text @click="resetFilters">重置</el-button>
       </div>
       <div class="tag-rows">
-        <div class="tag-row">
+        <div v-if="!fixedType" class="tag-row">
           <span class="tag-label">类型</span>
           <div class="tag-items">
             <button v-for="t in [{ value: 'movie', label: '电影' }, { value: 'tv', label: '电视剧' }]" :key="t.value"
@@ -110,7 +103,7 @@ import { skipNextScroll } from '../router/index.js';
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import FeedPoster from '../components/FeedPoster.vue';
-import { Film, Refresh, Warning } from '@element-plus/icons-vue';
+import { Film, Warning } from '@element-plus/icons-vue';
 import { api } from '../api/index.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
 import { feedItemKey, openDiscoverItem } from '../utils/discoverOpen.js';
@@ -126,6 +119,8 @@ const route = useRoute();
 
 const source = ref(String(route.query.source || 'tmdb'));
 const sectionTitle = ref(String(route.query.title || (source.value === 'douban' ? '豆瓣榜单' : 'TMDB 榜单')));
+// 分区入口进入时类型已固定，隐藏另一类型按钮（如 TMDB热门电视剧 不显示电影）
+const fixedType = ref(route.query.fixedType === '1' || route.query.fixedType === true);
 const loading = ref(true);
 const loadingMore = ref(false);
 const opening = ref(false);
@@ -153,6 +148,7 @@ function syncQuery() {
     type: filters.type,
     page: String(filters.page),
   };
+  if (fixedType.value) query.fixedType = '1';
   if (source.value === 'tmdb') {
     if (filters.sort) query.sort = filters.sort;
     if (filters.genre) query.genre = filters.genre;
@@ -264,7 +260,9 @@ onActivated(async () => {
   await nextTick();
   // 从详情返回：URL 与当前筛选一致，直接恢复滚动位置，不重新加载
   const q = route.query;
+  const qFixedType = q.fixedType === '1' || q.fixedType === true;
   const queryChanged =
+    qFixedType !== fixedType.value ||
     String(q.source || 'tmdb') !== source.value ||
     String(q.type || 'movie') !== filters.type ||
     String(q.page || 1) !== String(filters.page) ||
@@ -275,6 +273,7 @@ onActivated(async () => {
     (source.value === 'douban' && String(q.tag || '热门') !== filters.tag);
   if (queryChanged) {
     // 带新筛选参数进入（而非从详情返回）：同步并重新加载
+    fixedType.value = qFixedType;
     filters.type = String(q.type || 'movie');
     filters.sort = String(q.sort || 'trending');
     filters.genre = String(q.genre || '');
@@ -289,29 +288,25 @@ onActivated(async () => {
 <style scoped>
 .filter-card { margin-bottom: 14px; }
 .source-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-.filter-title { font-weight: 600; font-size: 15px; }
-.source-hint { font-size: 13px; }
+.filter-title { font-weight: 600; font-size: 17px; }
+.source-hint { font-size: 15px; }
 .tag-rows { display: flex; flex-direction: column; gap: 12px; }
 .tag-row { display: flex; align-items: flex-start; gap: 14px; }
-.tag-label { flex: none; width: 44px; font-size: 14px; color: var(--ph-text-3); padding-top: 6px; }
+.tag-label { flex: none; width: 44px; font-size: 16px; color: var(--ph-text-3); padding-top: 6px; }
 .tag-items { display: flex; flex-wrap: wrap; gap: 10px; }
 .tag-chip {
   border: 1px solid var(--ph-border);
   background: transparent;
   color: var(--ph-text-2);
-  font-size: 13.5px;
+  font-size: 15.5px;
   padding: 5px 14px;
   border-radius: 14px;
   cursor: pointer;
 }
 .tag-chip:hover { border-color: var(--ph-accent); }
 .tag-chip.is-active { background: var(--ph-accent); color: #fff; border-color: var(--ph-accent); }
-.poster-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 1400px) { .poster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@media (max-width: 1100px) { .poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (max-width: 800px) { .poster-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 520px) { .poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.load-more { text-align: center; padding: 18px 0; font-size: 12.5px; }
-.error-block { display: flex; gap: 10px; align-items: flex-start; color: var(--ph-warn); font-size: 12.5px; margin-bottom: 14px; }
+/* poster-grid 使用全局统一标准：6列/gap14/断点 1100-900-800-560 */
+.load-more { text-align: center; padding: 18px 0; font-size: 14.5px; }
+.error-block { display: flex; gap: 10px; align-items: flex-start; color: var(--ph-warn); font-size: 14.5px; margin-bottom: 14px; }
 .error-block p { margin: 4px 0 0; }
 </style>
