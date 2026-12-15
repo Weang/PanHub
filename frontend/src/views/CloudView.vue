@@ -32,7 +32,6 @@
                 <div class="account-name">
                   {{ item.nickname || item.name }}
                   <span class="ph-chip">{{ providerLabel(item.provider) }}</span>
-                  <span v-if="item.isDefault" class="ph-chip accent">默认</span>
                 </div>
                 <div class="account-sub">
                   <span class="ph-dot" :class="item.status" />
@@ -44,7 +43,6 @@
               </div>
               <div class="account-actions">
                 <el-button v-if="canBrowseAccount(item.provider)" size="small" text type="primary" :icon="FolderOpened" @click="openBrowser(item)">浏览文件</el-button>
-                <el-button v-if="!item.isDefault" size="small" text @click="makeDefault(item)">设为默认</el-button>
                 <el-button size="small" text :loading="refreshingId === item.id" @click="refreshOne(item)">检测</el-button>
                 <el-button size="small" text @click="openEditAccount(item)">编辑</el-button>
                 <el-button size="small" text type="danger" @click="removeAccount(item)">删除</el-button>
@@ -724,8 +722,9 @@ async function saveAccount() {
 function openEditAccount(item) {
   editForm.id = item.id;
   editForm.name = item.name || '';
-  editForm.moviePath = item.moviePath || '';
-  editForm.tvPath = item.tvPath || '';
+  // 账号未单独设置路径时，预填当前全局默认目录，避免编辑框看起来是空的
+  editForm.moviePath = item.moviePath || defaultPath.value || '';
+  editForm.tvPath = item.tvPath || defaultPath.value || '';
   editForm.credential = '';
   pickerAccount.value = item;
   editDialog.value = true;
@@ -750,16 +749,6 @@ async function saveEdit() {
     ElMessage.error(error.message);
   } finally {
     savingAccount.value = false;
-  }
-}
-
-async function makeDefault(item) {
-  try {
-    await api.cloud.setDefaultAccount(item.id);
-    ElMessage.success(`${item.nickname || item.name} 已设为默认账号`);
-    await loadAccounts();
-  } catch (error) {
-    ElMessage.error(error.message);
   }
 }
 

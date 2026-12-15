@@ -28,6 +28,7 @@ export const api = {
     stats: () => http.get('/movie-collections/stats'),
     missing: (params) => http.get('/movie-collections/missing', { params }),
     detail: (id) => http.get(`/movie-collections/${id}`),
+    resolve: (tmdbId) => http.post('/movie-collections/resolve', { tmdbId }),
     refreshOne: (id) => http.post(`/movie-collections/${id}/refresh`),
     ingestMissing: (id) => http.post(`/movie-collections/${id}/ingest-missing`),
     ingestSelected: (id, tmdbIds) => http.post(`/movie-collections/${id}/ingest-selected`, { tmdbIds }),
@@ -86,13 +87,19 @@ export const api = {
     runs: (params) => http.get('/ingest/runs', { params }),
   },
 
+  /** 预定：未播出影视到期自动入库并追更 */
+  reservations: {
+    list: () => http.get('/reservations'),
+    create: (payload) => http.post('/reservations', payload),
+    cancel: (id) => http.delete(`/reservations/${id}`),
+  },
+
   cloud: {
     accounts: () => http.get('/cloud/accounts'),
     providers: () => http.get('/cloud/providers'),
     createAccount: (payload) => http.post('/cloud/accounts', payload),
     updateAccount: (id, payload) => http.put(`/cloud/accounts/${id}`, payload),
     deleteAccount: (id) => http.delete(`/cloud/accounts/${id}`),
-    setDefaultAccount: (id) => http.post(`/cloud/accounts/${id}/default`, {}),
     refreshAccount: (id) => http.post(`/cloud/accounts/${id}/refresh`, {}),
     sync: (payload = {}) => http.post('/cloud/accounts/sync', payload),
     test: (payload = {}) => http.post('/cloud/accounts/test', payload),

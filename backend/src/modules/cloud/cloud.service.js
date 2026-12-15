@@ -172,12 +172,6 @@ export function updateCloudAccount(id, patch = {}) {
   return updated;
 }
 
-export function setDefaultCloudAccount(id) {
-  const account = repo.setDefaultAccount(id);
-  if (!account) throw Errors.notFound('网盘账号不存在');
-  return account;
-}
-
 export function deleteCloudAccount(id) {
   const account = repo.getAccount(id);
   if (!account) throw Errors.notFound('网盘账号不存在');

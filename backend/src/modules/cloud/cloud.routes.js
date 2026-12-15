@@ -11,7 +11,6 @@ import {
   listProviderTypes,
   makeDirWithCookie,
   refreshCloudAccount,
-  setDefaultCloudAccount,
   syncProviderAccount,
   syncQuarkAccount,
   testCookie,
@@ -54,10 +53,6 @@ router.put('/accounts/:id', (req, res) => {
 
 router.delete('/accounts/:id', (req, res) => {
   ok(res, deleteCloudAccount(req.params.id));
-});
-
-router.post('/accounts/:id/default', (req, res) => {
-  ok(res, setDefaultCloudAccount(req.params.id));
 });
 
 router.post('/accounts/:id/refresh', async (req, res) => {

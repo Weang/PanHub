@@ -87,7 +87,7 @@
               >{{ providerIcon(account.provider).mark }}</span>
               <div class="cloud-ident">
                 <div class="cloud-name" :title="account.name">{{ account.name }}</div>
-                <div class="cloud-sub">{{ providerLabel(account.provider) }}<template v-if="account.isDefault"> · 默认</template></div>
+                <div class="cloud-sub">{{ providerLabel(account.provider) }}</div>
               </div>
               <span class="cloud-status" :class="account.status">{{ statusText(account.status) }}</span>
             </div>
