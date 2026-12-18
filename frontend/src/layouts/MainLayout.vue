@@ -52,7 +52,7 @@
           <span>搜索资源</span>
         </router-link>
 
-        <div class="ph-nav-group">追更与缺失</div>
+        <div class="ph-nav-group">管理</div>
         <router-link
           to="/missing"
           class="ph-nav-item"
@@ -70,6 +70,15 @@
         >
           <el-icon><Refresh /></el-icon>
           <span>自动追更</span>
+        </router-link>
+        <router-link
+          to="/reservations"
+          class="ph-nav-item"
+          :class="{ 'is-active': route.path === '/reservations' }"
+          @click="sidebarOpen = false"
+        >
+          <el-icon><Calendar /></el-icon>
+          <span>预定影视</span>
         </router-link>
 
         <div class="ph-nav-group">其他</div>
@@ -139,6 +148,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import {
+  Calendar,
   Cloudy,
   Compass,
   Film,

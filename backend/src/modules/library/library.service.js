@@ -289,6 +289,22 @@ export function syncServer(id, { libraryExternalIds = null, priority = 3 } = {})
   return { task, deduplicated };
 }
 
+/**
+ * 进入影视库/缺失剧集/自动追更页面时的自动同步：对所有启用且开启同步的服务器入队。
+ * 复用 syncServer 的 dedupeKey，避免与手动同步或另一个页面并发重复跑。
+ */
+export function syncAllServers({ priority = 5 } = {}) {
+  const servers = repo.listSyncableServers();
+  const tasks = [];
+  const deduplicated = [];
+  for (const server of servers) {
+    const result = syncServer(server.id, { priority });
+    tasks.push(result.task);
+    if (result.deduplicated) deduplicated.push(server.id);
+  }
+  return { tasks, deduplicated, serverCount: servers.length };
+}
+
 export function listLibraries(serverId = null) {
   return repo.listLibraries(serverId ? Number(serverId) : null).map((row) => ({
     id: row.id,

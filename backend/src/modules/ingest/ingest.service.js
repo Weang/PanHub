@@ -84,6 +84,11 @@ export function ingestSettings() {
   };
 }
 
+/** 媒体服务器同步前可展示的入库条目（影视库页「已入库待同步」） */
+export function listPendingForDisplay(query = {}) {
+  return repo.listPendingIngest(query);
+}
+
 /** 新剧入库搜索上限：普通搜索 ×2（受 500 保护），与补缺场景一致，扩大候选池取更优解 */
 export function ingestSearchMax() {
   const normal = Number(getSetting('resource.maxResults')) || 200;
@@ -231,6 +236,8 @@ export function startIngest({
   cloudAccountId = null,
   downloadToLocal = false,
   localDir: passedLocalDir = null,
+  posterUrl = null,
+  autoFollow = false,
 } = {}) {
   const normalizedType = type === 'series' ? 'series' : 'movie';
   if (!/^\d+$/.test(String(tmdbId || ''))) throw Errors.validation('TMDB ID 不合法');
@@ -277,10 +284,13 @@ export function startIngest({
   const run = repo.createRun({
     tmdbId,
     type: normalizedType,
+    title: title || null,
     provider: meta.value,
     cloudAccountId: accountId,
     downloadToLocal,
     localDir,
+    posterUrl,
+    autoFollow: normalizedType === 'series' && autoFollow === true,
     status: 'pending',
   });
   const { task, deduplicated } = taskQueue.enqueue({
@@ -793,7 +803,12 @@ export async function runIngest(ctx, {
 
   try {
     const detail = await getTmdbTitle({ tmdbId, type: normalizedType });
-    repo.updateRun(runId, { title: detail.title, year: detail.year });
+    // 预定等入口点击时没有 TMDB 海报，这里补齐供「已入库待同步」列表展示
+    repo.updateRun(runId, {
+      title: detail.title,
+      year: run.year ?? detail.year ?? null,
+      posterUrl: run.posterUrl || detail.posterUrl || null,
+    });
     ctx.log('info', `目标影视：${detail.title}（${detail.year || '年份未知'}）`, { tmdbId, type: normalizedType });
 
     // 综艺常以播出日期命名文件，先取 TMDB 每集 air_date 供整理阶段兜底匹配

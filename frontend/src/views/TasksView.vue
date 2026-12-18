@@ -25,6 +25,14 @@
         </div>
         <span class="ph-muted" style="font-size: 14.5px">共 {{ total }} 条</span>
         <div class="ph-spacer" />
+        <el-input
+          v-model="searchInput"
+          clearable
+          class="search-input"
+          placeholder="搜索任务标题 / 影视名称"
+          @input="onSearchInput"
+          @clear="onSearchInput('')"
+        />
         <el-select
           :model-value="type"
           placeholder="全部类型"
@@ -155,7 +163,8 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Delete, Tickets } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -167,6 +176,12 @@ import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { formatDateTime, linkifyLog } from '../utils/format.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
+import { skipNextScroll } from '../router/index.js';
+import { buildTaskQuery, parseTaskQuery, sameTaskQuery } from '../utils/taskQuery.js';
+
+const route = useRoute();
+const router = useRouter();
+const initialQuery = parseTaskQuery(route.query);
 
 const statusTabs = [
   { key: 'all', label: '全部' },
@@ -177,8 +192,10 @@ const statusTabs = [
   { key: 'cancelled', label: '已取消' },
 ];
 
-const status = ref('all');
-const type = ref('');
+const status = ref(initialQuery.status);
+const type = ref(initialQuery.type);
+const q = ref(initialQuery.q);
+const searchInput = ref(initialQuery.q);
 const tasks = ref([]);
 const total = ref(0);
 const page = ref(1);
@@ -199,28 +216,73 @@ function duration(task) {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
+function currentState() {
+  return { status: status.value, type: type.value, q: q.value, page: page.value };
+}
+
+/** 状态/类型/搜索/页码写入 URL；仅在真的变化时 replace，避免与前进后退互相触发 */
+function syncQuery() {
+  const query = buildTaskQuery(currentState());
+  const target = router.resolve({ path: '/tasks', query }).fullPath;
+  if (target !== route.fullPath) {
+    skipNextScroll();
+    router.replace({ path: '/tasks', query });
+  }
+}
+
+async function fetchPage(pageNumber, { append = false } = {}) {
+  const document = await api.tasks.list({
+    status: status.value,
+    type: type.value || undefined,
+    q: q.value || undefined,
+    page: pageNumber,
+    pageSize: pageSize.value,
+  });
+  if (append) {
+    const seen = new Set(tasks.value.map((task) => task.id));
+    for (const task of document.items) if (!seen.has(task.id)) tasks.value.push(task);
+  } else {
+    tasks.value = document.items;
+  }
+  total.value = document.total;
+}
+
 async function load({ silent = false, append = false } = {}) {
-  if (!silent && !append) loading.value = true;
-  if (append) loadingMore.value = true;
-  try {
-    const document = await api.tasks.list({
-      status: status.value,
-      type: type.value || undefined,
-      page: page.value,
-      pageSize: pageSize.value,
-    });
-    if (append) {
-      const seen = new Set(tasks.value.map((task) => task.id));
-      for (const task of document.items) if (!seen.has(task.id)) tasks.value.push(task);
-    } else {
-      tasks.value = document.items;
+  if (append) {
+    if (loading.value || loadingMore.value) return;
+    loadingMore.value = true;
+    try {
+      await fetchPage(page.value + 1, { append: true });
+      page.value += 1;
+      syncQuery();
+    } catch (error) {
+      if (!silent) ElMessage.error(error.message);
+    } finally {
+      loadingMore.value = false;
     }
-    total.value = document.total;
+    return;
+  }
+  loading.value = true;
+  try {
+    // 从 URL 恢复深页码时，逐页补齐到目标页，才能定位到原来的列表位置
+    const targetPage = Math.max(Number(page.value) || 1, 1);
+    tasks.value = [];
+    let loaded = 0;
+    for (let current = 1; current <= targetPage; current += 1) {
+      try {
+        await fetchPage(current, { append: current > 1 });
+        loaded = current;
+      } catch (error) {
+        page.value = Math.max(loaded, 1);
+        syncQuery();
+        throw error;
+      }
+    }
+    syncQuery();
   } catch (error) {
     if (!silent) ElMessage.error(error.message);
   } finally {
     loading.value = false;
-    loadingMore.value = false;
   }
 }
 
@@ -228,7 +290,6 @@ const hasMore = computed(() => tasks.value.length < total.value);
 
 function loadMore() {
   if (loading.value || loadingMore.value || !hasMore.value) return;
-  page.value += 1;
   load({ append: true });
 }
 
@@ -241,13 +302,28 @@ useInfiniteScroll({
 function switchStatus(key) {
   status.value = key;
   page.value = 1;
+  syncQuery();
   load();
 }
 
 function switchType(value) {
   type.value = value;
   page.value = 1;
+  syncQuery();
   load();
+}
+
+let searchTimer = null;
+function onSearchInput(value) {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    const next = String(value ?? '').trim();
+    if (next === q.value) return;
+    q.value = next;
+    page.value = 1;
+    syncQuery();
+    load();
+  }, 300);
 }
 
 /** 执行日志时间按本地时区显示 HH:mm:ss（后端存 UTC，直接 slice 会差 8 小时） */
@@ -335,7 +411,20 @@ function scheduleRefresh() {
   }, 500);
 }
 
+// 浏览器前进/后退：以 URL 为准恢复筛选与页码
+watch(() => route.query, (query) => {
+  const next = parseTaskQuery(query);
+  if (sameTaskQuery(next, currentState())) return;
+  status.value = next.status;
+  type.value = next.type;
+  q.value = next.q;
+  searchInput.value = next.q;
+  page.value = next.page;
+  load();
+});
+
 onMounted(async () => {
+  syncQuery();
   load();
   try {
     types.value = await api.tasks.types();
@@ -350,6 +439,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (unsubscribe) unsubscribe();
   if (timer) clearTimeout(timer);
+  if (searchTimer) clearTimeout(searchTimer);
 });
 </script>
 
@@ -391,6 +481,13 @@ onBeforeUnmount(() => {
 .type-select {
   width: 150px;
   flex: none;
+}
+.search-input {
+  width: 220px;
+  flex: none;
+}
+@media (max-width: 700px) {
+  .search-input { width: 100%; }
 }
 .status-tabs {
   display: inline-flex;

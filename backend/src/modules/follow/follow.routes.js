@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import {
+  cancelPendingFollow,
   createRule,
   deleteRule,
   getRule,
+  listPendingFollow,
   listRules,
   listRuns,
   previewSupplement,
@@ -47,6 +49,15 @@ router.post('/rules/:id/run', (req, res) => {
     maxAttempts: 2,
   });
   ok(res, { task, deduplicated }, 202);
+});
+
+/** 入库并追更、但媒体库尚未同步的剧集（虚拟卡片，不写 follow_rule） */
+router.get('/pending', (req, res) => {
+  ok(res, { items: listPendingFollow() });
+});
+
+router.delete('/pending/:runId', (req, res) => {
+  ok(res, cancelPendingFollow(req.params.runId));
 });
 
 router.get('/runs', (req, res) => {

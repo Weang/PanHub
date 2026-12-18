@@ -1,6 +1,7 @@
 import { getDb } from '../../database/client.js';
 import * as repo from './follow.repository.js';
 import * as mediaRepo from '../media/media.repository.js';
+import * as ingestRepo from '../ingest/ingest.repository.js';
 import * as transferRepo from '../transfer/transfer.repository.js';
 import { searchResources, previewShareFiles } from '../resource/resource.service.js';
 import { coversEpisode } from '../resource/resource.parser.js';
@@ -189,6 +190,59 @@ export function deleteRule(id) {
 
 export function listRuns(query = {}) {
   return repo.listRuns(query);
+}
+
+/** 「入库并追更」的剧集在媒体库同步前，以虚拟规则形式展示在追更页 */
+export function listPendingFollow() {
+  return ingestRepo.listAutoFollowIngest().map((run) => ({
+    id: `pending-${run.id}`,
+    runId: run.id,
+    virtual: true,
+    mediaItemId: null,
+    tmdbId: run.tmdbId,
+    type: 'series',
+    title: run.title || `TMDB ${run.tmdbId}`,
+    year: run.year || null,
+    posterUrl: run.posterUrl || null,
+    enabled: true,
+    status: 'pending_sync',
+    runStatus: run.status,
+    movedFiles: run.movedFiles || 0,
+    createdAt: run.createdAt,
+  }));
+}
+
+/** 用户在追更页取消尚未同步的追更意向；不影响入库任务本身 */
+export function cancelPendingFollow(runId) {
+  if (!ingestRepo.clearAutoFollow(runId)) throw Errors.notFound('待同步追更不存在');
+  return { runId: Number(runId), cancelled: true };
+}
+
+/**
+ * 媒体库同步出本地剧集后，把「入库并追更」的意向补建成正式追更规则。
+ * 由调度器每个 tick 调用；规则已存在时跳过，重复调用安全。
+ */
+export function attachPendingFollowRules() {
+  const pending = ingestRepo.listAutoFollowRuns();
+  let created = 0;
+  for (const run of pending) {
+    const local = getDb()
+      .prepare('SELECT id FROM media_item WHERE tmdb_id = ? AND type = ? ORDER BY id ASC LIMIT 1')
+      .get(String(run.tmdbId), 'series');
+    if (!local) continue;
+    try {
+      createRule({ mediaItemId: local.id, enabled: true });
+      created += 1;
+      // 规则已建好，清掉意向标记，避免每次 tick 重复扫描这条记录
+      ingestRepo.clearAutoFollow(run.id);
+      logger.info('待同步追更已补建规则', { runId: run.id, mediaItemId: local.id, tmdbId: run.tmdbId });
+    } catch (error) {
+      if (!String(error.message).includes('已经存在')) {
+        logger.warn('待同步追更补建失败', { runId: run.id, message: error.message });
+      }
+    }
+  }
+  return { checked: pending.length, created };
 }
 
 /* ------------------------------- 缺失集分组 ------------------------------- */
@@ -1243,7 +1297,11 @@ export async function runFollowCheck(ctx) {
 
   // 未指定剧集：调度器的周期性到期规则检查。
   if (!getSetting('follow.enabled')) return { skipped: true, reason: '全局自动追更未开启' };
-  const interval = getSetting('follow.checkIntervalMinutes');
+  // 触发节奏已由「检查频率 + 每天时间点」控制（见 scheduler/tickFollow）。
+  // 这里的间隔只做规则级短窗去重；旧的长间隔（默认 360 分钟）会把同一天里
+  // 8/12/18 点这类多个检查时间点挡掉，故上限压到 30 分钟。
+  const configuredInterval = Number(getSetting('follow.checkIntervalMinutes')) || 360;
+  const interval = Math.min(configuredInterval, 30);
   const rules = repo.listDueRules({ intervalMinutes: interval, limit: 50 });
   let enqueued = 0;
   let deduplicated = 0;
@@ -1313,7 +1371,7 @@ export async function runFollowConfirm(ctx) {
 
     repo.updateRun(runId, { status: 'confirming' });
     const syncTaskIds = [];
-    // 追更确认是用户显式配置的行为，不受「定时自动同步」总开关影响，
+    // 追更确认是用户显式配置的行为，独立于进入页面触发的自动同步，
     // 只受 follow.confirmSync 与本规则的 autoScan 控制。
     const autoScan = payload.autoScan !== false && getSetting('follow.confirmSync') !== false;
     if (autoScan) {

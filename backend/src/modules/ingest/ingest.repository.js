@@ -12,17 +12,21 @@ export function createRun(payload) {
   const info = getDb()
     .prepare(
       `INSERT INTO ingest_run
-        (tmdb_id, type, title, year, provider, cloud_account_id, download_to_local, local_dir,
-         status, resource_id, transfer_id, temp_path, target_path, candidates, selected_resource, created_at)
+        (tmdb_id, type, title, year, poster_url, auto_follow, provider, cloud_account_id,
+         download_to_local, local_dir, status, resource_id, transfer_id, temp_path, target_path,
+         candidates, selected_resource, created_at)
        VALUES
-        (@tmdbId, @type, @title, @year, @provider, @cloudAccountId, @downloadToLocal, @localDir,
-         @status, @resourceId, @transferId, @tempPath, @targetPath, @candidates, @selectedResource, @createdAt)`,
+        (@tmdbId, @type, @title, @year, @posterUrl, @autoFollow, @provider, @cloudAccountId,
+         @downloadToLocal, @localDir, @status, @resourceId, @transferId, @tempPath, @targetPath,
+         @candidates, @selectedResource, @createdAt)`,
     )
     .run({
       tmdbId: String(payload.tmdbId),
       type: payload.type === 'series' ? 'series' : 'movie',
       title: payload.title || null,
       year: payload.year ?? null,
+      posterUrl: payload.posterUrl || null,
+      autoFollow: payload.autoFollow ? 1 : 0,
       provider: payload.provider || 'quark',
       cloudAccountId: payload.cloudAccountId ?? null,
       downloadToLocal: payload.downloadToLocal ? 1 : 0,
@@ -47,6 +51,9 @@ export function getRun(id) {
 export function updateRun(id, patch = {}) {
   const columns = {
     status: 'status',
+    year: 'year',
+    posterUrl: 'poster_url',
+    autoFollow: 'auto_follow',
     transferId: 'transfer_id',
     tempPath: 'temp_path',
     targetPath: 'target_path',
@@ -94,6 +101,60 @@ export function listRuns({ tmdbId = null, type = null, status = null, page = 1, 
     .prepare(`SELECT * FROM ingest_run ${clause} ORDER BY id DESC LIMIT @limit OFFSET @offset`)
     .all({ ...params, limit, offset });
   return { items: rows.map(hydrate), total, page: Number(page) || 1, pageSize: limit };
+}
+
+/**
+ * 同步前可展示的入库条目：仍在执行的，或已整理出文件但媒体库还没有对应条目的。
+ * 同一 tmdb_id + type 只取最新一次，避免重复显示；已在媒体库出现的不再显示。
+ */
+function pendingIngestRows(extraWhere = '') {
+  return getDb()
+    .prepare(
+      `WITH latest AS (
+         SELECT i.*, ROW_NUMBER() OVER (PARTITION BY i.tmdb_id, i.type ORDER BY i.id DESC) AS rn
+         FROM ingest_run i
+         WHERE (i.status IN ('pending','running') OR i.moved_files > 0)
+           AND NOT EXISTS (
+             SELECT 1 FROM media_item mi WHERE mi.tmdb_id = i.tmdb_id AND mi.type = i.type
+           )
+       )
+       SELECT * FROM latest WHERE rn = 1 ${extraWhere} ORDER BY created_at DESC, id DESC`,
+    )
+    .all();
+}
+
+export function listPendingIngest({ type = null, q = null, year = null, limit = 100 } = {}) {
+  const rows = pendingIngestRows();
+  const keyword = String(q || '').trim().toLowerCase();
+  return rows
+    .filter((row) => !type || row.type === type)
+    .filter((row) => !year || Number(row.year) === Number(year))
+    .filter((row) => !keyword || String(row.title || '').toLowerCase().includes(keyword) || String(row.tmdb_id).includes(keyword))
+    .slice(0, Math.min(Math.max(Number(limit) || 100, 1), 200))
+    .map(hydrate);
+}
+
+/** 「入库并追更」但媒体库尚未出现本地条目的剧集（追更页虚拟卡片） */
+export function listAutoFollowIngest() {
+  return pendingIngestRows("AND auto_follow = 1 AND type = 'series'").map(hydrate);
+}
+
+/** 所有待补建规则的追更意向：即使媒体库已出现本地条目也要扫描，直到规则建好 */
+export function listAutoFollowRuns() {
+  return getDb()
+    .prepare(
+      `SELECT * FROM ingest_run
+       WHERE auto_follow = 1 AND type = 'series'
+         AND (status IN ('pending','running') OR moved_files > 0)
+       ORDER BY id DESC`,
+    )
+    .all()
+    .map(hydrate);
+}
+
+/** 取消待同步剧集的追更意向（不影响入库任务本身） */
+export function clearAutoFollow(id) {
+  return getDb().prepare('UPDATE ingest_run SET auto_follow = 0 WHERE id = ?').run(Number(id)).changes > 0;
 }
 
 /**
@@ -156,6 +217,8 @@ function hydrate(row) {
     type: row.type,
     title: row.title,
     year: row.year,
+    posterUrl: row.poster_url || null,
+    autoFollow: row.auto_follow === 1,
     provider: row.provider,
     cloudAccountId: row.cloud_account_id,
     downloadToLocal: row.download_to_local === 1,

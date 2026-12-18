@@ -224,6 +224,38 @@ export function listDueRules({ intervalMinutes = 360, limit = 50 } = {}) {
     .map(hydrateRule);
 }
 
+/**
+ * 当天是否有「已启用追更规则」的剧集播出新集。
+ * 判定来源：episode.air_date 或 media_item.next_episode_air_date 等于传入日期。
+ * 日期用本地 YYYY-MM-DD（TMDB 的 air_date 是不带时区的日期串）。
+ */
+export function hasAiringToday(dateKey) {
+  if (!dateKey) return false;
+  const row = getDb()
+    .prepare(
+      `SELECT 1 AS hit
+       FROM follow_rule r
+       JOIN media_item m ON m.id = r.media_item_id
+       WHERE r.enabled = 1
+         AND (
+           EXISTS (
+             SELECT 1 FROM episode e
+             WHERE e.media_item_id = m.id AND e.aired = 1 AND substr(e.air_date, 1, 10) = @dateKey
+           )
+           OR substr(m.next_episode_air_date, 1, 10) = @dateKey
+         )
+       LIMIT 1`,
+    )
+    .get({ dateKey });
+  return Boolean(row?.hit);
+}
+
+/** 最近一次真正执行检查的时间（所有规则里最大的 last_checked_at），用于每周/每月周期判定。 */
+export function lastCheckedAt() {
+  const row = getDb().prepare('SELECT MAX(last_checked_at) AS value FROM follow_rule').get();
+  return row?.value || null;
+}
+
 /* ------------------------------- 运行记录 ------------------------------- */
 
 const RUN_SELECT = `

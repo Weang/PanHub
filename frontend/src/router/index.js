@@ -106,6 +106,12 @@ const routes = [
         meta: { title: '自动追更', crumb: ['自动追更'] },
       },
       {
+        path: 'reservations',
+        name: 'reservations',
+        component: () => import('../views/ReservationsView.vue'),
+        meta: { title: '预定影视', crumb: ['管理', '预定影视'] },
+      },
+      {
         path: 'tasks',
         name: 'tasks',
         component: () => import('../views/TasksView.vue'),

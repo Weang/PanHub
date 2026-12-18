@@ -3,6 +3,8 @@ import { computed } from 'vue';
 
 const props = defineProps({
   modelValue: { type: Object, default: () => ({}) },
+  // 仅电影入库弹窗展示：TC / 枪版属于影院偷拍版本，是硬过滤开关
+  showBlockCam: { type: Boolean, default: false },
 });
 
 // 6 个画质勾选项，直接对应后端 qualityPreference.js 的识别项
@@ -33,6 +35,13 @@ const set = (key, val) => {
         @update:model-value="set(opt.key, $event)"
       >{{ opt.label }}</el-checkbox>
     </div>
+    <div v-if="showBlockCam" class="block-row">
+      <el-checkbox
+        :model-value="Boolean(value.blockCamVersion)"
+        @update:model-value="set('blockCamVersion', $event)"
+      >屏蔽 TC / 枪版</el-checkbox>
+      <span class="block-hint">搜索资源时过滤 TC、TS、CAM、枪版等影院偷拍版本</span>
+    </div>
   </div>
 </template>
 
@@ -40,4 +49,6 @@ const set = (key, val) => {
 .search-pref { display: flex; flex-direction: column; gap: 8px; }
 .pref-row { display: flex; align-items: center; gap: 14px; font-size: 15px; }
 .pref-row.wrap { flex-wrap: wrap; }
+.block-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 15px; }
+.block-hint { color: var(--ph-text-3); font-size: 13.5px; }
 </style>

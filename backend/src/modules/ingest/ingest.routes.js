@@ -23,6 +23,8 @@ router.post('/run', (req, res) => {
     cloudAccountId: req.body?.cloudAccountId || null,
     downloadToLocal: Boolean(req.body?.downloadToLocal),
     localDir: req.body?.localDir || null,
+    posterUrl: req.body?.posterUrl || null,
+    autoFollow: Boolean(req.body?.autoFollow),
   }));
 });
 

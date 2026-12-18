@@ -157,6 +157,27 @@ const SORTS = [
   { value: 'vote_average.desc', label: '高分优先' },
 ];
 
+/**
+ * 剧集播出状态筛选（仅 TMDB /discover/tv 支持）。
+ * TMDB with_status 官方取值：0=Returning Series, 1=Planned, 2=In Production,
+ * 3=Ended, 4=Canceled, 5=Pilot。这里按用户语义归并，避免「已完结/连载中/未播出」互相重叠。
+ * - 已完结：Ended
+ * - 连载中：Returning Series + Pilot（已开播且仍在播）
+ * - 未播出：Planned + In Production（已立项/制作中但尚未播出）
+ * Canceled 不归入三者，仍可在「全部」里出现。
+ */
+const TV_STATUSES = [
+  { value: 'ended', label: '已完结', withStatus: '3' },
+  { value: 'ongoing', label: '连载中', withStatus: '0|5' },
+  { value: 'upcoming', label: '未播出', withStatus: '1|2' },
+];
+
+/** 状态值 → TMDB with_status 参数；未知值返回 null，保持旧链接可用 */
+export function resolveTvStatus(value) {
+  const slug = String(value || '').trim();
+  return TV_STATUSES.find((item) => item.value === slug)?.withStatus || null;
+}
+
 const DECADES = [
   { value: '2026', label: '2026', tag: '2026', from: 2026, to: 2026 },
   { value: '2025', label: '2025', tag: '2025', from: 2025, to: 2025 },
@@ -192,6 +213,7 @@ export function discoverOptions() {
     doubanGenres: DOUBAN_GENRE_TAGS,
     regions: REGIONS,
     decades: DECADES,
+    tvStatuses: TV_STATUSES,
     // 兼容旧版下拉筛选的键
     tmdb: { movie: MOVIE_CATEGORIES, tv: TV_CATEGORIES },
     douban: {
@@ -332,12 +354,14 @@ function resolveSortBy(sort, isTv) {
   return 'popularity.desc';
 }
 
-async function fetchTmdbList(adapter, { type = 'movie', category = 'trending', page = 1, genre = null, year = null, yearFrom = null, yearTo = null, region = null, sort = null }) {
+async function fetchTmdbList(adapter, { type = 'movie', category = 'trending', page = 1, genre = null, year = null, yearFrom = null, yearTo = null, region = null, sort = null, status = null }) {
   const isTv = type === 'tv';
   const lang = adapter.language;
+  // 状态只在剧集端生效，电影端没有 with_status
+  const withStatus = isTv ? resolveTvStatus(status) : null;
 
   // 有筛选条件时必须走 /discover，固定端点不接受这些参数
-  const hasFilters = Boolean(genre || year || yearFrom || region);
+  const hasFilters = Boolean(genre || year || yearFrom || region || withStatus);
 
   // 「近期热度」= TMDB 近一周 trending 榜单（无其它筛选时）
   if (!hasFilters && sort === 'trending') {
@@ -374,6 +398,7 @@ async function fetchTmdbList(adapter, { type = 'movie', category = 'trending', p
   if (sort === 'vote_average.desc' || category === 'top_rated') params['vote_count.gte'] = 200;
   if (genre) params.with_genres = genre;
   if (region) params.with_origin_country = region;
+  if (withStatus) params.with_status = withStatus;
   const dateField = isTv ? 'first_air_date' : 'primary_release_date';
   if (yearFrom) params[`${dateField}.gte`] = `${yearFrom}-01-01`;
   if (yearTo) params[`${dateField}.lte`] = `${yearTo}-12-31`;
@@ -546,6 +571,7 @@ export async function feed(query = {}) {
     yearTo: decade ? decade.to : null,
     region: query.region ? String(query.region) : null,
     sort: query.sort ? String(query.sort) : null,
+    status: query.status ? String(query.status) : null,
   });
 
   return {

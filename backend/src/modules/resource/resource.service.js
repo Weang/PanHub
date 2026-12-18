@@ -4,6 +4,7 @@ import { requireQuarkAdapter } from '../cloud/cloud.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { Errors } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
+import { isCamVersion, readQualityPreference } from '../../utils/qualityPreference.js';
 import {
   cloudTypeLabel,
   parseResourceTitle,
@@ -114,6 +115,9 @@ export async function searchResources({
   // 去重交给下游统一的 resourceHash 流程（保持 total = 去重前的条数语义）
   const mergedItems = [];
   const channelErrors = [];
+  // 电影入库弹窗勾选「屏蔽 TC 版本」后写回该设置；在搜索层真实过滤，不在 UI 里假装过滤
+  const blockCam = readQualityPreference().blockCamVersion === true;
+  let blockedCam = 0;
   for (const { name, adapter } of adapters) {
     try {
       const res = name === 'pansou'
@@ -123,6 +127,10 @@ export async function searchResources({
         // 过滤掉无法转存/预览的来源（无具体网盘 other/others、作品站 site、磁力 magnet、电驴 ed2k）
         const cloudType = String(item.cloudType || '').toLowerCase();
         if (IGNORED_CLOUD_TYPES.has(cloudType)) continue;
+        if (blockCam && isCamVersion(`${item.title || ''} ${item.description || ''}`)) {
+          blockedCam += 1;
+          continue;
+        }
         mergedItems.push({ ...item, searchChannel: name });
       }
     } catch (error) {
@@ -249,6 +257,7 @@ export async function searchResources({
     deduped: seen.size,
     saved,
     skipped,
+    blockedCam,
     returned: filtered.length,
     latencyMs: result.latencyMs,
   });
@@ -259,6 +268,7 @@ export async function searchResources({
     deduped: seen.size,
     saved,
     skippedByLimit: skipped,
+    blockedCam,
     latencyMs: result.latencyMs,
     items: filtered,
     filters: normalizeFilterEcho(filters),

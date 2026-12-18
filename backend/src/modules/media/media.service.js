@@ -2,7 +2,7 @@ import { getDb } from '../../database/client.js';
 import * as repo from './media.repository.js';
 import * as libraryRepo from '../library/library.repository.js';
 import { collectionOfMovie } from '../collection/collection.service.js';
-import { getIngestPending } from '../ingest/ingest.service.js';
+import { getIngestPending, listPendingForDisplay } from '../ingest/ingest.service.js';
 import { tmdbSeasonEpisodes } from '../discover/discover.service.js';
 import { Errors } from '../../utils/errors.js';
 
@@ -108,6 +108,37 @@ export function listMedia(query = {}) {
     pageSize: result.pageSize,
     totalPages: Math.max(1, Math.ceil(result.total / result.pageSize)),
   };
+}
+
+/**
+ * 媒体服务器同步前，把已点击入库的条目作为「已入库待同步」返回给影视库页。
+ * 这些是虚拟条目（id 带 ingest- 前缀），不写 media_item，媒体库真正同步到后自动消失。
+ */
+export function listPendingMedia(query = {}) {
+  const type = ['movie', 'series'].includes(String(query.type)) ? String(query.type) : null;
+  return listPendingForDisplay({
+    type,
+    q: query.q ? String(query.q).trim() : null,
+    year: query.year ? Number(query.year) : null,
+  }).map((row) => ({
+    id: `ingest-${row.id}`,
+    runId: row.id,
+    tmdbId: row.tmdbId,
+    type: row.type,
+    title: row.title || `TMDB ${row.tmdbId}`,
+    year: row.year || null,
+    posterUrl: row.posterUrl || null,
+    fileCount: 0,
+    serverCount: 0,
+    genres: [],
+    overview: null,
+    ingestPending: {
+      runId: row.id,
+      status: row.status,
+      movedFiles: row.movedFiles || 0,
+      finishedAt: row.finishedAt || null,
+    },
+  }));
 }
 
 export function getMediaDetail(id) {

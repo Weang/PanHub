@@ -29,7 +29,7 @@
             <strong>{{ statusLabel(server.status) }}</strong>
             <span class="ph-spacer" />
             <span class="ph-chip" :class="server.syncEnabled ? 'success' : ''">
-              {{ server.syncEnabled ? `每 ${server.syncIntervalMinutes} 分钟自动同步` : '手动同步' }}
+              {{ server.syncEnabled ? '进入页面自动同步' : '手动同步' }}
             </span>
           </div>
 

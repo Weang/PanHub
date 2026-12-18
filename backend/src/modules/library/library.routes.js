@@ -13,6 +13,11 @@ router.post('/', (req, res) => {
   created(res, { ...result.server, probeTaskId: result.probeTaskId });
 });
 
+// 进入影视库/缺失剧集/自动追更页面时触发：同步所有开启自动同步的服务器
+router.post('/sync-all', (req, res) => {
+  ok(res, service.syncAllServers(), 202);
+});
+
 // 保存前测试连接（不写库）
 router.post('/test-config', async (req, res) => {
   const result = await service.testConfig(req.body || {});

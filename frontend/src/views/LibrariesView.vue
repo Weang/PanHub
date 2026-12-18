@@ -66,7 +66,7 @@
             </span>
             <span class="ph-chip">
               <el-icon><Refresh /></el-icon>
-              {{ server.syncEnabled ? `每 ${server.syncIntervalMinutes} 分钟自动同步` : '仅手动同步' }}
+              {{ server.syncEnabled ? '进入页面自动同步' : '仅手动同步' }}
             </span>
             <span class="ph-chip">
               {{ server.authMode === 'password' ? `账号 ${server.username || '未配置'}` : `Key ${server.apiKeyMask || '未配置'}` }}

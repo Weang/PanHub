@@ -11,6 +11,11 @@ router.get('/years', (req, res) => {
   res.json({ ok: true, data: service.listYears(req.query.type) });
 });
 
+// 固定路径必须在 /:id 之前，否则会被当成媒体条目 ID
+router.get('/pending', (req, res) => {
+  res.json({ ok: true, data: service.listPendingMedia(req.query || {}) });
+});
+
 router.get('/:id', (req, res) => {
   res.json({ ok: true, data: service.getMediaDetail(req.params.id) });
 });

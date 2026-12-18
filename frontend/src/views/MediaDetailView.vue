@@ -420,7 +420,7 @@
         </div>
 
         <div class="section-label" style="margin-top: 14px">2. 搜寻偏好</div>
-        <SearchPreference v-model="searchPref" />
+        <SearchPreference v-model="searchPref" :show-block-cam="!isSeries" />
         <div class="section-label" style="margin-top: 14px">3. 下载选项</div>
         <el-checkbox v-model="form.downloadToLocal">
           下载到本地媒体目录
@@ -586,7 +586,6 @@ const myReservation = computed(() => {
 // 所属合集：海报墙成员（点击进合集详情）
 const collectionItems = ref([]);
 let pollTimer = null;
-let followTimer = null;
 let unsubscribeEvents = null;
 
 const isTmdbMode = computed(() => route.name === 'media-tmdb' || Boolean(route.params.tmdbId));
@@ -1047,9 +1046,12 @@ async function confirmIngest() {
       cloudAccountId: customId,
       downloadToLocal: form.downloadToLocal,
       localDir: form.downloadToLocal ? form.downloadDir.trim() : null,
+      posterUrl: tmdb.value?.posterUrl || detail.value?.item?.posterUrl || null,
+      autoFollow: pendingFollow.value && isSeries.value,
     });
     ingestDialog.value = false;
-    ElMessage.success(result.deduplicated ? '已有添加任务在排队' : '已开始添加，可在下方查看进度');
+    const followHint = pendingFollow.value && isSeries.value ? '，同步后会自动加入追更' : '';
+    ElMessage.success((result.deduplicated ? '已有添加任务在排队' : '已开始添加，可在下方查看进度') + followHint);
     if (result.task?.id) startPolling(result.task.id);
   } catch (error) {
     ElMessage.error(error.message);
@@ -1113,7 +1115,6 @@ function startPolling(taskId) {
         if (activeTask.value.status === 'completed') {
           ElMessage.success('任务完成，媒体库扫描已通知');
           setTimeout(load, 1500);
-          if (pendingFollow.value && isSeries.value) attachFollowWhenReady();
         }
       }
     } catch {
@@ -1128,47 +1129,6 @@ function stopPolling() {
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
-  }
-}
-
-/** 入库完成后按 tmdbId 轮询本地条目，出现后自动创建追更规则（最多 20 次 × 3 秒） */
-async function attachFollowWhenReady() {
-  stopFollowPolling();
-  let attempt = 0;
-  const id = String(tmdbId.value || '').trim();
-  const tick = async () => {
-    attempt += 1;
-    try {
-      const { local: found } = await api.resources.localLookup({ tmdbId: id, type: 'series' });
-      if (found?.mediaItemId) {
-        stopFollowPolling();
-        try {
-          await api.follow.createRule({ mediaItemId: found.mediaItemId, enabled: true });
-          ElMessage.success('已为该剧自动创建追更规则');
-        } catch (error) {
-          // 409=已存在规则，视为成功；其它错误提示
-          if (error?.response?.status !== 409 && !String(error.message).includes('已经存在')) {
-            ElMessage.warning(`追更规则创建失败：${error.message}`);
-          }
-        }
-        return;
-      }
-    } catch {
-      // 网络波动继续重试
-    }
-    if (attempt >= 20) {
-      stopFollowPolling();
-      ElMessage.info('媒体库同步尚未完成，追更规则请稍后在「自动追更」页添加');
-    }
-  };
-  tick();
-  followTimer = setInterval(tick, 3000);
-}
-
-function stopFollowPolling() {
-  if (followTimer) {
-    clearInterval(followTimer);
-    followTimer = null;
   }
 }
 
@@ -1326,7 +1286,6 @@ onMounted(async () => {
 watch(() => [route.params.id, route.params.tmdbId, route.params.type], load);
 onBeforeUnmount(() => {
   stopPolling();
-  stopFollowPolling();
   if (unsubscribeEvents) unsubscribeEvents();
 });
 </script>

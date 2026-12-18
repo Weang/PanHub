@@ -1,21 +1,31 @@
 import { config } from '../config.js';
 import { createLogger } from '../utils/logger.js';
-import * as libraryRepo from '../modules/library/library.repository.js';
 import { taskQueue } from '../modules/task/task.queue.js';
 import { getSetting } from '../modules/settings/settings.service.js';
 import { scheduleDueReservations } from '../modules/reservation/reservation.service.js';
+import * as followRepo from '../modules/follow/follow.repository.js';
+import { attachPendingFollowRules } from '../modules/follow/follow.service.js';
+import { isFollowCheckDue, localDateKey, followSlotKey } from '../utils/followSchedule.js';
 
 const logger = createLogger({ module: 'scheduler' });
 let timer = null;
-let lastFollowCheckAt = 0;
+let lastFollowSlot = null;
 
-/** P3：按全局开关与检查间隔，周期触发追更规则检查（只入队）。 */
+/**
+ * P3：按「检查频率 + 每天检查时间点」触发追更规则检查（只入队）。
+ * 频率决定哪天检查（剧集更新当天/每天/每周/每月），时间点决定当天哪几个小时触发。
+ * 调度器每 60 秒 tick，用「日期-小时」槽位去重，同一小时内只入队一次。
+ */
 function tickFollow() {
   try {
     if (!getSetting('follow.enabled')) return;
-    const interval = Number(getSetting('follow.checkIntervalMinutes')) || 360;
-    const gateMs = Math.min(interval, 60) * 60000;
-    if (Date.now() - lastFollowCheckAt < gateMs) return;
+    const now = new Date();
+    const frequency = getSetting('follow.checkFrequency') || 'airing_day';
+    const hours = getSetting('follow.checkHours') || [];
+    const airingToday = frequency === 'airing_day' ? followRepo.hasAiringToday(localDateKey(now)) : false;
+    const lastCheckAt = frequency === 'weekly' || frequency === 'monthly' ? followRepo.lastCheckedAt() : null;
+    if (!isFollowCheckDue({ now, frequency, hours, lastSlot: lastFollowSlot, lastCheckAt, airingToday })) return;
+
     const { task, deduplicated } = taskQueue.enqueue({
       type: 'follow.check',
       payload: {},
@@ -24,15 +34,14 @@ function tickFollow() {
       maxAttempts: 2,
     });
     if (!deduplicated) {
-      lastFollowCheckAt = Date.now();
-      logger.info('追更检查已入队', { taskId: task.id, intervalMinutes: interval });
+      lastFollowSlot = followSlotKey(now);
+      logger.info('追更检查已入队', { taskId: task.id, frequency, hours, slot: lastFollowSlot });
     }
   } catch (error) {
     logger.error('追更调度异常', { message: error.message });
   }
 }
 
-/** 按各服务器配置的间隔触发同步；未到间隔不重复入队（队列内部还会按 dedupeKey 去重） */
 /** 检查到上映时间的预定，入队自动入库任务（每次 tick 检查，队列内按 dedupeKey 去重） */
 function tickReservations() {
   try {
@@ -43,32 +52,14 @@ function tickReservations() {
   }
 }
 
-function tick() {
+/** 导出供测试验证：调度器只处理追更与预定，不再触发媒体库同步 */
+export function tick() {
   try {
-    // 追更检查与媒体库同步开关相互独立，先执行避免被 autoSyncEnabled=false 提前返回。
+    // 媒体库同步已改为「进入影视库/缺失剧集/自动追更页面时触发」，调度器只保留追更与预定检查。
     tickFollow();
     tickReservations();
-    if (!getSetting('sync.autoSyncEnabled')) return;
-    const servers = libraryRepo.listSyncableServers();
-    const nowMs = Date.now();
-    for (const server of servers) {
-      const interval = Number(server.sync_interval_minutes) || 0;
-      if (interval <= 0) continue;
-      // 从未同步过时用「最后检测时间」作为起点：添加服务器后的第一次探测不应立刻再触发一次同步
-      const baseline = server.last_sync_at || server.last_check_at;
-      const last = baseline ? Date.parse(baseline) : 0;
-      if (Number.isFinite(last) && last > 0 && nowMs - last < interval * 60000) continue;
-      const { task, deduplicated } = taskQueue.enqueue({
-        type: 'library.sync',
-        payload: { serverId: server.id },
-        priority: 7,
-        dedupeKey: `library.sync:${server.id}`,
-        maxAttempts: 2,
-      });
-      if (!deduplicated) {
-        logger.info('定时同步已入队', { serverId: server.id, taskId: task.id, intervalMinutes: interval });
-      }
-    }
+    // 「入库并追更」的剧集：媒体库真正同步出本地条目后才补建正式规则
+    attachPendingFollowRules();
   } catch (error) {
     logger.error('调度器执行异常', { message: error.message });
   }

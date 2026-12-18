@@ -1,6 +1,6 @@
 /**
- * 画质偏好：把用户配置的「喜欢 4K / 1080p / 杜比视界 / HDR / 60fps / 高码率」
- * 转成资源选优时的加分。偏好只影响排序，不做硬过滤（除非用户另外设了最低分辨率）。
+ * 搜寻偏好：6 个画质项转成资源选优加分；blockCamVersion 是硬过滤开关，
+ * 由资源搜索层用它屏蔽 TC / 枪版资源，不参与加分。
  */
 import { getSetting } from '../modules/settings/settings.service.js';
 
@@ -13,14 +13,24 @@ const RE = {
   highBitrate: /高码率|highbitrate|(?:^|[^a-z0-9])remux(?![a-z0-9])|(?:^|[^a-z0-9])blu-?ray(?![a-z0-9])/i,
 };
 
-const PREF_FIELDS = ['resolution1080p', 'resolution4k', 'dolbyVision', 'hdr', 'highFps', 'highBitrate'];
+const PREF_FIELDS = ['resolution1080p', 'resolution4k', 'dolbyVision', 'hdr', 'highFps', 'highBitrate', 'blockCamVersion'];
+
+/**
+ * 影院偷拍/枪版标记：TC(TeleCine)、TS(TeleSync)、CAM、枪版、抢先版等。
+ * 词边界避免误杀标题里含 tc/ts 片段的正常片名；命中即整条资源屏蔽，不参与选优。
+ */
+const CAM_VERSION_RE = /(?:^|[^a-z0-9])(?:tc|ts|cam|hdtc|telesync|telecine)(?![a-z0-9])|枪版|抢版|抢先版|影院版|摄像机版|盗录/i;
+
+export function isCamVersion(text = '') {
+  return CAM_VERSION_RE.test(String(text || ''));
+}
 
 function boolSetting(key) {
   const value = getSetting(key);
   return value === true || String(value ?? 'false') === 'true';
 }
 
-/** 读取画质偏好配置（每次读取，便于设置改动后立即生效）；6 个勾选项，无策略/分辨率/启用开关 */
+/** 读取搜寻偏好配置（每次读取，便于设置改动后立即生效）；含 6 个画质项与 1 个屏蔽开关 */
 export function readQualityPreference() {
   const prefs = {};
   for (const field of PREF_FIELDS) prefs[field] = boolSetting(`preference.${field}`);

@@ -10,6 +10,7 @@ router.get('/', (req, res) => {
   ok(res, repo.listTasks({
     status: req.query.status || 'all',
     type: req.query.type || null,
+    q: req.query.q || null,
     page: req.query.page,
     pageSize: req.query.pageSize,
   }));

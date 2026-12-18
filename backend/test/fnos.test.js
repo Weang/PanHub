@@ -5,6 +5,7 @@ import { startHarness } from './harness.js';
 
 const h = await startHarness();
 const { createMockFnosServer } = await import('./mock-fnos.js');
+const { getDb } = await import('../src/database/client.js');
 
 let mock;
 let accessCodeMock;
@@ -179,10 +180,12 @@ test('飞牛影视：开启设备访问码时校验访问码', async () => {
   assert.equal(right.body.data.compatibility.accessCode, true);
 });
 
-test('飞牛影视：同步任务复用同一套任务/日志/SSE 机制', async () => {
-  const tasks = await h.api('/api/tasks?status=completed&pageSize=10');
-  assert.ok(tasks.body.data.total >= 1);
-  const detail = await h.api(`/api/tasks/${tasks.body.data.items[0].id}`);
+test('飞牛影视：同步任务复用同一套任务/日志机制（任务中心已隐藏该类型）', async () => {
+  // 媒体库同步已从任务中心移除，直接按 ID 验证详情与日志仍可追溯
+  const row = getDb().prepare("SELECT id FROM task WHERE type = 'library.sync' AND status = 'completed' LIMIT 1").get();
+  assert.ok(row, '应存在已完成的同步任务');
+  const detail = await h.api(`/api/tasks/${row.id}`);
+  assert.equal(detail.status, 200, JSON.stringify(detail.body));
   assert.ok(detail.body.data.logs.length > 0);
   assert.ok(detail.body.data.logs.some((log) => log.message.includes('同步')));
 });

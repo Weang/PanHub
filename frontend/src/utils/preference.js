@@ -1,10 +1,11 @@
 /**
- * 搜寻偏好：6 个画质勾选项，勾选状态本地缓存（localStorage），同时写回后端设置供选优使用。
- * 三处弹窗（入库 / 补缺失集 / 追更）共用一套。
+ * 搜寻偏好：6 个画质勾选项 + 1 个屏蔽 TC/枪版开关，本地缓存（localStorage），同时写回后端设置。
+ * 三处弹窗（入库 / 补缺失集 / 追更）共用一套；屏蔽开关只在电影入库弹窗展示。
  */
 const PREF_KEYS = [
   'preference.resolution1080p', 'preference.resolution4k',
   'preference.dolbyVision', 'preference.hdr', 'preference.highFps', 'preference.highBitrate',
+  'preference.blockCamVersion',
 ];
 const LOCAL_KEY = 'panhub-search-preference';
 
@@ -15,6 +16,7 @@ const DEFAULTS = {
   hdr: false,
   highFps: false,
   highBitrate: false,
+  blockCamVersion: false,
 };
 
 function asBool(value) {
@@ -35,17 +37,10 @@ export function prefsFromSettings(settings = []) {
     // localStorage 不可用（隐私模式等）则回退设置
   }
   const byKey = Object.fromEntries((settings || []).map((item) => [item.key, item.value]));
-  return {
-    resolution1080p: asBool(byKey['preference.resolution1080p']),
-    resolution4k: asBool(byKey['preference.resolution4k']),
-    dolbyVision: asBool(byKey['preference.dolbyVision']),
-    hdr: asBool(byKey['preference.hdr']),
-    highFps: asBool(byKey['preference.highFps']),
-    highBitrate: asBool(byKey['preference.highBitrate']),
-  };
+  return Object.fromEntries(PREF_KEYS.map((key) => [key.slice('preference.'.length), asBool(byKey[key])]));
 }
 
-/** 写本地缓存，并返回可提交给后端 settings.update 的 values（6 个 key） */
+/** 写本地缓存，并返回可提交给后端 settings.update 的 values（7 个 key） */
 export function prefsToValues(pref = {}) {
   const next = Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, Boolean(pref[k])]));
   try {

@@ -30,13 +30,18 @@ export const TASK_TYPE_LABELS = {
 // - resource.search / organize.*：功能已移除，仅保留占位兼容历史队列
 // - follow.supplement / follow.confirm：旧补集链路已被 oneshot 取代，追更确认在幕后执行
 // - library.scan / metadata.scan：媒体库扫描与元数据扫描在幕后执行，任务中心不再展示
+// - library.sync：媒体库同步改为进入页面时触发，后台链路保留但任务中心彻底移除
 //   （不影响入库后通知扫描、同步后元数据扫描等业务链路，仅隐藏展示）
 export const HIDDEN_TASK_TYPES = [
   'transfer.run', 'transfer.create',
   'resource.search', 'organize.strm', 'organize.scan',
   'follow.supplement', 'follow.confirm',
   'library.scan', 'metadata.scan',
+  'library.sync',
 ];
+
+// 即使 URL 显式带 type=library.sync 也不允许从任务中心查出，区别于其它「显式可查」的隐藏类型
+export const FORCED_HIDDEN_TASK_TYPES = ['library.sync'];
 
 const EDITABLE_COLUMNS = {
   status: 'status',
@@ -244,9 +249,27 @@ export function listLogs(taskId, { afterId = 0, limit = 2000 } = {}) {
     .all(taskId, Number(afterId) || 0, Math.min(Number(limit) || 2000, 5000));
 }
 
-export function listTasks({ status, type, page = 1, pageSize = 20 } = {}) {
+export function listTasks({ status, type, q, page = 1, pageSize = 20 } = {}) {
   const where = [];
   const params = {};
+  if (q) {
+    const needle = String(q).trim().toLowerCase();
+    if (needle) {
+      // 任务标题没有独立列：按 hydrate 的口径查 payload.title → mediaItemId / tmdbId 反查的影视名。
+      // json_valid 保护历史脏数据；current_step / type 也一并纳入，便于按步骤或类型定位。
+      const titleFromPayload = `CASE WHEN json_valid(task.payload) THEN json_extract(task.payload, '$.title') END`;
+      const mediaIdFromPayload = `CASE WHEN json_valid(task.payload) THEN json_extract(task.payload, '$.mediaItemId') END`;
+      const tmdbIdFromPayload = `CASE WHEN json_valid(task.payload) THEN CAST(json_extract(task.payload, '$.tmdbId') AS TEXT) END`;
+      where.push(`(
+        instr(lower(COALESCE(${titleFromPayload}, '')), @q) > 0
+        OR instr(lower(COALESCE((SELECT mi.title FROM media_item mi WHERE mi.id = CAST(${mediaIdFromPayload} AS INTEGER)), '')), @q) > 0
+        OR instr(lower(COALESCE((SELECT mi.title FROM media_item mi WHERE mi.tmdb_id = ${tmdbIdFromPayload} LIMIT 1), '')), @q) > 0
+        OR instr(lower(COALESCE(task.current_step, '')), @q) > 0
+        OR instr(lower(task.type), @q) > 0
+      )`);
+      params.q = needle;
+    }
+  }
   if (status === 'active') {
     where.push(`status IN (${ACTIVE_STATUSES.map((_, index) => `@s${index}`).join(',')})`);
     ACTIVE_STATUSES.forEach((value, index) => {
@@ -256,13 +279,14 @@ export function listTasks({ status, type, page = 1, pageSize = 20 } = {}) {
     where.push('status = @status');
     params.status = status;
   }
-  if (type) {
+  if (type && !FORCED_HIDDEN_TASK_TYPES.includes(type)) {
     where.push('type = @type');
     params.type = type;
   } else {
-    // 隐藏底层任务类型（转存、已移除功能、旧补集链路），仅按 type 显式查询时可查
+    // 隐藏底层任务类型（转存、已移除功能、旧补集链路），仅按 type 显式查询时可查；
+    // library.sync 是强制隐藏，显式传 type 也不放行，任务中心彻底移除该类型。
     const placeholders = HIDDEN_TASK_TYPES.map((_, i) => `@hidden${i}`).join(', ');
-    HIDDEN_TASK_TYPES.forEach((type, i) => { params[`hidden${i}`] = type; });
+    HIDDEN_TASK_TYPES.forEach((value, i) => { params[`hidden${i}`] = value; });
     where.push(`type NOT IN (${placeholders})`);
   }
   const clause = `WHERE ${where.join(' AND ')}`;

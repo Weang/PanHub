@@ -55,7 +55,25 @@
                   style="width: 150px"
                   @update:model-value="setValue(item.key, $event)"
                 >
-                  <el-option v-for="option in item.options" :key="option" :label="option" :value="option" />
+                  <el-option
+                    v-for="option in item.options"
+                    :key="optionValue(option)"
+                    :label="optionLabel(option)"
+                    :value="optionValue(option)"
+                  />
+                </el-select>
+                <el-select
+                  v-else-if="item.type === 'timePoints'"
+                  :model-value="draft[item.key] || []"
+                  multiple
+                  collapse-tags
+                  collapse-tags-tooltip
+                  :max-collapse-tags="4"
+                  placeholder="选择检查时间点"
+                  style="width: 100%"
+                  @update:model-value="setValue(item.key, $event)"
+                >
+                  <el-option v-for="h in 24" :key="h" :label="`${String(h).padStart(2, '0')}:00`" :value="h" />
                 </el-select>
                 <el-input
                   v-else-if="item.type === 'secret'"
@@ -69,10 +87,14 @@
                 <div v-else-if="isDirKey(item.key)" class="dir-control">
                   <el-input
                     :model-value="draft[item.key]"
-                    placeholder="手动填写或点右侧选择本地目录"
+                    placeholder="例如 /media/movies（容器内路径）"
                     @update:model-value="setValue(item.key, $event)"
                   />
-                  <el-button @click="pickDir(item.key)">选择目录</el-button>
+                  <div class="path-feedback">
+                    <div class="ph-muted">{{ DIR_PATH_HINT }}</div>
+                    <div v-if="pathState(item.key).state === 'invalid'" class="path-error">{{ pathState(item.key).message }}</div>
+                    <div v-else-if="pathState(item.key).state === 'valid'" class="ph-muted">{{ pathState(item.key).message }}</div>
+                  </div>
                 </div>
                 <el-input
                   v-else
@@ -126,13 +148,18 @@ import {
   Collection,
   Download,
   Files,
-  Refresh,
   Search,
+  Timer,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import { api } from '../api/index.js';
 import { useAppStore } from '../stores/app.js';
 import { formatBytes } from '../utils/format.js';
+import { DIR_PATH_HINT, validateLocalDirPath } from '../utils/localPath.js';
+
+// select 选项兼容两种格式：字符串项（值=标签）与 { value, label } 对象项（值/标签分离，用于中文标签存英文值）
+const optionValue = (option) => (option && typeof option === 'object' ? option.value : option);
+const optionLabel = (option) => (option && typeof option === 'object' ? option.label : option);
 
 const app = useAppStore();
 const loading = ref(true);
@@ -158,18 +185,17 @@ const GROUP_META = {
     icon: Download,
     description: '下载到本地媒体目录时使用。留空时仍可在入库弹窗临时填写下载路径。',
   },
-  ingest: {
-    label: '添加入库',
-    icon: Download,
-    description: '从 TMDB 条目一键添加：搜索 → 自动选优 → 转存 → 识别重命名 → 移动到正式目录或下载到本地。',
+  follow: {
+    label: '追更设置',
+    icon: Timer,
+    description: '控制自动追更的检查节奏：选择检查频率（剧集更新当天 / 每天 / 每周 / 每月）与每天的检查时间点。',
   },
-  sync: { label: '同步设置', icon: Refresh, description: '控制媒体库自动同步行为。单个服务器的间隔在服务器编辑中配置。' },
 };
 
-// 展示顺序：元数据 → 下载 → 添加入库 → 同步。
-// preference（搜寻偏好）在入库/补集/追更弹窗里配置，follow（追更偏好）在自动追更页配置，设置页不再展示。
-const GROUP_ORDER = ['metadata', 'search', 'download', 'ingest', 'sync'];
-const HIDDEN_GROUPS = new Set(['resource', 'cloud', 'preference', 'follow']);
+// 展示顺序：元数据 → 搜索 → 下载 → 追更。
+// 添加入库、同步设置、搜寻偏好、网盘、资源等分组不在设置页展示（相关项在各自业务页配置）。
+const GROUP_ORDER = ['metadata', 'search', 'download', 'follow'];
+const HIDDEN_GROUPS = new Set(['resource', 'cloud', 'preference', 'ingest', 'sync']);
 
 const groups = computed(() => {
   const map = new Map();
@@ -190,23 +216,10 @@ const groups = computed(() => {
   return list;
 });
 
-// 本地目录类设置项：提供「选择目录」按钮
+// 本地目录类设置项：只接受手填绝对路径，不做浏览器目录选择（拿不到可用的绝对路径）
 const DIR_KEYS = new Set(['local.movieDir', 'local.tvDir']);
 const isDirKey = (key) => DIR_KEYS.has(key);
-async function pickDir(key) {
-  if (typeof window === 'undefined' || !window.showDirectoryPicker) {
-    ElMessage.warning('当前浏览器不支持目录选择，请手动填写路径（建议使用 Chrome / Edge）');
-    return;
-  }
-  try {
-    const handle = await window.showDirectoryPicker();
-    // 浏览器安全限制：无法直接拿到绝对路径，填入目录名，用户可补全父路径
-    setValue(key, handle.name);
-    ElMessage.info(`已选择「${handle.name}」，如路径不完整请在输入框中补全为绝对路径`);
-  } catch (e) {
-    if (e?.name !== 'AbortError') ElMessage.error(e.message || '选择目录失败');
-  }
-}
+const pathState = (key) => validateLocalDirPath(draft[key]);
 
 const tmdbTesting = ref(false);
 
@@ -229,6 +242,10 @@ const dirtyKeys = computed(() =>
     if (item?.sensitive && draft[key] === '') return false;
     return true;
   }),
+);
+
+const invalidDirKeys = computed(() =>
+  dirtyKeys.value.filter((key) => isDirKey(key) && !pathState(key).valid),
 );
 
 function setValue(key, value) {
@@ -255,6 +272,10 @@ async function load() {
 
 async function save() {
   if (!dirtyKeys.value.length) return;
+  if (invalidDirKeys.value.length) {
+    ElMessage.warning('本地目录必须是绝对路径，请修正后再保存（Docker 下填写容器内路径）');
+    return;
+  }
   saving.value = true;
   try {
     const values = {};
@@ -306,9 +327,10 @@ onMounted(load);
   .settings-savebar-inner { padding: 10px 14px; }
 }
 .settings-stack { display: flex; flex-direction: column; }
-.dir-control { display: flex; gap: 8px; width: 100%; }
-.dir-control .el-input { flex: 1; min-width: 0; }
-.dir-control .el-button { flex: none; }
+.dir-control { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.path-feedback { font-size: 14.5px; line-height: 1.6; }
+.path-error { color: var(--ph-danger); }
+.path-feedback code { font-family: var(--ph-mono); }
 .group-description { font-size: 16px; margin: 0 0 12px; line-height: 1.65; }
 .setting-row {
   display: flex;

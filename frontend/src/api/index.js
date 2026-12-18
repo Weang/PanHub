@@ -14,6 +14,8 @@ export const api = {
     test: (id) => http.post(`/libraries/${id}/test`),
     testConfig: (payload) => http.post('/libraries/test-config', payload),
     sync: (id, payload = {}) => http.post(`/libraries/${id}/sync`, payload),
+    /** 进入媒体库/缺失/追更页面时触发：同步所有开启自动同步的媒体服务器 */
+    syncAll: () => http.post('/libraries/sync-all'),
     scan: (id, libraryExternalId) => http.post(`/libraries/${id}/scan`, { libraryExternalId }),
     libraries: (id) => http.get(`/libraries/${id}/libraries`),
   },
@@ -40,6 +42,7 @@ export const api = {
 
   media: {
     list: (params) => http.get('/media', { params }),
+    pending: (params) => http.get('/media/pending', { params }),
     detail: (id) => http.get(`/media/${id}`),
     episodes: (id, season) => http.get(`/media/${id}/episodes`, { params: season === null ? {} : { season } }),
     years: (type) => http.get('/media/years', { params: type ? { type } : {} }),
@@ -153,6 +156,8 @@ export const api = {
     deleteRule: (id) => http.delete(`/follow/rules/${id}`),
     runRule: (id, payload = {}) => http.post(`/follow/rules/${id}/run`, payload),
     runs: (params) => http.get('/follow/runs', { params }),
+    pending: () => http.get('/follow/pending'),
+    cancelPending: (runId) => http.delete(`/follow/pending/${runId}`),
     preview: (mediaItemId) => http.get('/follow/preview', { params: { mediaItemId } }),
     check: (mediaItemIds = null) => http.post('/follow/check', mediaItemIds ? { mediaItemIds } : {}),
     supplement: (payload) => http.post('/follow/supplement', payload),
