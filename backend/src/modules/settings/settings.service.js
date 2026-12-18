@@ -17,13 +17,9 @@ export const SETTING_DEFS = [
   { key: 'tmdb.imageBaseUrl', group: 'metadata', type: 'string', default: 'https://image.tmdb.org/t/p', label: 'TMDB 图片地址', description: '图片 CDN 可单独走反代' },
   { key: 'missing.autoAfterSync', group: 'metadata', type: 'boolean', default: false, label: '媒体库同步后自动检测缺失', description: '需要先配置 TMDB' },
   { key: 'missing.includeSpecials', group: 'metadata', type: 'boolean', default: false, label: '特别篇（第 0 季）计入缺失', description: '关闭后第 0 季的特别篇不参与缺失集统计与完整度计算；改动后需重新检测一次缺失' },
-  // 搜索渠道：PanSou + 片库 + SeedHub，在「搜索设置」分组配置
+  // 搜索渠道：PanHub 统一只用 PanSou，在「搜索设置」分组配置
   { key: 'pansou.baseUrl', group: 'search', type: 'string', default: 'https://so.252035.xyz', label: 'PanSou 服务地址', description: '资源搜索服务地址，默认用公开实例；可填自建地址' },
   { key: 'pansou.defaultSources', group: 'search', type: 'select', options: ['all', 'tg', 'plugin'], default: 'all', label: 'PanSou 默认搜索源', description: 'all 同时搜索频道与插件' },
-  { key: 'search.piankuEnabled', group: 'search', type: 'boolean', default: false, label: '启用片库搜索', description: '从 4k.pianku.online 搜索作品；详情页网盘链接需过盾，自动选优不会采用无法确认的资源' },
-  { key: 'search.piankuBaseUrl', group: 'search', type: 'string', default: 'https://4k.pianku.online', label: '片库站点地址', description: '默认 https://4k.pianku.online，可填可用镜像' },
-  { key: 'search.seedhubEnabled', group: 'search', type: 'boolean', default: false, label: '启用 SeedHub 搜索', description: '从 seedhub.cc 搜索作品；站点有反爬，可能搜不到结果' },
-  { key: 'search.seedhubBaseUrl', group: 'search', type: 'string', default: 'https://www.seedhub.cc', label: 'SeedHub 站点地址', description: '默认 https://www.seedhub.cc' },
   { key: 'resource.maxResults', group: 'resource', type: 'number', default: 200, min: 20, max: 500, label: '每次搜索展示上限', description: '自动补缺/追更时最多搜索并入库多少条候选资源' },
   { key: 'quark.cookie', group: 'cloud', type: 'secret', default: '', label: '夸克网盘 Cookie', description: '从浏览器登录 pan.quark.cn 后复制完整 Cookie' },
   { key: 'quark.targetPath', group: 'cloud', type: 'string', default: '/PanHub', label: '默认转存目录', description: '网盘内的目标目录，不存在会自动创建' },

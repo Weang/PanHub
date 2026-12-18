@@ -143,6 +143,7 @@ import { ElMessage } from 'element-plus';
 import { Back, Plus } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
+import { openInNewTab } from '../utils/discoverOpen.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -179,14 +180,15 @@ function goBack() {
 
 function openItem(item) {
   if (item.mediaItemId) {
-    router.push(`/media/${item.mediaItemId}`);
+    openInNewTab(router, `/media/${item.mediaItemId}`);
     return;
   }
   // 缺失影片：带上 TMDB ID 直达在线详情，便于直接添加入库
   if (item.tmdbMovieId) {
-    router.push(`/media/tmdb/movie/${item.tmdbMovieId}`);
+    openInNewTab(router, `/media/tmdb/movie/${item.tmdbMovieId}`);
     return;
   }
+  // 找不到 TMDB ID 时退回站内搜索，留在当前页即可
   router.push({ path: '/online', query: { q: item.title || '' } });
 }
 

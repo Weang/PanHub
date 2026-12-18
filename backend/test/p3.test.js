@@ -387,3 +387,26 @@ test('周期检查：只入队到期规则，并推进 last_checked_at', async (
   assert.ok(updated.lastCheckedAt && updated.lastCheckedAt.startsWith('20'));
   assert.notEqual(updated.lastCheckedAt, '2020-01-01T00:00:00Z');
 });
+
+test('手动勾选检查：只针对指定剧集入队，结果与选中数一致', async () => {
+  const targetId = insertSeries('勾选检查目标剧');
+  const otherId = insertSeries('勾选检查其它剧');
+  followRepo.createRule({ mediaItemId: targetId, keyword: '勾选检查目标剧' });
+  // 全局开关关闭时，周期检查会跳过；手动勾选检查应无视全局开关与到期间隔。
+  await h.api('/api/settings', {
+    method: 'PUT',
+    body: { values: { 'follow.enabled': false, 'follow.checkIntervalMinutes': 100000 } },
+  });
+
+  const enqueue = await h.api('/api/follow/check', {
+    method: 'POST',
+    body: { mediaItemIds: [targetId, otherId, targetId] },
+  });
+  assert.equal(enqueue.status, 202);
+  const task = await h.waitForTask(enqueue.body.data.task.id, { timeout: 30000 });
+  assert.equal(task.status, 'completed');
+  assert.equal(task.result.manual, true);
+  // 重复 id 去重：传入 3 个（含重复），实际只处理 2 部。
+  assert.equal(task.result.selected, 3);
+  assert.equal(task.result.enqueued + task.result.deduplicated, 2);
+});

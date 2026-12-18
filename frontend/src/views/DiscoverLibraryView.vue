@@ -105,7 +105,7 @@ import { ArrowRight, Film, Search, Warning } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import FeedPoster from '../components/FeedPoster.vue';
 import { api } from '../api/index.js';
-import { feedItemKey, openDiscoverItem } from '../utils/discoverOpen.js';
+import { feedItemKey, openDiscoverItem, openInNewTab } from '../utils/discoverOpen.js';
 
 const router = useRouter();
 const route = useRoute();
@@ -212,7 +212,7 @@ async function openItem(item) {
   if (item?.type === 'collection' && item.tmdbId) {
     try {
       const result = await api.movieCollections.resolve(item.tmdbId);
-      router.push({ name: 'collection-detail', params: { id: result.collection.id } });
+      openInNewTab(router, { name: 'collection-detail', params: { id: result.collection.id } });
     } catch (error) {
       ElMessage.error(error.message);
     }
@@ -307,8 +307,8 @@ onMounted(async () => {
 .rail::-webkit-scrollbar { height: 6px; }
 .rail::-webkit-scrollbar-thumb { background: var(--ph-border-strong, var(--ph-border)); border-radius: 3px; }
 .rail-card {
-  /* 宽高均比原 132×198 放大 20% → 158×237，比例仍是 2:3 */
-  flex: 0 0 158px;
+  /* 在 158×237 基础上宽高再放大 20% → 190×285，比例仍是 2:3 */
+  flex: 0 0 190px;
   scroll-snap-align: start;
   cursor: pointer;
   border-radius: 8px;

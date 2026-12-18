@@ -202,6 +202,19 @@ async function poll123(session) {
 const GUANGYA_CLIENT_ID = 'aMe-8VSlkrbQXpUR';
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 
+/**
+ * 光鸭扫码内容必须是带 user_code 的完整链接。
+ * 接口会返回 verification_uri_complete（含 user_code），裸 verification_url 缺少该参数，
+ * 手机 App 扫码会提示「参数无效」；旧接口没有 complete 字段时手动补上 user_code。
+ */
+export function guangyaQrContent(result, userCode) {
+  const complete = str(asRecord(result).verification_uri_complete);
+  if (complete) return complete;
+  const url = new URL(str(asRecord(result).verification_url));
+  url.searchParams.set('user_code', userCode);
+  return url.toString();
+}
+
 async function startGuangya() {
   const result = await jsonFetch('https://account.guangyapan.com/v1/auth/device/code', {
     method: 'POST',
@@ -214,9 +227,10 @@ async function startGuangya() {
   if (!deviceCode || !userCode || !verificationUrl) {
     throw Errors.upstream(`光鸭设备码获取失败：${str(result.error) || str(result.error_description) || '未知原因'}`);
   }
+  const content = guangyaQrContent(result, userCode);
   const ttl = Math.min(Math.max(num(result.expires_in) || 120, 30), 600) * 1000;
   return {
-    sessionId: saveSession({ provider: 'guangya', deviceCode, content: verificationUrl }, ttl),
+    sessionId: saveSession({ provider: 'guangya', deviceCode, content }, ttl),
     expiresIn: ttl / 1000,
     userCode,
   };
@@ -423,20 +437,23 @@ export async function qrImage(sessionId) {
 
 export async function pollQrLogin(sessionId) {
   const { key, session } = getSession(sessionId);
+  // 注意：getSession 返回的 key 是会话 ID（UUID），不是网盘类型；
+  // 网盘类型必须取 session.provider，否则 115/123/光鸭都会误入天翼轮询分支。
+  const provider = session.provider || key;
   if (session.polling) return { status: session.lastStatus || 'waiting' };
   if (session.status === 'confirmed') return { status: 'confirmed' };
   session.polling = true;
   try {
     let result;
-    if (key === '115') result = await poll115(session);
-    else if (key === '123') result = await poll123(session);
-    else if (key === 'guangya') result = await pollGuangya(session);
+    if (provider === '115') result = await poll115(session);
+    else if (provider === '123') result = await poll123(session);
+    else if (provider === 'guangya') result = await pollGuangya(session);
     else result = await pollTianyi(session);
     session.lastStatus = result.status;
     if (result.status === 'confirmed') session.status = 'confirmed';
     return result;
   } catch (error) {
-    logger.warn('扫码轮询失败', { provider: key, error: error.message });
+    logger.warn('扫码轮询失败', { provider, error: error.message });
     return { status: session.lastStatus || 'waiting' };
   } finally {
     session.polling = false;
@@ -445,11 +462,12 @@ export async function pollQrLogin(sessionId) {
 
 export function confirmQrLogin(sessionId) {
   const { key, session } = getSession(sessionId);
+  const provider = session.provider || key;
   if (session.status !== 'confirmed' || !session.credential) {
     throw Errors.validation('扫码尚未完成，不能创建账号');
   }
   const result = {
-    provider: key,
+    provider,
     credential: session.credential,
     nickname: session.profile?.nickname || null,
   };

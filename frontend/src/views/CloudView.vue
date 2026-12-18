@@ -2,8 +2,7 @@
   <div>
     <PageHeader title="网盘管理" description="管理各网盘账号的凭据、状态与转存路径。">
       <template #actions>
-        <el-button size="small" :loading="refreshingAll" :icon="Refresh" @click="refreshAllAccounts">全部重新检测</el-button>
-        <el-button size="small" type="primary" :icon="Plus" @click="openAddAccount">添加网盘账号</el-button>
+        <el-button type="primary" :icon="Plus" @click="openAddAccount">添加网盘账号</el-button>
       </template>
     </PageHeader>
 
@@ -36,17 +35,25 @@
                 <div class="account-sub">
                   <span class="ph-dot" :class="item.status" />
                   {{ statusText(item.status) }}
-                  <template v-if="item.quotaTotal">
-                    · {{ formatBytes(item.quotaUsed || 0) }} / {{ formatBytes(item.quotaTotal) }}
-                  </template>
                 </div>
               </div>
               <div class="account-actions">
                 <el-button v-if="canBrowseAccount(item.provider)" size="small" text type="primary" :icon="FolderOpened" @click="openBrowser(item)">浏览文件</el-button>
-                <el-button size="small" text :loading="refreshingId === item.id" @click="refreshOne(item)">检测</el-button>
                 <el-button size="small" text @click="openEditAccount(item)">编辑</el-button>
                 <el-button size="small" text type="danger" @click="removeAccount(item)">删除</el-button>
               </div>
+            </div>
+
+            <div v-if="item.quotaTotal" class="account-quota">
+              <span class="quota-usage">{{ formatBytes(item.quotaUsed || 0) }} / {{ formatBytes(item.quotaTotal) }}</span>
+              <el-progress
+                class="quota-bar-inline"
+                :percentage="quotaPercent(item)"
+                :stroke-width="5"
+                :show-text="false"
+                :color="quotaColor(item)"
+              />
+              <span class="quota-percent">已用 {{ quotaPercent(item) }}%</span>
             </div>
 
             <div class="account-paths">
@@ -315,7 +322,6 @@ import {
   FolderOpened,
   Link,
   Plus,
-  Refresh,
   Warning,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -550,8 +556,6 @@ const editDialog = ref(false);
 const editForm = reactive({ id: null, name: '', moviePath: '', tvPath: '', credential: '' });
 
 const savingAccount = ref(false);
-const refreshingId = ref(null);
-const refreshingAll = ref(false);
 
 const PROVIDER_LABELS = { quark: '夸克', uc: 'UC', 115: '115', 123: '123', guangya: '光鸭', tianyi: '天翼' };
 
@@ -566,6 +570,18 @@ function providerLogo(provider) {
 
 function statusText(status) {
   return { online: '在线', offline: '登录态失效', unknown: '状态未知' }[status] || status;
+}
+
+function quotaPercent(item) {
+  if (!item.quotaTotal) return 0;
+  return Math.min(100, Math.max(0, Math.round(((item.quotaUsed || 0) / item.quotaTotal) * 100)));
+}
+
+function quotaColor(item) {
+  const pct = quotaPercent(item);
+  if (pct >= 90) return 'var(--ph-danger)';
+  if (pct >= 75) return 'var(--ph-warn)';
+  return 'var(--ph-success)';
 }
 
 async function loadProviders() {
@@ -771,37 +787,11 @@ async function removeAccount(item) {
   }
 }
 
-async function refreshOne(item) {
-  refreshingId.value = item.id;
-  try {
-    const result = await api.cloud.refreshAccount(item.id);
-    ElMessage.success(`账号在线：${result.account?.nickname || item.name}`);
-    await loadAccounts();
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    refreshingId.value = null;
-  }
-}
-
-async function refreshAllAccounts() {
+/** 进入页面时自动检测所有可检测账号（目前仅夸克），静默更新状态，不打断用户 */
+async function autoDetectAccounts() {
   const target = accounts.value.filter((item) => item.provider === 'quark');
-  if (!target.length) {
-    ElMessage.info('还没有可检测的账号');
-    return;
-  }
-  refreshingAll.value = true;
-  let ok = 0;
-  for (const item of target) {
-    try {
-      await api.cloud.refreshAccount(item.id);
-      ok += 1;
-    } catch {
-      /* 单个失败不打断整体 */
-    }
-  }
-  refreshingAll.value = false;
-  ElMessage.success(`检测完成：${ok}/${target.length} 个账号在线`);
+  if (!target.length) return;
+  await Promise.all(target.map((item) => api.cloud.refreshAccount(item.id).catch(() => {})));
   await loadAccounts();
 }
 
@@ -819,6 +809,8 @@ onBeforeUnmount(stopQrPolling);
 onMounted(async () => {
   await loadProviders();
   await loadAccounts();
+  // 进入页面即后台检测所有账号（仅夸克支持），完成后静默刷新在线状态
+  autoDetectAccounts();
   try {
     const settings = await api.settings.list();
     const target = (settings || []).find((item) => item.key === 'quark.targetPath');
@@ -904,6 +896,29 @@ onMounted(async () => {
   gap: 2px;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+.account-quota {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 11px;
+  font-size: 13.5px;
+  color: var(--ph-text-3);
+}
+.account-quota .quota-usage,
+.account-quota .quota-percent {
+  white-space: nowrap;
+}
+.account-quota .quota-percent {
+  flex: 0 0 auto;
+}
+.account-quota .quota-bar-inline {
+  width: 110px;
+  min-width: 70px;
+  flex: 0 1 110px;
+}
+.account-quota :deep(.el-progress-bar__outer) {
+  border-radius: 6px;
 }
 .account-paths {
   display: flex;
@@ -1243,11 +1258,6 @@ onMounted(async () => {
   border-radius: 4px;
   background: linear-gradient(90deg, var(--ph-accent), var(--ph-accent-2, #7c9cff));
   transition: width 0.3s ease;
-}
-.quota-text {
-  margin-top: 6px;
-  font-size: 14.5px;
-  color: var(--ph-text-3);
 }
 .qr-entry {
   display: flex;

@@ -21,7 +21,7 @@ import {
   parseHalfFromFileName,
 } from '../../utils/airDate.js';
 import { Errors } from '../../utils/errors.js';
-import { logSearchResult } from '../../utils/searchLog.js';
+import { logSearchResult, resourceSearchHint } from '../../utils/searchLog.js';
 import { randomTempDir } from '../../utils/randomDir.js';
 
 /**
@@ -328,8 +328,19 @@ export function getIngestPending(tmdbId, type, fileCount = 0) {
 
 /* ---------------- 整理：重命名 + 移动到正式目录 ---------------- */
 
-export function buildOrganizePlan(files, { title, year, type, episodes = [], onlyEpisodes = null }) {
-  const folder = folderNameOf(title, year);
+export function buildOrganizePlan(files, {
+  title,
+  year,
+  type,
+  episodes = [],
+  onlyEpisodes = null,
+  folderName = null,
+  codeOnlyEpisodeName = false,
+}) {
+  const folder = folderName ? safeName(folderName, folderNameOf(title, year)) : folderNameOf(title, year);
+  const episodeFileName = (seasonNumber, episodeNumber, ext) => (codeOnlyEpisodeName
+    ? `S${pad2(seasonNumber)}E${pad2(episodeNumber)}${ext}`
+    : `${safeName(title, '未命名')} - S${pad2(seasonNumber)}E${pad2(episodeNumber)}${ext}`);
   const plan = [];
   const skipped = [];
   // 逐文件整理决策，写入任务日志让用户看清每个文件是怎么被识别/处理的
@@ -465,7 +476,7 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
         }
       }
       const ext = best.file.name.slice(best.file.name.lastIndexOf('.'));
-      const newName = `${safeName(title, '未命名')} - S${pad2(best.seasonNumber)}E${pad2(best.episodeNumber)}${ext}`;
+      const newName = episodeFileName(best.seasonNumber, best.episodeNumber, ext);
       plan.push({ file: best.file, targetDir: `${folder}/Season ${pad2(best.seasonNumber)}`, newName });
       note(best.file, '重命名', `识别为 S${pad2(best.seasonNumber)}E${pad2(best.episodeNumber)}${best.nonFeature ? '（组内仅此版本，按花絮兜底保留）' : '（正片）'} → ${newName}`);
     }
@@ -512,7 +523,7 @@ export function buildOrganizePlan(files, { title, year, type, episodes = [], onl
       note(sub, '跳过', `字幕识别为 S${pad2(subSeason)}E${pad2(parsed.episodeNumber)}，不在本次补缺范围内`);
       continue;
     }
-    const newName = `${safeName(title, '未命名')} - S${pad2(subSeason)}E${pad2(parsed.episodeNumber)}${ext}`;
+    const newName = episodeFileName(subSeason, parsed.episodeNumber, ext);
     plan.push({ file: sub, targetDir: `${folder}/Season ${pad2(subSeason)}`, newName });
     subtitleKeys.add(key);
     note(sub, '重命名', `不同名字幕按文件名识别季集 → ${newName}`);
@@ -587,7 +598,9 @@ export async function cleanupTempLeftovers(adapter, tempFid, ctx, keepFids = new
   }
 }
 
-export async function organizeFiles(ctx, adapter, { tempFid, files, title, year, type, targetRoot, episodes = [], onlyEpisodes = null, signal = null }) {
+export async function organizeFiles(ctx, adapter, {
+  tempFid, files, title, year, type, targetRoot, episodes = [], onlyEpisodes = null, signal = null, organizeOptions = {},
+}) {
   const videos = files.filter((f) => isVideoFile(f.name));
   if (!videos.length) {
     return { moved: 0, skipped: files.length, folder: folderNameOf(title, year), reason: '临时目录里没有视频文件' };
@@ -595,7 +608,7 @@ export async function organizeFiles(ctx, adapter, { tempFid, files, title, year,
 
   // 纯规则识别：文件名季集号 / 播出日期 / 综艺期数 / 文件夹季号，识别不出就跳过不猜
   const { plan, skipped, folder, reason, decisions = [] } =
-    buildOrganizePlan(files, { title, year, type, episodes, onlyEpisodes });
+    buildOrganizePlan(files, { title, year, type, episodes, onlyEpisodes, ...organizeOptions });
   if (reason) {
     return { moved: 0, skipped: files.length, folder, reason };
   }
@@ -813,7 +826,7 @@ export async function runIngest(ctx, {
         candidates: picked.total,
         finishedAt: new Date().toISOString(),
       });
-      ctx.log('warn', `未找到可用资源：${picked.reason}`);
+      ctx.log('warn', `未找到可用资源：${picked.reason}${resourceSearchHint(detail.title)}`);
       return { status: 'skipped', reason: picked.reason, candidates: picked.total };
     }
 
@@ -824,7 +837,7 @@ export async function runIngest(ctx, {
     if (!usablePick) {
       const message = '候选中均没有可转存的视频文件（分享内为空或只有非视频文件）';
       repo.updateRun(runId, { status: 'skipped', message, candidates: picked.total, finishedAt: new Date().toISOString() });
-      ctx.log('warn', message);
+      ctx.log('warn', `${message}${resourceSearchHint(detail.title)}`);
       return { status: 'skipped', reason: message, candidates: picked.total };
     }
     const resource = usablePick.item;
@@ -956,12 +969,12 @@ export async function runIngest(ctx, {
       });
     }
 
-    // 4. 通知媒体库扫描（不等待，交给队列）
+    // 4. 通知媒体库扫描（不等待，交给队列）：只扫对应类型的媒体库
     let scanTaskIds = [];
     if (settings.notifyScan && organized.moved > 0) {
       const { task: scanTask } = taskQueue.enqueue({
         type: 'library.scan',
-        payload: {},
+        payload: { mediaType: normalizedType },
         priority: 5,
         dedupeKey: 'ingest.scan:after-organize',
         maxAttempts: 1,

@@ -148,7 +148,7 @@
           <span v-if="data.follow.active.length" class="ph-chip accent">
             {{ data.follow.active.length }} 个补集任务进行中
           </span>
-          <span class="ph-chip accent link-chip" @click="$router.push('/follow')">管理追更规则</span>
+          <span class="ph-chip accent link-chip" @click="$router.push('/follow')">管理自动追更</span>
         </div>
       </div>
       <div class="ph-card-body">
@@ -158,7 +158,7 @@
             v-for="item in data.follow.watching"
             :key="item.rule_id"
             class="watch-row"
-            @click="$router.push(`/media/${item.media_item_id}`)"
+            @click="openMediaDetail(item.media_item_id)"
           >
             <div class="watch-thumb">
               <img
@@ -194,7 +194,7 @@
           description="到「自动追更」为正在更新的剧集建立规则，PanHub 会定期检查缺失集并自动补集。"
         >
           <template #actions>
-            <el-button type="primary" @click="$router.push('/follow')">新建追更规则</el-button>
+            <el-button type="primary" @click="$router.push('/follow')">管理自动追更</el-button>
           </template>
         </EmptyState>
       </div>
@@ -228,8 +228,13 @@ import FileBrowserDialog from '../components/FileBrowserDialog.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { formatBytes, fromNow } from '../utils/format.js';
+import { openInNewTab } from '../utils/discoverOpen.js';
 
 const router = useRouter();
+
+function openMediaDetail(id) {
+  if (id) openInNewTab(router, `/media/${id}`);
+}
 const loading = ref(true);
 
 // 文件浏览弹框

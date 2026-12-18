@@ -43,6 +43,16 @@ router.post('/:id/sync', (req, res) => {
   ok(res, { task: result.task, deduplicated: result.deduplicated }, result.deduplicated ? 200 : 202);
 });
 
+// 通知媒体服务器扫描媒体库文件（可指定单个库的 externalId），同步等待结果
+router.post('/:id/scan', async (req, res, next) => {
+  try {
+    const libraryExternalId = req.body?.libraryExternalId || null;
+    ok(res, await service.notifyServerScan(Number(req.params.id), libraryExternalId));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/:id/libraries', (req, res) => {
   ok(res, service.listLibraries(Number(req.params.id)));
 });

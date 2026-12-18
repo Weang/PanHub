@@ -1,6 +1,5 @@
 import * as repo from './resource.repository.js';
 import { getPansouAdapter } from '../../adapters/pansou/PansouAdapter.js';
-import { PiankuAdapter, SeedhubAdapter } from '../../adapters/searchsite/SearchSiteAdapters.js';
 import { requireQuarkAdapter } from '../cloud/cloud.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { Errors } from '../../utils/errors.js';
@@ -23,11 +22,14 @@ function maxSavePerSearch() {
 
 const DEFAULT_PANSOU_URL = 'https://so.252035.xyz';
 
+/** 搜索结果里直接丢弃的网盘类型：无具体网盘、作品站、磁力等无法转存/预览的来源 */
+const IGNORED_CLOUD_TYPES = new Set(['', 'other', 'others', 'site', 'magnet', 'ed2k']);
+
 function pansouBaseUrl() {
   return getSetting('pansou.baseUrl') || DEFAULT_PANSOU_URL;
 }
 
-/** 返回本次搜索要用的渠道适配器（source='all' 时用设置里启用的全部渠道） */
+/** 返回本次搜索要用的渠道适配器（PanHub 统一只用 PanSou 搜索渠道） */
 function searchAdapters(source = 'all') {
   const src = String(source || 'all').toLowerCase();
   const adapters = [];
@@ -35,17 +37,6 @@ function searchAdapters(source = 'all') {
   if (usePansou) {
     const adapter = getPansouAdapter(pansouBaseUrl());
     if (adapter.configured) adapters.push({ name: 'pansou', adapter });
-  }
-  // 作品站渠道：默认关闭，按需在「搜索设置」开启；显式指定 source 时无条件启用
-  if (src === 'all' || src === 'pianku') {
-    if (src === 'pianku' || getSetting('search.piankuEnabled') === true) {
-      adapters.push({ name: 'pianku', adapter: new PiankuAdapter({ baseUrl: getSetting('search.piankuBaseUrl') }) });
-    }
-  }
-  if (src === 'all' || src === 'seedhub') {
-    if (src === 'seedhub' || getSetting('search.seedhubEnabled') === true) {
-      adapters.push({ name: 'seedhub', adapter: new SeedhubAdapter({ baseUrl: getSetting('search.seedhubBaseUrl') }) });
-    }
   }
   return adapters;
 }
@@ -116,7 +107,7 @@ export async function searchResources({
 
   const adapters = searchAdapters(source);
   if (!adapters.length) {
-    throw Errors.validation('没有可用的搜索渠道：请检查 PanSou 地址或到「搜索设置」启用片库 / SeedHub');
+    throw Errors.validation('没有可用的搜索渠道：请检查 PanSou 服务地址配置');
   }
 
   // 多渠道路由：各渠道独立搜索，任一失败不影响其它渠道；结果直接合并，
@@ -128,7 +119,12 @@ export async function searchResources({
       const res = name === 'pansou'
         ? await adapter.search({ keyword: kw, cloudTypes, source })
         : await adapter.search({ keyword: kw, source: name });
-      for (const item of res.items || []) mergedItems.push({ ...item, searchChannel: name });
+      for (const item of res.items || []) {
+        // 过滤掉无法转存/预览的来源（无具体网盘 other/others、作品站 site、磁力 magnet、电驴 ed2k）
+        const cloudType = String(item.cloudType || '').toLowerCase();
+        if (IGNORED_CLOUD_TYPES.has(cloudType)) continue;
+        mergedItems.push({ ...item, searchChannel: name });
+      }
     } catch (error) {
       channelErrors.push(`${name}: ${error.message}`);
       logger.warn('搜索渠道失败', { channel: name, message: error.message });
@@ -450,6 +446,16 @@ export async function checkValidity(id) {
 
   try {
     const share = await adapter.resolveShare({ shareId, passcode: resource.accessCode || '' });
+    // 夸克对部分已失效分享仍会返回 stoken（接口层"解析成功"），但 detail 的文件列表为空、标题为空。
+    // 这类"能解析但无文件"的分享对用户不可用，必须判为无效，否则会误显示"有效"标签。
+    if (!share.fileCount && !share.topFiles?.length) {
+      repo.markValidity(id, false);
+      return {
+        supported: true,
+        valid: false,
+        message: '分享已失效或分享内无可访问文件',
+      };
+    }
     repo.markValidity(id, true);
     return {
       supported: true,

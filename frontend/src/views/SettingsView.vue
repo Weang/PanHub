@@ -151,7 +151,7 @@ const GROUP_META = {
   search: {
     label: '搜索设置',
     icon: Search,
-    description: '配置资源搜索渠道。PanSou 默认用公开实例；片库/SeedHub 默认关闭，开启后参与搜索（作品站详情页需过盾，自动选优不会采用无法确认的资源）。',
+    description: '配置资源搜索渠道。PanHub 统一使用 PanSou 搜索，默认用公开实例，可改填自建地址。',
   },
   download: {
     label: '下载设置',

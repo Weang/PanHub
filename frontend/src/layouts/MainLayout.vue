@@ -31,7 +31,7 @@
           @click="sidebarOpen = false"
         >
           <el-icon><Film /></el-icon>
-          <span>影视库</span>
+          <span>媒体库</span>
         </router-link>
         <router-link
           to="/online"

@@ -64,7 +64,7 @@
           <div class="ph-card-body">
             <div v-if="loading" class="ph-muted" style="padding: 12px 0">加载中…</div>
             <div v-else-if="items.length" class="poster-grid">
-              <div v-for="item in items" :key="item.id" class="missing-poster-card" @click="$router.push(`/media/${item.id}`)">
+              <div v-for="item in items" :key="item.id" class="missing-poster-card" @click="openMediaDetail(item.id)">
                 <MediaPoster :item="posterOf(item)" />
               </div>
             </div>
@@ -98,7 +98,7 @@
               v-for="collection in collectionItems"
               :key="collection.id"
               class="collection-missing-card"
-              @click="$router.push(`/collections/${collection.id}`)"
+              @click="openCollectionDetail(collection.id)"
             >
               <div class="collection-missing-cover">
                 <div class="collection-missing-fallback">{{ collection.name.slice(0, 2) }}</div>
@@ -163,7 +163,7 @@
         <div class="ph-row wrap" style="margin-top: 16px; gap: 8px">
           <el-button @click="rescan(true)">重新检测该剧</el-button>
           <el-button :loading="supplementing" @click="supplement(activeItem.id)">自动补集</el-button>
-          <el-button type="primary" @click="$router.push(`/media/${activeItem.id}`)">打开剧集详情</el-button>
+          <el-button type="primary" @click="openMediaDetail(activeItem.id)">打开剧集详情</el-button>
         </div>
       </template>
     </el-drawer>
@@ -188,9 +188,17 @@ import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { episodeCode, fromNow } from '../utils/format.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
+import { openInNewTab } from '../utils/discoverOpen.js';
 
 const route = useRoute();
 const router = useRouter();
+
+function openMediaDetail(id) {
+  if (id) openInNewTab(router, `/media/${id}`);
+}
+function openCollectionDetail(id) {
+  if (id) openInNewTab(router, `/collections/${id}`);
+}
 
 const tab = ref(route.query.tab === 'collection' ? 'collection' : 'series');
 const syncingCollections = ref(false);

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import * as repo from './transfer.repository.js';
+import * as mediaRepo from '../media/media.repository.js';
 import { analyzeAndOrganizeTransfer } from './transfer.analyze.service.js';
 import * as cloudRepo from '../cloud/cloud.repository.js';
 import { requireQuarkAdapter, ensureDirPath, adapterForAccount } from '../cloud/cloud.service.js';
@@ -39,7 +40,7 @@ function resolveStagingPath() {
  * 创建转存任务。
  * 支持传入 resourceId（已入库资源）或 shareUrl（临时链接）。
  */
-export function createTransfers({ items = [], targetPath = null, mediaItemId = null, retryFailedTransfers = false } = {}) {
+export function createTransfers({ items = [], targetPath = null, mediaItemId = null, retryFailedTransfers = false, enqueue = true } = {}) {
   if (!Array.isArray(items) || !items.length) {
     throw Errors.validation('请至少选择一个资源');
   }
@@ -129,19 +130,27 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
     return { transfers: [], duplicates, rejected, task: null };
   }
 
-  const { task, deduplicated } = taskQueue.enqueue({
-    type: 'transfer.run',
-    payload: {
-      transferIds: transfers.map((item) => item.id),
-    },
-    priority: 4,
-    dedupeKey: `transfer.run:${transfers.map((item) => item.id).join('-')}`,
-    maxAttempts: 2,
-  });
-
-  repo.updateTransfer(transfers[0].id, { taskId: task.id });
-  for (const item of transfers.slice(1)) {
-    repo.updateTransfer(item.id, { taskId: task.id });
+  // enqueue=false：调用方会自己同步执行 runTransferTask（如补缺 oneshot），
+  // 不能再入队 transfer.run，否则同一 transfer 被两个任务并发转存+整理，
+  // 引发夸克 move file fail（不能移动至相同目录）和暂存目录清理竞态。
+  let task = null;
+  let deduplicated = false;
+  if (enqueue) {
+    const enqueued = taskQueue.enqueue({
+      type: 'transfer.run',
+      payload: {
+        transferIds: transfers.map((item) => item.id),
+      },
+      priority: 4,
+      dedupeKey: `transfer.run:${transfers.map((item) => item.id).join('-')}`,
+      maxAttempts: 2,
+    });
+    task = enqueued.task;
+    deduplicated = Boolean(enqueued.deduplicated);
+    repo.updateTransfer(transfers[0].id, { taskId: task.id });
+    for (const item of transfers.slice(1)) {
+      repo.updateTransfer(item.id, { taskId: task.id });
+    }
   }
 
   return {
@@ -270,7 +279,7 @@ async function locateShareTarget(adapter, { shareId, stoken, sharePath }) {
 }
 
 /** 任务执行：转存 + 记录真实文件清单 */
-export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null, onlyEpisodes = null } = {}) {
+export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null, onlyEpisodes = null, preferredMedia = null } = {}) {
   if (!transferIds.length) throw Errors.badRequest('任务缺少 transferIds');
 
   // 按第一条转存记录的账号取适配器（同一批转存属于同一网盘），兼容历史空账号
@@ -450,9 +459,34 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
           step: `[${index + 1}/${transferIds.length}] 识别并整理`,
         });
         try {
-          const analyzed = await analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onlyEpisodes });
-          summary.organized = (summary.organized || 0) + (analyzed.moved || 0);
-          ctx.log('info', `识别整理完成：${analyzed.title || '未识别'}`, analyzed);
+          // 绑定了 mediaItemId 的转存（补缺/追更/定向添加）：目标影视已知，
+          // 直接复用它识别，避免用「X-新三国演义（2010）陈建斌 全95集」这类噪声标题反查 TMDB。
+          let mediaHint = preferredMedia;
+          if (!mediaHint && transfer.mediaItemId) {
+            const mi = mediaRepo.getMediaItem(transfer.mediaItemId);
+            if (mi?.tmdb_id && mi.metadata_state !== 'unmatched') {
+              mediaHint = {
+                tmdbId: String(mi.tmdb_id),
+                type: mi.type === 'movie' ? 'movie' : 'series',
+                title: mi.title,
+                year: mi.year,
+                mediaItemId: mi.id,
+              };
+            }
+          }
+          const analyzed = await analyzeAndOrganizeTransfer(ctx, transferId, adapter, {
+            onlyEpisodes,
+            preferredMedia: mediaHint,
+          });
+          if (analyzed?.skipped && analyzed.reason === 'unidentified' && transfer.mediaItemId) {
+            // 补缺/追更转存识别失败已在 analyze 内按失败转存处理并清理缓存，修正统计口径
+            summary.completed = Math.max(0, summary.completed - 1);
+            summary.failed = (summary.failed || 0) + 1;
+            ctx.log('warn', '识别失败：按失败转存处理', { transferId, reason: analyzed.reason });
+          } else {
+            summary.organized = (summary.organized || 0) + (analyzed.moved || 0);
+            ctx.log('info', `识别整理完成：${analyzed.title || '未识别'}`, analyzed);
+          }
         } catch (error) {
           ctx.log('warn', `识别整理失败：${error.message}`, { transferId, code: error.code });
           repo.updateTransfer(transferId, { error: `识别整理失败：${error.message}` });

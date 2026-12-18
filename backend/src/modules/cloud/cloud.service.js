@@ -59,7 +59,9 @@ export function requireQuarkAdapter() {
  * - 没传 accountId 但有 cookie → 新建账号（同网盘可多个）
  * - 都没传 → 用系统设置里的 Cookie 更新/创建默认账号（兼容旧版本）
  */
-export async function syncQuarkAccount({ cookie, accountId = null, name = null, moviePath = null, tvPath = null } = {}) {
+// moviePath/tvPath 默认 undefined = 本次不修改路径。
+// 不能用 null：refreshAccount 只传 accountId，若默认 null 会在下面 updateAccount 时把已保存路径清空。
+export async function syncQuarkAccount({ cookie, accountId = null, name = null, moviePath = undefined, tvPath = undefined } = {}) {
   const existing = accountId ? repo.getAccount(accountId) : null;
   const effectiveCookie =
     cookie !== undefined && cookie !== null && cookie !== ''
@@ -196,6 +198,259 @@ function normalizePath(input) {
   if (!text) return null;
   const withSlash = text.startsWith('/') ? text : `/${text}`;
   return withSlash.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || null;
+}
+
+function pathSegments(value) {
+  return String(value || '').split('/').filter(Boolean);
+}
+
+function sequenceIndex(haystack, needle) {
+  if (!needle.length) return -1;
+  for (let i = 0; i <= haystack.length - needle.length; i += 1) {
+    let matched = true;
+    for (let j = 0; j < needle.length; j += 1) {
+      if (String(haystack[i + j]).toLowerCase() !== String(needle[j]).toLowerCase()) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return i;
+  }
+  return -1;
+}
+
+function looksLikeSeasonFolder(name) {
+  return /^(season\s*\d+|s\d+|第\s*[\d一二三四五六七八九十]+\s*季)$/i.test(String(name || '').trim());
+}
+
+function isCodeOnlyEpisodeName(name) {
+  const stem = String(name || '').replace(/\.[^.]+$/, '').trim();
+  return /^s\d{1,4}[\s._-]*e\d{1,4}$/i.test(stem)
+    || /^\d{1,4}[\s._-]*[x×][\s._-]*\d{1,4}$/i.test(stem);
+}
+
+/**
+ * 用媒体服务器里的已有文件路径反查网盘账号。
+ * 路径常带挂载前缀（如 /vol02/1000-xxx/影音库/剧集/红楼梦/Season 01/S01E01.mp4），
+ * 因此按「连续目录段」在所有账号配置的电影/剧集目录里找，而不是简单 startsWith。
+ * 命中后把账号级目录作为转存根路径，并给出可沿用的剧集目录名/命名风格。
+ */
+export function findAccountForMediaPath({ mediaPath, accounts = null, mediaType = 'series' } = {}) {
+  if (!mediaPath) return null;
+  const list = Array.isArray(accounts) ? accounts : repo.listAccounts();
+  const filePathSegments = pathSegments(mediaPath);
+  if (!filePathSegments.length) return null;
+  const candidates = [];
+
+  for (const account of list) {
+    const configured = mediaType === 'movie' ? account.moviePath : account.tvPath;
+    if (!configured) continue;
+    const configuredSegments = pathSegments(configured);
+    const index = sequenceIndex(filePathSegments, configuredSegments);
+    if (index < 0) continue;
+    const tail = filePathSegments.slice(index + configuredSegments.length);
+    if (!tail.length) continue;
+    const fileName = tail[tail.length - 1];
+    const seasonFolder = mediaType === 'series' && tail.length >= 2 && looksLikeSeasonFolder(tail[1]) ? tail[1] : null;
+    candidates.push({
+      account,
+      configuredPath: `/${configuredSegments.join('/')}`,
+      folderName: seasonFolder ? tail[0] : null,
+      seasonFolder,
+      fileName,
+      codeOnlyNaming: Boolean(seasonFolder && isCodeOnlyEpisodeName(fileName)),
+      specificity: configuredSegments.length,
+    });
+  }
+
+  if (!candidates.length) return null;
+  candidates.sort((a, b) =>
+    b.specificity - a.specificity
+    || Number(Boolean(b.account.isDefault)) - Number(Boolean(a.account.isDefault))
+    || Number(a.account.id || 0) - Number(b.account.id || 0));
+  return candidates[0];
+}
+
+/** 多服务器可能同一部剧有多条路径，按已有文件路径顺序找第一个能匹配到网盘账号的 */
+export function findAccountForMediaFiles({ mediaFiles = [], accounts = null, mediaType = 'series' } = {}) {
+  for (const file of mediaFiles || []) {
+    const found = findAccountForMediaPath({ mediaPath: file?.path, accounts, mediaType });
+    if (found) return { ...found, mediaPath: file.path };
+  }
+  return null;
+}
+
+/**
+ * 逐级列目录，验证 pathSegments 这条目录链在 adapter 对应的网盘里是否真实存在。
+ * 每一级都必须是「目录」且同名（大小写不敏感）；任一级不存在返回 null。
+ * 返回末级目录 fid 与已走通的目录段，供调用方判断匹配的具体度。
+ */
+export async function locateDirChain(adapter, pathSegments = []) {
+  const segments = (pathSegments || []).map((s) => String(s || '').trim()).filter(Boolean);
+  if (!segments.length) return null;
+  let currentFid = '0';
+  for (const name of segments) {
+    const lower = name.toLowerCase();
+    let dir = null;
+    // 根目录子目录可能很多，分页找全，避免漏掉排在后面的目标目录
+    for (let page = 1; page <= 50 && !dir; page += 1) {
+      let listing;
+      try {
+        listing = await adapter.listDir({ pdirFid: String(currentFid), page, pageSize: 200 });
+      } catch {
+        return null;
+      }
+      const items = listing?.items || [];
+      dir = items.find(
+        (item) => item.isDir && String(item.name || '').trim().toLowerCase() === lower,
+      );
+      if (!dir && (!items.length || (listing.total != null && page * 200 >= listing.total))) break;
+    }
+    if (!dir) return null;
+    currentFid = String(dir.fid);
+  }
+  return { fid: currentFid, segments };
+}
+
+/**
+ * 从媒体服务器里的已有文件路径，剥离挂载前缀后得到网盘内相对目录段候选。
+ * 媒体路径形如 /vol02/1000-xxx/影音库/剧集/红楼梦/Season 01/S01E01.mp4，
+ * 挂载前缀长度未知，因此从配置的「电影/剧集」根目录在所有账号里定位锚点，
+ * 再给出「配置根 + 其后目录（不含文件名）」这条候选路径。
+ * 一个账号都没配置路径时返回 null，由调用方走原回退逻辑。
+ */
+function mediaRelativeDirCandidates({ mediaPath, accounts = [], mediaType = 'series' }) {
+  const filePathSegments = pathSegments(mediaPath);
+  if (filePathSegments.length < 2) return [];
+  // 去掉文件名，只留目录段
+  const dirSegments = filePathSegments.slice(0, -1);
+  const candidates = [];
+  for (const account of accounts) {
+    const configured = mediaType === 'movie' ? account.moviePath : account.tvPath;
+    if (!configured) continue;
+    const anchor = pathSegments(configured);
+    if (!anchor.length) continue;
+    const index = sequenceIndex(dirSegments, anchor);
+    if (index < 0) continue;
+    const relative = dirSegments.slice(index); // 从配置根开始的完整目录链
+    if (relative.length <= anchor.length) continue; // 必须还有剧集/季目录
+    candidates.push({
+      account,
+      configuredPath: `/${anchor.join('/')}`,
+      segments: relative,
+      specificity: anchor.length,
+      folderName: relative[anchor.length] || null,
+      seasonFolder: mediaType === 'series' && relative.length >= anchor.length + 2
+        ? relative[anchor.length + 1]
+        : null,
+      fileName: filePathSegments[filePathSegments.length - 1],
+    });
+  }
+  // 配置越具体越优先；同等条件默认账号优先
+  candidates.sort((a, b) =>
+    b.specificity - a.specificity
+    || Number(Boolean(b.account.isDefault)) - Number(Boolean(a.account.isDefault))
+    || Number(a.account.id || 0) - Number(b.account.id || 0));
+  return candidates;
+}
+
+/**
+ * 【真实网盘探测】在「所有网盘账号」里逐级列目录，验证媒体库已有文件所在的季目录
+ * 究竟真实存在于哪个网盘。命中后返回该账号、网盘内真实目录链与可沿用的命名风格；
+ * 全部账号都查不到则回到原逻辑（按配置推断 / 新建文件夹）。
+ *
+ * 与 findAccountForMediaPath 的区别：这里会真正调用网盘列目录接口，而不是只比对配置字符串。
+ * 只探测支持 transfer 的网盘；凭据无效/列目录失败的账号跳过，不影响其它账号。
+ *
+ * @param {object} options
+ * @param {string} options.mediaPath 媒体库已有文件路径（含挂载前缀）
+ * @param {string} [options.mediaType] movie | series
+ * @param {Array} [options.accounts] 账号列表，默认全部账号
+ * @param {Function} [options.adapterFactory] (account) => adapter，默认按账号凭据构造
+ * @param {Function} [options.log] 日志回调 (level, msg, meta)
+ */
+export async function findCloudAccountForMediaPath({
+  mediaPath,
+  mediaType = 'series',
+  accounts = null,
+  adapterFactory = null,
+  log = null,
+} = {}) {
+  if (!mediaPath) return null;
+  const list = Array.isArray(accounts)
+    ? accounts
+    : repo.listAccounts().filter((a) => getCloudProviderMeta(a.provider)?.capabilities?.transfer);
+  const candidates = mediaRelativeDirCandidates({ mediaPath, accounts: list, mediaType });
+  if (!candidates.length) return null;
+
+  const factory = adapterFactory || ((account) => adapterForAccount(account.id));
+  for (const candidate of candidates) {
+    let adapter;
+    try {
+      adapter = await factory(candidate.account);
+    } catch (error) {
+      log?.('warn', `探测网盘账号「${candidate.account.name}」凭据不可用，跳过：${error.message}`);
+      continue;
+    }
+    if (!adapter) continue;
+    const located = await locateDirChain(adapter, candidate.segments);
+    if (!located) {
+      log?.('info', `网盘账号「${candidate.account.name}」中不存在目录 ${candidate.configuredPath}/${candidate.segments.slice(candidate.specificity).join('/')}`);
+      continue;
+    }
+    return {
+      account: candidate.account,
+      configuredPath: candidate.configuredPath,
+      dirSegments: candidate.segments,
+      dirPath: `/${candidate.segments.join('/')}`,
+      dirFid: located.fid,
+      folderName: candidate.folderName,
+      seasonFolder: candidate.seasonFolder,
+      fileName: candidate.fileName,
+      codeOnlyNaming: Boolean(candidate.seasonFolder && isCodeOnlyEpisodeName(candidate.fileName)),
+      mediaPath,
+    };
+  }
+  return null;
+}
+
+/**
+ * 在已知网盘内根路径（configuredPath）的前提下，从媒体库已有文件路径推断整理时可直接沿用的
+ * 目录名与命名风格：folderName（已有剧集目录，如「红楼梦」）、季目录名、是否纯 SxxEyy 命名。
+ * 与 findCloudAccountForMediaPath 用同一套锚点/目录段口径，保证整理落点与探测命中一致。
+ * 推断不出（如 mediaPath 里没有 configuredPath 锚点）返回 null，调用方走原新建文件夹逻辑。
+ */
+export function organizeHintsFromMediaPath({ mediaPath, configuredPath, mediaType = 'series', fileName = null }) {
+  if (!mediaPath || !configuredPath) return null;
+  const all = pathSegments(mediaPath);
+  if (all.length < 2) return null;
+  const dirSegments = all.slice(0, -1);
+  const anchor = pathSegments(configuredPath);
+  if (!anchor.length) return null;
+  const index = sequenceIndex(dirSegments, anchor);
+  if (index < 0) return null;
+  const tail = dirSegments.slice(index + anchor.length);
+  if (!tail.length) return null;
+  const name = fileName || all[all.length - 1];
+  const seasonFolder = mediaType === 'series' && tail.length >= 2 && looksLikeSeasonFolder(tail[1])
+    ? tail[1]
+    : null;
+  return {
+    folderName: tail[0] || null,
+    seasonFolder,
+    codeOnlyNaming: Boolean(seasonFolder && isCodeOnlyEpisodeName(name)),
+  };
+}
+
+/**
+ * 只取账号级「电影/剧集」转存路径，不做全局兜底。
+ * 返回 null 表示账号未配置该类型路径，调用方可按自己的优先级继续回退。
+ * accountId 为空时取该 provider 的默认账号（与 createTransfers 选账号口径一致）。
+ */
+export function accountMediaPath(mediaType = null, accountId = null, provider = 'quark') {
+  const account = accountId ? repo.getAccount(Number(accountId)) : repo.getAccountByProvider(provider);
+  if (!account || account.provider !== provider) return null;
+  return mediaType === 'series' || mediaType === 'tv' ? account.tvPath : account.moviePath;
 }
 
 /** 按媒体类型取该网盘的转存路径：账号级 > 全局设置 > /PanHub */

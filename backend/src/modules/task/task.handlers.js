@@ -109,9 +109,36 @@ export function registerTaskHandlers(queue = taskQueue) {
 
   queue.register('library.scan', async (ctx) => {
     ctx.update({ status: 'running', progress: 20, step: '通知媒体服务器扫描' });
-    const results = await libraryService.notifyScanAll({ logger: ctx.logger });
+    const payload = ctx.task.payload || {};
+    const mediaType = payload.mediaType || null;
+    // libraryTargets：[{ serverId, libraries: [{ externalId }] }]，精确定位到转存剧集所在的媒体库，
+    // 避免同一服务器上的电影库等无关库被反复扫描。
+    const libraryTargets = Array.isArray(payload.libraryTargets) ? payload.libraryTargets : null;
+    let results;
+    if (libraryTargets?.length) {
+      results = [];
+      for (const group of libraryTargets) {
+        for (const lib of group.libraries || []) {
+          try {
+            const result = await libraryService.notifyServerScan(group.serverId, lib.externalId, { logger: ctx.logger });
+            results.push({ serverId: group.serverId, libraryExternalId: lib.externalId, ok: Boolean(result.ok) });
+          } catch (error) {
+            results.push({ serverId: group.serverId, libraryExternalId: lib.externalId, ok: false, error: error.message });
+          }
+        }
+      }
+      if (!results.length) results = await libraryService.notifyScanAll({ logger: ctx.logger });
+    } else {
+      // 入库/补缺/追更带 mediaType 时只扫描对应类型的媒体库；不带则保持全库扫描（向后兼容）
+      results = mediaType
+        ? await libraryService.notifyScanByMediaType(mediaType, { logger: ctx.logger })
+        : await libraryService.notifyScanAll({ logger: ctx.logger });
+    }
     const okCount = results.filter((item) => item.ok).length;
-    ctx.log('info', `扫描通知完成：成功 ${okCount} / 共 ${results.length}`);
+    ctx.log('info', `扫描通知完成：成功 ${okCount} / 共 ${results.length}`, {
+      mediaType: mediaType || 'all',
+      targeted: Boolean(libraryTargets?.length),
+    });
     return { total: results.length, ok: okCount, results };
   });
 

@@ -6,9 +6,12 @@ export function feedItemKey(item) {
   return `${item?.source}-${item?.tmdbId || item?.doubanId}`;
 }
 
-/** 在新标签页打开站内详情路由；只开新标签页，不改变当前页 */
-function openDetailInNewTab(router, path) {
-  const { href } = router.resolve(path);
+/**
+ * 在新标签页打开站内路由；只开新标签页，不改变当前页。
+ * to 支持字符串路径或 route location 对象（如 { name, params }）。
+ */
+export function openInNewTab(router, to) {
+  const { href } = router.resolve(to);
   window.open(href, '_blank', 'noopener,noreferrer');
 }
 
@@ -21,7 +24,7 @@ function openDetailInNewTab(router, path) {
 export async function openDiscoverItem(item, router, openingRef) {
   if (!item) return;
   if (item.source === 'tmdb') {
-    openDetailInNewTab(router, `/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
+    openInNewTab(router, `/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
     return;
   }
   if (openingRef?.value) return;
@@ -44,7 +47,7 @@ export async function openDiscoverItem(item, router, openingRef) {
     });
     const match = (result.items || []).find((candidate) => candidate.tmdbId);
     if (match) {
-      openDetailInNewTab(router, `/media/tmdb/${match.type === 'series' ? 'series' : 'movie'}/${match.tmdbId}`);
+      openInNewTab(router, `/media/tmdb/${match.type === 'series' ? 'series' : 'movie'}/${match.tmdbId}`);
     } else {
       fallbackToDouban();
     }

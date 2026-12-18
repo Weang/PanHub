@@ -265,6 +265,7 @@ a {
   background: var(--ph-accent-soft);
   color: var(--ph-accent);
   font-size: 14px;
+  line-height: 1;
   display: grid;
   place-items: center;
   font-weight: 600;
@@ -764,8 +765,18 @@ a {
 }
 .server-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+/* router-link 包裹的按钮与直接按钮等高对齐 */
+.server-actions a {
+  display: inline-flex;
+}
+/* 统一按钮间距：清除 Element Plus 对相邻按钮的额外 margin，全部交给 flex gap 控制，
+   否则被 router-link（<a>）隔开的按钮会少 12px，导致间距忽大忽小 */
+.server-actions .el-button + .el-button {
+  margin-left: 0;
 }
 .server-warning {
   font-size: 14.5px;

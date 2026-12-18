@@ -31,7 +31,7 @@
 
     <div v-else-if="items.length" class="missing-grid">
       <div v-for="item in items" :key="item.id" class="missing-card">
-        <div class="missing-cover">
+        <div class="missing-cover" @click="searchItem(item)">
           <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="$event.target.style.display = 'none'" />
           <div class="missing-cover-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
           <div class="missing-caption">
@@ -39,7 +39,7 @@
             <div class="missing-sub">
               {{ item.year || '年份未知' }}
               <template v-if="item.collectionName">
-                · <router-link :to="`/collections/${item.collectionId}`" class="coll-link">{{ item.collectionName }}</router-link>
+                · <a href="javascript:void(0)" class="coll-link" @click.stop="openCollection(item.collectionId)">{{ item.collectionName }}</a>
               </template>
             </div>
           </div>
@@ -81,6 +81,7 @@ import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
+import { openInNewTab } from '../utils/discoverOpen.js';
 
 defineProps({
   /** 作为「缺失」页内嵌 tab 时隐藏页面标题 */
@@ -140,9 +141,13 @@ function reload() {
   load();
 }
 
+function openCollection(id) {
+  if (id) openInNewTab(router, `/collections/${id}`);
+}
+
 function searchItem(item) {
   if (item.tmdbMovieId) {
-    router.push({ name: 'media-tmdb', params: { type: 'movie', tmdbId: String(item.tmdbMovieId) } });
+    openInNewTab(router, { name: 'media-tmdb', params: { type: 'movie', tmdbId: String(item.tmdbMovieId) } });
   } else {
     router.push({ path: '/online', query: { q: item.title || '' } });
   }
@@ -181,6 +186,7 @@ onMounted(async () => {
 }
 .missing-cover {
   position: relative;
+  cursor: pointer;
   aspect-ratio: 2 / 3;
   background: var(--ph-panel-2);
   display: flex;

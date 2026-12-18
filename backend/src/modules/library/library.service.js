@@ -346,6 +346,86 @@ export async function notifyScanAll({ logger: log = logger } = {}) {
   return results;
 }
 
+/** 媒体类型 → 匹配的 collection_type（含 mixed 通用库） */
+const SCAN_LIBRARY_TYPES = {
+  movie: ['movies', 'mixed'],
+  series: ['tvshows', 'mixed'],
+};
+
+/**
+ * 按媒体类型筛选需要扫描的媒体库（纯函数，便于测试）。
+ * - movie → movies/mixed；series → tvshows/mixed
+ * - 未标注类型的库保守纳入（避免漏扫）；未知媒体类型 → 全部纳入
+ */
+export function librariesForMediaType(libraries, mediaType) {
+  const wanted = SCAN_LIBRARY_TYPES[mediaType] || null;
+  return (libraries || []).filter((lib) => {
+    if (!wanted) return true;
+    const type = String(lib.collection_type || '').toLowerCase();
+    if (!type) return true;
+    return wanted.includes(type);
+  });
+}
+
+/**
+ * 按媒体类型通知对应媒体库扫描文件（入库/补缺/追更完成后调用）。
+ * 只扫描与本次媒体类型匹配的库（电影→电影库，剧集→剧集库），
+ * 不通知无关类型的库。
+ */
+export async function notifyScanByMediaType(mediaType, { logger: log = logger } = {}) {
+  const servers = repo.listServers().filter((item) => Number(item.enabled));
+  const results = [];
+  for (const server of servers) {
+    const adapter = adapterFromServer(server, { logger: log });
+    const libraries = librariesForMediaType(repo.listLibraries(server.id), mediaType);
+    if (!libraries.length) {
+      // 该服务器没有匹配类型的库，跳过（避免无意义扫描）
+      continue;
+    }
+    for (const lib of libraries) {
+      try {
+        const result = await adapter.notifyScan(lib.external_id);
+        results.push({
+          serverId: server.id,
+          serverName: server.name,
+          libraryId: lib.id,
+          libraryName: lib.name,
+          ok: Boolean(result.ok),
+          method: result.method || null,
+          attempts: result.attempts || null,
+        });
+      } catch (error) {
+        results.push({
+          serverId: server.id,
+          serverName: server.name,
+          libraryId: lib.id,
+          libraryName: lib.name,
+          ok: false,
+          error: error.message,
+        });
+      }
+    }
+  }
+  return results;
+}
+
+/**
+ * 通知指定媒体服务器扫描媒体库文件（可精确到单个库）。
+ * 与 library.scan 任务（通知所有服务器全库）不同，这里按 serverId + libraryExternalId 定向扫描。
+ */
+export async function notifyServerScan(serverId, libraryExternalId = null, { logger: log = logger } = {}) {
+  const server = getServerRaw(Number(serverId));
+  if (!server) throw Errors.notFound('媒体服务器不存在');
+  if (!Number(server.enabled)) throw Errors.badRequest('媒体服务器已禁用，请先启用');
+  const adapter = adapterFromServer(server, { logger: log });
+  const result = await adapter.notifyScan(libraryExternalId || null);
+  repo.updateServerConnection(server.id, {
+    status: result.ok ? 'online' : 'warning',
+    statusMessage: result.ok ? null : '扫描通知失败',
+  });
+  return { ok: Boolean(result.ok), method: result.method || null, attempts: result.attempts || null };
+}
+
 export function serverStatusSummary() {
   const servers = repo.listServers();
   return {

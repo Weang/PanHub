@@ -7,6 +7,8 @@
  */
 
 import * as repo from './transfer.repository.js';
+import * as mediaRepo from '../media/media.repository.js';
+import { findAccountForMediaFiles, organizeHintsFromMediaPath } from '../cloud/cloud.service.js';
 import { getResourceDetail } from '../resource/resource.service.js';
 import {
   searchTmdbTitles,
@@ -77,8 +79,21 @@ export function inferType(files) {
 
 /**
  * 以 TMDB 匹配为准识别影视；本地条目只通过 tmdb_id 回填，避免同名不同片混淆。
+ *
+ * preferred：调用方已经确定目标影视（如补缺转存绑定了 mediaItemId）时直接传入，
+ * 跳过用资源标题反查 TMDB。资源标题常带「X-」「陈建斌」「全95集」等噪声，
+ * 清洗后仍搜不到条目；而补缺场景的目标影视本来就是已知的，没必要再猜。
  */
-export async function identifyMedia({ titles = [], typeHint = 'series' } = {}) {
+export async function identifyMedia({ titles = [], typeHint = 'series', preferred = null } = {}) {
+  if (preferred?.tmdbId) {
+    return {
+      tmdbId: String(preferred.tmdbId),
+      type: preferred.type === 'movie' ? 'movie' : 'series',
+      title: preferred.title,
+      year: preferred.year ?? null,
+      mediaItemId: preferred.mediaItemId ?? null,
+    };
+  }
   const queries = candidateQueries(titles);
   if (!queries.length) return null;
   const types = typeHint === 'series' ? ['series', 'movie'] : ['movie', 'series'];
@@ -107,8 +122,50 @@ export async function identifyMedia({ titles = [], typeHint = 'series' } = {}) {
   return null;
 }
 
-/** 识别已落到暂存目录的文件，整理后移动到正式目录 */
-export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onlyEpisodes = null } = {}) {
+/**
+ * 识别失败时清理本次转存落地的缓存（暂存目录里的文件 + 目录本身），
+ * 让后续候选资源能在干净的目录里重试，不留下无法识别的垃圾文件。
+ * 删除走网盘回收站，失败只 warn 不影响主流程。
+ */
+async function discardStagingFiles(adapter, transfer, transferId, ctx) {
+  const fid = transfer.targetFid;
+  if (!fid) return 0;
+  try {
+    // 优先用本次 transfer_file 记录的确切 fid（递归子文件），
+    // 再补充暂存目录顶层条目，去重后一起删，避免分页/时序遗漏。
+    const recorded = repo.listTransferFiles(transferId).map((file) => file.fid).filter(Boolean);
+    let topLevel = [];
+    try {
+      const listing = await adapter.listDir({ pdirFid: fid, pageSize: 200 });
+      topLevel = (listing.items || []).map((item) => item.fid).filter(Boolean);
+    } catch {
+      // 列目录失败时仍可删已记录的文件
+    }
+    const fids = [...new Set([...recorded, ...topLevel])];
+    let removed = 0;
+    if (fids.length) {
+      await adapter.remove({ fids });
+      removed = fids.length;
+    }
+    try {
+      await adapter.remove({ fids: [fid] });
+    } catch {
+      // 删空目录失败（部分网盘不允许删非空/根目录）不影响文件清理
+    }
+    ctx?.log?.('info', `已清理未识别转存的暂存缓存：${removed} 个文件`, { targetFid: fid });
+    return removed;
+  } catch (error) {
+    ctx?.log?.('warn', `清理暂存缓存失败：${error.message}`, { targetFid: fid });
+    return 0;
+  }
+}
+
+/**
+ * 识别已落到暂存目录的文件，整理后移动到正式目录。
+ * preferredMedia：调用方已确定目标影视时直接传入（补缺/追更绑定了 mediaItemId），
+ * 用于跳过标题反查；识别失败时按失败转存处理并清理暂存缓存。
+ */
+export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onlyEpisodes = null, preferredMedia = null } = {}) {
   const transfer = repo.getTransfer(transferId);
   if (!transfer || !transfer.finalPath) return { skipped: true, reason: 'no_final_path' };
 
@@ -121,8 +178,18 @@ export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onl
   const type = inferType(files);
   ctx.log('info', `开始识别转存内容：${titles.join(' / ')}`, { type, files: files.length });
 
-  const identified = await identifyMedia({ titles, typeHint: type });
+  const identified = await identifyMedia({ titles, typeHint: type, preferred: preferredMedia });
   if (!identified) {
+    if (transfer.mediaItemId) {
+      // 补缺/追更转存（绑定了目标影视）：识别失败 = 一次失败转存，
+      // 清理暂存缓存让调用方换下一个候选资源重试。
+      const removed = await discardStagingFiles(adapter, transfer, transferId, ctx);
+      const clearedFiles = repo.clearTransferFiles(transferId);
+      ctx.log('warn', '无法识别影视，已按失败转存清理暂存缓存', { transferId, removed, clearedFiles });
+      repo.updateTransfer(transferId, { status: 'failed', error: '无法识别影视', finishedAt: new Date().toISOString() });
+      return { skipped: true, reason: 'unidentified', removed, clearedFiles };
+    }
+    // 手动转存（无绑定影视）：保留文件在暂存目录，让用户自行整理
     ctx.log('warn', '无法识别影视，文件保留在暂存目录');
     repo.updateTransfer(transferId, { error: '无法识别影视，文件保留在暂存目录' });
     return { skipped: true, reason: 'unidentified' };
@@ -132,6 +199,43 @@ export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onl
     identified.type === 'series'
       ? await fetchTmdbEpisodes({ tmdbId: identified.tmdbId, type: 'series' })
       : [];
+
+  // 补缺/追更：优先按本次转存实际命中账号的配置根（transfer.finalPath），从媒体库已有
+  // 文件路径推断并沿用真实季目录名与命名风格，保证新集落到「探测到的那个已存在季目录」，
+  // 不再新建「标题 (年份)」文件夹。finalPath 没有锚点时回退到按配置推断（旧逻辑）。
+  const organizeOptions = {};
+  if (transfer.mediaItemId) {
+    const mediaItem = mediaRepo.getMediaItem(transfer.mediaItemId);
+    if (mediaItem) {
+      const mediaFile = (mediaRepo.listMediaFiles(mediaItem.id) || []).find((item) => item?.path);
+      let hints = organizeHintsFromMediaPath({
+        mediaPath: mediaFile?.path,
+        configuredPath: transfer.finalPath,
+        mediaType: mediaItem.type,
+        fileName: mediaFile ? mediaFile.path.split('/').pop() : null,
+      });
+      if (hints?.folderName) {
+        ctx.log('info', '按探测命中的网盘根目录沿用已有季目录命名', {
+          path: mediaFile.path,
+          configuredPath: transfer.finalPath,
+          folderName: hints.folderName,
+          seasonFolder: hints.seasonFolder || null,
+          codeOnlyNaming: hints.codeOnlyNaming,
+        });
+      } else {
+        // 回退：按配置路径推断（旧逻辑），仍能让新集落到配置一致的已有剧集目录
+        const match = findAccountForMediaFiles({
+          mediaFiles: mediaRepo.listMediaFiles(mediaItem.id),
+          mediaType: mediaItem.type,
+        });
+        if (match?.folderName) hints = { folderName: match.folderName, codeOnlyNaming: match.codeOnlyNaming };
+      }
+      if (hints?.folderName) {
+        organizeOptions.folderName = hints.folderName;
+        organizeOptions.codeOnlyEpisodeName = hints.codeOnlyNaming;
+      }
+    }
+  }
 
   // 动态加载避免 transfer.service → analyze → ingest.service → transfer.service 的循环依赖
   const { organizeFiles } = await import('../ingest/ingest.service.js');
@@ -144,6 +248,7 @@ export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onl
     targetRoot: transfer.finalPath,
     episodes,
     onlyEpisodes,
+    organizeOptions,
   });
 
   const failedNames = new Set((organized.failures || []).map((failure) => failure.name));

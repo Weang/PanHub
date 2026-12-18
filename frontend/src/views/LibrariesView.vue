@@ -179,8 +179,15 @@
             <el-table-column label="剧集" width="90" align="right">
               <template #default="{ row }">{{ row.seriesCount }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="90" align="right">
+            <el-table-column label="操作" width="160" align="right">
               <template #default="{ row }">
+                <el-button
+                  size="small"
+                  link
+                  type="primary"
+                  :loading="refreshingLibId === row.id"
+                  @click="refreshLibrary(row)"
+                >测试刷新</el-button>
                 <router-link :to="{ path: '/media', query: { libraryId: String(row.id) } }">
                   <el-button size="small" link type="primary">查看内容</el-button>
                 </router-link>
@@ -239,6 +246,7 @@ const dialogVisible = ref(false);
 const editingServer = ref(null);
 const testingId = ref(null);
 const syncingId = ref(null);
+const refreshingLibId = ref(null);
 const adapterTypes = computed(() => app.meta?.adapters || [{ value: 'emby', label: 'Emby' }, { value: 'jellyfin', label: 'Jellyfin' }, { value: 'fnos', label: '飞牛影视' }]);
 
 const TYPE_SHORT = { emby: 'Emby', jellyfin: 'JF', fnos: '飞牛' };
@@ -319,6 +327,23 @@ async function sync(server) {
     ElMessage.error(error.message);
   } finally {
     syncingId.value = null;
+  }
+}
+
+async function refreshLibrary(row) {
+  if (!row.serverId || !row.externalId) {
+    ElMessage.error('该媒体库缺少服务器或外部 ID，无法刷新');
+    return;
+  }
+  refreshingLibId.value = row.id;
+  try {
+    const result = await api.servers.scan(row.serverId, row.externalId);
+    if (result.ok) ElMessage.success(`已通知媒体服务器扫描媒体库「${row.name}」`);
+    else ElMessage.error(`扫描通知失败：${result.attempts?.map(a => a.status ? `${a.status}` : a.message).join(' / ') || '未知原因'}`);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    refreshingLibId.value = null;
   }
 }
 

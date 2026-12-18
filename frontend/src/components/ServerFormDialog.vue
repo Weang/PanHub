@@ -19,7 +19,6 @@
             </div>
           </el-option>
         </el-select>
-        <div v-if="currentType?.description" class="field-hint">{{ currentType.description }}</div>
       </el-form-item>
 
       <el-form-item label="名称" required>
@@ -28,7 +27,6 @@
 
       <el-form-item label="服务地址" required>
         <el-input v-model="form.baseUrl" :placeholder="baseUrlPlaceholder" />
-        <div class="field-hint">{{ baseUrlHint }}</div>
       </el-form-item>
 
       <template v-if="isPasswordAuth">
@@ -41,20 +39,12 @@
         </el-form-item>
         <el-form-item label="设备访问码（可选）">
           <el-input v-model="form.accessCode" placeholder="影视设置里开启「设备访问码」时才需要填写" />
-          <div v-if="isEdit && server?.accessCodeEnabled" class="field-hint">
-            当前已配置访问码：{{ server.accessCodeMask }}，留空即不修改。
-          </div>
         </el-form-item>
         <el-form-item label="外网播放地址（可选）">
           <el-input v-model="form.playHost" placeholder="例如 https://media.example.com" />
-          <div class="field-hint">仅用于生成跳转链接，不参与同步。</div>
         </el-form-item>
         <el-form-item label="文件路径补全地址（可选）">
           <el-input v-model="form.jellyfinBaseUrl" placeholder="例如 http://192.168.1.10:8005" />
-          <div class="field-hint">
-            本地直连（http + 5666）会自动用 8005 端口补全文件路径。FN Connect / 反代 / DDNS 远程访问时 8005 通常不可达，
-            可在此填写自行暴露的 Jellyfin 兼容层地址；留空则跳过补全，不影响媒体库同步。
-          </div>
         </el-form-item>
       </template>
 
@@ -67,7 +57,6 @@
             autocomplete="new-password"
             placeholder="在 Emby/Jellyfin 后台 → 高级 → API 密钥 中创建"
           />
-          <div v-if="isEdit && server?.apiKeyMask" class="field-hint">当前密钥：{{ server.apiKeyMask }}</div>
         </el-form-item>
         <el-form-item label="用户 ID（可留空）">
           <el-input v-model="form.userId" placeholder="留空则自动使用管理员账号" />
@@ -178,12 +167,6 @@ const baseUrlPlaceholder = computed(() =>
   isPasswordAuth.value
     ? 'http://192.168.1.10:5666 或 https://fnos.net/你的FN_ID'
     : 'http://192.168.1.10:8096 或 http://192.168.1.10:8096/emby',
-);
-
-const baseUrlHint = computed(() =>
-  isPasswordAuth.value
-    ? '局域网填 http://IP:5666（带不带 /v 都会探测）。远程访问填 FN Connect 官方地址 https://fnos.net/你的FN_ID，系统会自动解析到中继域名；也可以直接填中继域名 https://你的FN_ID.fnos.net。'
-    : '从 Docker 容器访问时请用局域网 IP，不要用 127.0.0.1。地址可带或不带 /emby 前缀，系统会自动探测。',
 );
 
 function handleOpen() {

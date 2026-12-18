@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="搜索资源" description="跨 PanSou / 片库 / SeedHub 搜索网盘资源，按网盘筛选、预览文件、检测有效性后一键转存。">
+    <PageHeader title="搜索资源" description="通过 PanSou 搜索网盘资源，按网盘筛选、预览文件、检测有效性后一键转存。">
       <template #actions>
         <el-button type="primary" plain @click="openDirectDialog">
           <el-icon><Link /></el-icon>
@@ -12,6 +12,7 @@
     <div class="ph-card pad search-card">
       <div class="search-row">
         <el-input
+          ref="keywordInput"
           v-model="keyword"
           placeholder="输入影视名称、资源标题或关键词"
           size="large"
@@ -23,11 +24,11 @@
         <el-button type="primary" size="large" :loading="searching" @click="doSearch">搜索</el-button>
       </div>
       <div class="hint-row ph-muted">
-        搜索源由系统设置里的搜索渠道决定（PanSou / 片库 / SeedHub）；转存目录按网盘配置自动处理。
+        搜索源为 PanSou；转存目录按网盘配置自动处理。
       </div>
     </div>
 
-    <!-- 网盘 tab -->
+    <!-- 网盘 tab：只列 PanHub 支持的网盘类型（随后端 providers 动态同步） -->
     <div v-if="hasSearched" class="cloud-tabs">
       <button
         v-for="tab in cloudTabs"
@@ -40,6 +41,7 @@
         {{ tab.label }}
         <span v-if="tab.count != null" class="tab-count">{{ tab.count }}</span>
       </button>
+      <el-checkbox v-model="onlyAvailable" class="only-available-check">只显示可用资源</el-checkbox>
     </div>
 
     <div v-if="searching" class="ph-card pad" style="margin-top: 14px">
@@ -65,7 +67,6 @@
           <div class="resource-main">
             <div class="resource-title" :title="item.title">{{ item.title }}</div>
             <div class="resource-tags">
-              <span class="res-tag source" :class="sourceClass(item)">{{ sourceLabel(item) }}</span>
               <span class="res-tag cloud">{{ item.cloudTypeLabel || item.cloudType || '其他' }}</span>
               <span v-if="item.resolution" class="res-tag">{{ item.resolution }}</span>
               <span v-if="item.sizeBytes" class="res-tag">{{ formatBytes(item.sizeBytes) }}</span>
@@ -73,21 +74,25 @@
               <span v-if="item.episodeRange" class="res-tag">{{ item.episodeRange }}</span>
               <span v-if="item.isSeasonPack" class="res-tag">整季</span>
               <span v-if="item.accessCode" class="res-tag">码 {{ item.accessCode }}</span>
-              <span class="res-tag" :class="validClass(item)">{{ validLabel(item) }}</span>
+              <span v-if="showValidity(item)" class="res-tag" :class="validClass(item)">{{ validLabel(item) }}</span>
             </div>
             <div v-if="item.publishedAt" class="resource-date ph-muted">发布于 {{ formatDateTime(item.publishedAt) }}</div>
           </div>
           <div class="resource-actions">
-            <el-button size="small" :loading="previewLoading[item.id]" @click="togglePreview(item)">
-              {{ expanded[item.id] ? '收起预览' : '预览' }}
+            <el-button size="small" @click="openShareLink(item)">
+              <el-icon><Link /></el-icon><span>跳转网盘</span>
             </el-button>
-            <el-button
-              v-if="!isInvalid(item)"
-              type="primary"
-              size="small"
-              :loading="transferring[item.id]"
-              @click="transferOne(item)"
-            >一键转存</el-button>
+            <template v-if="!isInvalid(item)">
+              <el-button size="small" :loading="previewLoading[item.id]" @click="togglePreview(item)">
+                {{ expanded[item.id] ? '收起预览' : '预览' }}
+              </el-button>
+              <el-button
+                type="primary"
+                size="small"
+                :loading="transferring[item.id]"
+                @click="openTransferDialog(item)"
+              >转存到网盘</el-button>
+            </template>
           </div>
 
           <div v-if="expanded[item.id]" class="preview-panel">
@@ -150,12 +155,43 @@
         <el-button type="primary" :loading="directTransferring" @click="doDirectTransfer">直接转存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 转存到网盘：选择账号弹窗（只列出与该资源同类型的网盘账号） -->
+    <el-dialog v-model="transferDialog" :title="`转存到${transferTargetLabel}`" width="min(520px, 94vw)" append-to-body>
+      <div class="transfer-hint ph-muted">
+        检测到该资源为 <b>{{ transferTargetLabel }}</b>，请选择要转存到的账号（仅列出同类型网盘）。
+      </div>
+      <div v-if="!transferTargetAccounts.length" class="transfer-empty">
+        <span>暂无可用的{{ transferTargetLabel }}账号</span>
+        <el-button link type="primary" size="small" @click="goAddTransferCloud">去添加网盘</el-button>
+      </div>
+      <el-radio-group v-else v-model="selectedTransferAccountId" class="transfer-account-list">
+        <el-radio
+          v-for="account in transferTargetAccounts"
+          :key="account.id"
+          :value="account.id"
+          class="transfer-account-item"
+        >
+          <span class="ta-name">{{ account.nickname || account.name }}</span>
+          <span v-if="account.isDefault" class="ta-default">默认</span>
+        </el-radio>
+      </el-radio-group>
+      <template #footer>
+        <el-button @click="transferDialog = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="transferring[transferTarget?.id]"
+          :disabled="!selectedTransferAccountId"
+          @click="confirmTransfer"
+        >确认转存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Film, Link, Search, Warning } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -164,13 +200,16 @@ import { api } from '../api/index.js';
 import { formatBytes, formatDateTime } from '../utils/format.js';
 
 const router = useRouter();
+const route = useRoute();
 
 const keyword = ref('');
+const keywordInput = ref(null);
 const searching = ref(false);
 const hasSearched = ref(false);
 const resources = ref([]);
 const channelErrors = ref([]);
 const activeCloud = ref('all');
+const onlyAvailable = ref(false);
 
 // 分享链接直接转存
 const directDialog = ref(false);
@@ -262,6 +301,18 @@ async function doDirectTransfer() {
 
 onMounted(loadCloudData);
 
+// 从任务日志快捷跳转过来：把失败时用的剧名/关键词填进搜索框，用户确认后直接搜
+watch(() => route.query.q, (value) => {
+  const keywordFromRoute = String(Array.isArray(value) ? value[0] : value ?? '').trim();
+  if (!keywordFromRoute) return;
+  keyword.value = keywordFromRoute;
+  // 关键词换了就别留着上一次的搜索结果，避免以为已经搜过新剧
+  hasSearched.value = false;
+  resources.value = [];
+  channelErrors.value = [];
+  nextTick(() => keywordInput.value?.focus?.());
+}, { immediate: true });
+
 const validity = reactive({});   // id -> { supported, valid, message }
 const previewFiles = reactive({});
 const previewLoading = reactive({});
@@ -271,60 +322,125 @@ const checking = ref(false);
 const checkProgress = ref(0);
 const checkTotal = ref(0);
 
-const CLOUD_TABS = [
-  { value: 'all', label: '全部' },
-  { value: 'quark', label: '夸克' },
-  { value: 'uc', label: 'UC' },
-  { value: '115', label: '115' },
-  { value: '123', label: '123' },
-  { value: 'aliyun', label: '阿里云盘' },
-  { value: 'other', label: '其它' },
-];
+// 转存到网盘：账号选择弹窗
+const transferDialog = ref(false);
+const transferTarget = ref(null);
+const selectedTransferAccountId = ref(null);
+
+/** tab 的网盘类型：来自后端 providers（PanHub 支持的网盘类型），后端新增类型会自动同步到这里 */
+const CLOUD_TAB_LABELS = {
+  quark: '夸克',
+  uc: 'UC',
+  '115': '115',
+  '123': '123',
+  guangya: '光鸭',
+  tianyi: '天翼',
+};
+
+function matchCloud(item, value) {
+  const type = String(item.cloudType || '').toLowerCase();
+  // panquark 是 PanSou 对夸克的另一种写法，统一归到 quark
+  return type === value || (value === 'quark' && type === 'panquark');
+}
+
+/** 归一化网盘类型：panquark 统一归到 quark，与后端 provider value 对齐 */
+function normalizeCloudType(type) {
+  const value = String(type || '').toLowerCase();
+  return value === 'panquark' ? 'quark' : value;
+}
+
+function cloudTypeLabel(type) {
+  const value = normalizeCloudType(type);
+  return CLOUD_TAB_LABELS[value]
+    || cloudProviders.value.find((p) => String(p.value).toLowerCase() === value)?.label
+    || value
+    || '该网盘';
+}
+
+/** 转存弹窗：只列出与该资源同一种网盘的账号；顺序沿用接口返回（is_default DESC, id ASC，首个即默认账号） */
+const transferTargetAccounts = computed(() => {
+  const type = normalizeCloudType(transferTarget.value?.cloudType);
+  if (!type) return [];
+  return cloudAccounts.value.filter((a) => normalizeCloudType(a.provider) === type);
+});
+const transferTargetLabel = computed(() => cloudTypeLabel(transferTarget.value?.cloudType));
+
+function openTransferDialog(item) {
+  if (!item?.id) {
+    ElMessage.warning('该结果未保存，无法转存');
+    return;
+  }
+  transferTarget.value = item;
+  // 系统默认选中：接口已按 is_default DESC, id ASC 排序，首个即后端默认规则会选中的账号
+  selectedTransferAccountId.value = transferTargetAccounts.value[0]?.id || null;
+  transferDialog.value = true;
+}
+
+function goAddTransferCloud() {
+  transferDialog.value = false;
+  router.push({ path: '/cloud', query: { add: normalizeCloudType(transferTarget.value?.cloudType) || '' } });
+}
+
+async function confirmTransfer() {
+  const item = transferTarget.value;
+  if (!item?.id || !selectedTransferAccountId.value) return;
+  transferring[item.id] = true;
+  try {
+    const result = await api.transfers.create({
+      items: [{ resourceId: item.id, cloudAccountId: selectedTransferAccountId.value }],
+    });
+    if (result.transfers?.length) {
+      ElMessage.success('已创建转存任务，可在任务中心查看进度');
+      transferDialog.value = false;
+    } else {
+      ElMessage.info(result.rejected?.[0]?.reason || '没有可转存的资源');
+    }
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    transferring[item.id] = false;
+  }
+}
+
+/** 勾选「只显示可用资源」后，仅保留有效性检测通过的资源（检测中的先隐藏） */
+function matchAvailable(item) {
+  return !onlyAvailable.value || validity[item.id]?.valid === true;
+}
 
 const filteredResources = computed(() => {
-  const list = resources.value;
+  const list = resources.value.filter(matchAvailable);
   if (activeCloud.value === 'all') return list;
-  if (activeCloud.value === 'other') {
-    const known = new Set(['quark', 'uc', '115', '123', 'aliyun', 'panquark']);
-    return list.filter((item) => !known.has(String(item.cloudType || '').toLowerCase()));
-  }
-  return list.filter((item) => {
-    const type = String(item.cloudType || '').toLowerCase();
-    return type === activeCloud.value || (activeCloud.value === 'quark' && type === 'panquark');
-  });
+  return list.filter((item) => matchCloud(item, activeCloud.value));
 });
 
-const cloudTabs = computed(() => CLOUD_TABS.map((tab) => ({
-  ...tab,
-  count: tab.value === 'all' ? resources.value.length : filteredByCloud(tab.value).length,
-})));
-
-function filteredByCloud(value) {
-  if (value === 'other') {
-    const known = new Set(['quark', 'uc', '115', '123', 'aliyun', 'panquark']);
-    return resources.value.filter((item) => !known.has(String(item.cloudType || '').toLowerCase()));
+const cloudTabs = computed(() => {
+  const tabs = [{ value: 'all', label: '全部', count: resources.value.filter(matchAvailable).length }];
+  for (const provider of cloudProviders.value) {
+    const value = String(provider.value || '').toLowerCase();
+    if (!value) continue;
+    tabs.push({
+      value,
+      label: CLOUD_TAB_LABELS[value] || provider.label || value,
+      count: resources.value.filter((item) => matchAvailable(item) && matchCloud(item, value)).length,
+    });
   }
-  return resources.value.filter((item) => {
-    const type = String(item.cloudType || '').toLowerCase();
-    return type === value || (value === 'quark' && type === 'panquark');
-  });
-}
-
-function sourceLabel(item) {
-  const channel = String(item.searchChannel || item.source || '').toLowerCase();
-  if (channel === 'pianku') return '片库';
-  if (channel === 'seedhub') return 'SeedHub';
-  return 'PanSou';
-}
-function sourceClass(item) {
-  const channel = String(item.searchChannel || item.source || '').toLowerCase();
-  if (channel === 'pianku') return 'pianku';
-  if (channel === 'seedhub') return 'seedhub';
-  return 'pansou';
-}
+  return tabs;
+});
 
 function isInvalid(item) {
   return validity[item.id]?.valid === false;
+}
+/** 跳转打开网盘分享链接（新标签页） */
+function openShareLink(item) {
+  if (!item.shareUrl) {
+    ElMessage.warning('该资源没有分享链接');
+    return;
+  }
+  window.open(item.shareUrl, '_blank', 'noopener,noreferrer');
+}
+/** 不支持有效性检测的网盘（如非夸克）不再显示「未检测」标签 */
+function showValidity(item) {
+  return validity[item.id]?.supported !== false;
 }
 function validClass(item) {
   const v = validity[item.id];
@@ -412,27 +528,6 @@ async function togglePreview(item) {
   }
 }
 
-async function transferOne(item) {
-  if (!item.id) {
-    ElMessage.warning('该结果未保存，无法转存');
-    return;
-  }
-  transferring[item.id] = true;
-  try {
-    const result = await api.transfers.create({
-      items: [{ resourceId: item.id }],
-    });
-    if (result.transfers?.length) {
-      ElMessage.success('已创建转存任务，可在任务中心查看进度');
-    } else {
-      ElMessage.info(result.rejected?.[0]?.reason || '没有可转存的资源');
-    }
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    transferring[item.id] = false;
-  }
-}
 </script>
 
 <style scoped>
@@ -448,7 +543,18 @@ async function transferOne(item) {
 .direct-warn { color: var(--ph-warn); }
 .direct-ok { color: var(--ph-success, #16a34a); }
 
-.cloud-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.transfer-hint { font-size: 14.5px; margin-bottom: 12px; }
+.transfer-empty { display: flex; align-items: center; gap: 6px; font-size: 14.5px; color: var(--ph-text-3); padding: 8px 0; }
+.transfer-account-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.transfer-account-item {
+  display: flex; align-items: center; gap: 8px;
+  border: 1px solid var(--ph-border); border-radius: 7px; padding: 8px 12px; margin: 0;
+}
+.transfer-account-item.is-checked { border-color: var(--ph-accent); background: var(--ph-panel-2); }
+.ta-name { font-size: 15px; }
+.ta-default { font-size: 12px; padding: 1px 6px; border-radius: 4px; background: var(--ph-accent); color: #fff; }
+
+.cloud-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; }
 .cloud-tab {
   border: 1px solid var(--ph-border); background: transparent; color: var(--ph-text-2);
   font-size: 14.5px; padding: 6px 14px; border-radius: 16px; cursor: pointer;
@@ -456,6 +562,7 @@ async function transferOne(item) {
 .cloud-tab:hover { border-color: var(--ph-accent); }
 .cloud-tab.is-active { background: var(--ph-accent); color: #fff; border-color: var(--ph-accent); }
 .tab-count { margin-left: 4px; opacity: 0.8; font-size: 13px; }
+.only-available-check { margin-left: auto; white-space: nowrap; font-size: 14.5px; }
 
 .result-meta { font-size: 14.5px; margin: 10px 2px; }
 .error-block { display: flex; gap: 8px; align-items: flex-start; color: var(--ph-warn); font-size: 14.5px; margin-bottom: 10px; }
@@ -465,9 +572,6 @@ async function transferOne(item) {
 .resource-title { font-size: 15.5px; font-weight: 600; line-height: 1.4; word-break: break-word; }
 .resource-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 .res-tag { font-size: 13px; padding: 1px 7px; border-radius: 4px; background: var(--ph-panel-3); color: var(--ph-text-2); }
-.res-tag.source.pansou { background: #2d6cdf; color: #fff; }
-.res-tag.source.pianku { background: #8b5cf6; color: #fff; }
-.res-tag.source.seedhub { background: #0d9488; color: #fff; }
 .res-tag.valid { background: #16a34a; color: #fff; }
 .res-tag.invalid { background: #dc2626; color: #fff; }
 .res-tag.checking, .res-tag.unknown { background: var(--ph-panel-3); color: var(--ph-text-3); }

@@ -69,13 +69,18 @@ router.get('/preview', async (req, res) => {
   ok(res, await previewSupplement(req.query.mediaItemId));
 });
 
-/** 手动触发一次全量规则检查（只入队，不直接联网）。 */
+/** 手动触发检查：可传 mediaItemIds 只检查勾选的连载剧集；不传则检查所有到期规则（只入队，不直接联网）。 */
 router.post('/check', (req, res) => {
+  const body = req.body || {};
+  const mediaItemIds = Array.isArray(body.mediaItemIds)
+    ? body.mediaItemIds.map(Number).filter(Boolean)
+    : null;
   const { task, deduplicated } = taskQueue.enqueue({
     type: 'follow.check',
-    payload: {},
+    payload: mediaItemIds ? { mediaItemIds } : {},
     priority: 6,
-    dedupeKey: 'follow.check',
+    // 指定剧集的手动检查不去重，保证每次点击都立即执行；全量检查保持原去重。
+    dedupeKey: mediaItemIds ? null : 'follow.check',
     maxAttempts: 2,
   });
   ok(res, { task, deduplicated }, 202);

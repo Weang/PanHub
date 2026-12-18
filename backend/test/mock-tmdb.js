@@ -60,6 +60,9 @@ const MOVIES = {
     production_countries: [{ iso_3166_1: 'US', name: '美国' }],
     production_companies: [{ id: 999, name: '传奇影业' }],
     credits: { cast: [{ id: 777, name: 'Timothée Chalamet' }] },
+    // TMDB /recommendations 原始返回（故意打乱热度顺序，验证按 TMDB 顺序优先展示）
+    recommendations: [2222222, 1111111],
+    similar: [3333333],
   },
   // 同国家（US）+ 同类型（878），但公司/演员不同 → 命中「推荐」层，不该进类似顶层
   1111111: {

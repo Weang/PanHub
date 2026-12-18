@@ -206,7 +206,7 @@ function changePage(next) {
 .fb-row.dir .fb-icon { color: var(--ph-accent); }
 .fb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-size { width: 90px; text-align: right; color: var(--ph-text-3); }
-.fb-time { width: 130px; text-align: right; color: var(--ph-text-3); font-size: 14.5px; }
+.fb-time { width: 140px; flex-shrink: 0; white-space: nowrap; text-align: right; color: var(--ph-text-3); font-size: 14.5px; }
 .fb-arrow { color: var(--ph-text-3); }
 .fb-pager {
   display: flex;

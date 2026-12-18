@@ -64,14 +64,18 @@ export function episodeCode(seasonNumber, episodeNumber) {
   return `S${s}E${e}`;
 }
 
-/** 日志文本转义 + URL 转超链（用于 v-html 渲染任务日志） */
+/** 日志文本转义 + URL/站内快捷入口转超链（用于 v-html 渲染任务日志） */
 export function linkifyLog(text) {
   const escapeHtml = (s) => String(s ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const urlRe = /(https?:\/\/[^\s，。；）)"'<>]+)/g;
-  return escapeHtml(text).replace(urlRe, (url) => {
-    // 链接里的 & 已被转义成 &amp;，作为 href 可直接用
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="log-link">${url}</a>`;
-  });
+  // 后端失败日志会写入 [去搜索资源](/resource-search?q=...)；只放行这一条站内路径，避免任意链接注入
+  const resourceSearchRe = /\[([^\]\n]+)\]\((\/resource-search\?q=[^\s)]+)\)/g;
+  return escapeHtml(text)
+    .replace(resourceSearchRe, (_, label, href) => `<a href="${href}" class="log-link">${label}</a>`)
+    .replace(urlRe, (url) => {
+      // 链接里的 & 已被转义成 &amp;，作为 href 可直接用
+      return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="log-link">${url}</a>`;
+    });
 }

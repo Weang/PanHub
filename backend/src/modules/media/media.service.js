@@ -38,6 +38,7 @@ function mediaDto(row) {
     tmdbCollectionId: row.tmdb_collection_id || null,
     rating: row.rating,
     genres: row.genres || [],
+    overview: row.overview || null,
     runtimeMinutes: row.runtime_minutes,
     seasonCount: row.season_count,
     episodeCount: row.episode_count,

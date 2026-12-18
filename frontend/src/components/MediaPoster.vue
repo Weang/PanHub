@@ -8,6 +8,13 @@
       <span v-if="item.type === 'series' && item.missingEpisodeCount" class="poster-badge missing">
         缺 {{ item.missingEpisodeCount }} 集
       </span>
+      <!-- hover 浮层：类型 + 简介（与在线影视 FeedPoster 一致） -->
+      <div v-if="hoverInfo" class="poster-hover">
+        <div v-if="item.genres?.length" class="poster-hover-genres">
+          <span v-for="g in item.genres" :key="g" class="poster-hover-genre">{{ g }}</span>
+        </div>
+        <div class="poster-hover-overview">{{ item.overview || '暂无简介' }}</div>
+      </div>
       <div class="poster-caption">
         <div class="poster-title" :title="item.title">{{ item.title }}</div>
         <div class="poster-sub">
@@ -41,6 +48,9 @@ const initials = computed(() => {
   const title = String(props.item.title || '?');
   return title.replace(/\s+/g, '').slice(0, 4);
 });
+
+// 有简介或类型才显示 hover 浮层，避免无内容的空白遮罩
+const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.item.genres?.length));
 </script>
 
 <style scoped>
@@ -110,13 +120,49 @@ const initials = computed(() => {
   bottom: 58px;
   background: rgba(190, 42, 42, 0.9);
 }
+/* hover 浮层：类型 + 简介 */
+.poster-hover {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 10px;
+  color: #fff;
+  background: linear-gradient(180deg, rgba(8, 11, 18, 0.35) 0%, rgba(8, 11, 18, 0.94) 100%);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  pointer-events: none;
+}
+.poster-card:hover .poster-hover { opacity: 1; }
+.poster-hover-genres { display: flex; flex-wrap: wrap; gap: 5px; }
+.poster-hover-genre {
+  font-size: 12.5px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--ph-accent, #5b8def);
+  color: #fff;
+}
+.poster-hover-overview {
+  font-size: 13.5px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .poster-caption {
   position: absolute;
   inset: auto 0 0 0;
   padding: 34px 10px 10px;
   background: linear-gradient(180deg, transparent, rgba(6, 9, 14, 0.86));
   color: #fff;
+  transition: opacity 0.2s ease;
 }
+.poster-card:hover .poster-caption { opacity: 0; }
 .poster-title {
   font-size: 15px;
   font-weight: 600;

@@ -14,6 +14,7 @@ export const api = {
     test: (id) => http.post(`/libraries/${id}/test`),
     testConfig: (payload) => http.post('/libraries/test-config', payload),
     sync: (id, payload = {}) => http.post(`/libraries/${id}/sync`, payload),
+    scan: (id, libraryExternalId) => http.post(`/libraries/${id}/scan`, { libraryExternalId }),
     libraries: (id) => http.get(`/libraries/${id}/libraries`),
   },
 
@@ -153,7 +154,7 @@ export const api = {
     runRule: (id, payload = {}) => http.post(`/follow/rules/${id}/run`, payload),
     runs: (params) => http.get('/follow/runs', { params }),
     preview: (mediaItemId) => http.get('/follow/preview', { params: { mediaItemId } }),
-    check: () => http.post('/follow/check', {}),
+    check: (mediaItemIds = null) => http.post('/follow/check', mediaItemIds ? { mediaItemIds } : {}),
     supplement: (payload) => http.post('/follow/supplement', payload),
     supplementOneshot: (payload) => http.post('/follow/supplement-oneshot', payload),
   },

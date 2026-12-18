@@ -372,7 +372,7 @@ function parseGenres(row) {
 }
 
 const LIST_COLUMNS = `mi.id, mi.type, mi.title, mi.original_title, mi.year, mi.poster_url, mi.tmdb_id,
-    mi.imdb_id, mi.tmdb_collection_id, mi.rating, mi.genres, mi.season_count, mi.episode_count, mi.runtime_minutes, mi.created_at, mi.updated_at,
+    mi.imdb_id, mi.tmdb_collection_id, mi.rating, mi.genres, mi.overview, mi.season_count, mi.episode_count, mi.runtime_minutes, mi.created_at, mi.updated_at,
     mi.metadata_state, mi.tmdb_status, mi.in_production, mi.total_seasons, mi.last_air_date,
     mi.aired_episode_count, mi.available_aired_episode_count, mi.missing_episode_count, mi.completeness,
     (SELECT MAX(COALESCE(mf.added_at, mf.created_at)) FROM media_file mf WHERE mf.media_item_id = mi.id) AS last_added_at,

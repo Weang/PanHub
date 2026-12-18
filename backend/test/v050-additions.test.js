@@ -350,3 +350,60 @@ test('编辑账号：用 accountId 浏览/新建目录，走该账号自己的�
   });
   assert.equal(missing.status, 404);
 });
+
+test('刷新账号不会清空已保存的电影/剧集转存路径', async () => {
+  // 回归：refreshCloudAccount 只传 accountId，syncQuarkAccount 若默认把路径当 null 覆盖，
+  // 会把用户设置的路径清空，表现为「设置后刷新又变回默认」。
+  const saved = await h.api('/api/cloud/accounts/sync', {
+    method: 'POST',
+    body: { provider: 'quark', credential: 'temp-only-cookie' },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const accountId = saved.body.data.account.id;
+
+  const updated = await h.api(`/api/cloud/accounts/${accountId}`, {
+    method: 'PUT',
+    body: { moviePath: '/MyMovies', tvPath: '/MyTV' },
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  assert.equal(updated.body.data.moviePath, '/MyMovies');
+  assert.equal(updated.body.data.tvPath, '/MyTV');
+
+  const refreshed = await h.api(`/api/cloud/accounts/${accountId}/refresh`, { method: 'POST', body: {} });
+  assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+  assert.equal(refreshed.body.data.account.moviePath, '/MyMovies', '刷新后电影路径应保留');
+  assert.equal(refreshed.body.data.account.tvPath, '/MyTV', '刷新后剧集路径应保留');
+});
+
+test('补缺/追更取账号级转存路径：剧集用 tvPath、电影用 moviePath，未配置返回 null', async () => {
+  // 回归：补缺链路原来把目标路径写死成全局 quark.targetPath（/PanHub），
+  // 忽略账号上设置的电影/剧集路径。accountMediaPath 供补缺/追更按媒体类型取账号级路径。
+  const { accountMediaPath } = await import('../src/modules/cloud/cloud.service.js');
+
+  // 直接建账号，避开 mock 网络；该 provider 下第一个账号自动成为默认
+  const account = cloudRepo.createAccount({
+    provider: 'quark',
+    name: 'path-test',
+    status: 'online',
+    isDefault: true,
+  });
+  const accountId = account.id;
+  assert.ok(accountId);
+
+  // 未配置前：账号级路径为 null（调用方据此回退到全局/历史）
+  assert.equal(accountMediaPath('series', accountId), null);
+  assert.equal(accountMediaPath('movie', accountId), null);
+
+  cloudRepo.updateAccount(accountId, { moviePath: '/影音库/电影', tvPath: '/影音库/剧集' });
+  cloudRepo.setDefaultAccount(accountId);
+
+  assert.equal(accountMediaPath('series', accountId), '/影音库/剧集');
+  assert.equal(accountMediaPath('tv', accountId), '/影音库/剧集');
+  assert.equal(accountMediaPath('movie', accountId), '/影音库/电影');
+
+  // 不传 accountId 时取默认账号（上面建的是该 provider 唯一账号，即默认）
+  assert.equal(accountMediaPath('series'), '/影音库/剧集');
+
+  // 不存在的账号：返回 null，不抛错
+  assert.equal(accountMediaPath('series', 999999), null);
+});

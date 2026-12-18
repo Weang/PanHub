@@ -647,7 +647,12 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
   const theatrical = pickRelease(detail.release_dates, [2, 3]);
 
   const related = await popularRelated(adapter, detail, isTv);
-  const recommended = related.recommended;
+  // 推荐优先采用 TMDB /recommendations 的返回结果（保留 TMDB 原顺序），TMDB 无结果时才回退到相关热门
+  const tmdbRecommended = (detail.recommendations?.results || [])
+    .map((raw) => tmdbItem(adapter, raw, isTv ? 'tv' : 'movie'))
+    .filter((item) => item.tmdbId && item.title && item.tmdbId !== String(detail.id))
+    .slice(0, 12);
+  const recommended = tmdbRecommended.length ? tmdbRecommended : related.recommended;
   const recommendedIds = new Set(recommended.map((item) => item.tmdbId));
   const similar = related.similar.filter((item) => !recommendedIds.has(item.tmdbId)).slice(0, 12);
 

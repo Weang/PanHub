@@ -42,6 +42,7 @@ const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.i
 .feed-poster { width: 100%; }
 .feed-cover {
   position: relative;
+  cursor: pointer;
   aspect-ratio: 2 / 3;
   border-radius: 8px;
   overflow: hidden;

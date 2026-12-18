@@ -52,6 +52,27 @@ export function findTransferByDedupe(dedupeKey) {
 }
 
 /**
+ * 取某个影视条目最近一次成功转存所用的网盘账号与目标目录。
+ * 用于追更补集时把新集数放到与既有集数相同的网盘账号 + 目录。
+ * 只认 completed（成功）且确实写完文件的记录；账号为空（历史默认账号）时不臆造。
+ */
+export function findLastTransferLocation(mediaItemId) {
+  if (!mediaItemId) return null;
+  const row = getDb()
+    .prepare(
+      `SELECT t.cloud_account_id, t.target_path,
+              (SELECT id FROM cloud_account WHERE id = t.cloud_account_id) AS valid_account_id
+       FROM transfer t
+       WHERE t.media_item_id = ? AND t.status = 'completed' AND t.target_path IS NOT NULL
+       ORDER BY t.id DESC LIMIT 1`,
+    )
+    .get(Number(mediaItemId));
+  if (!row) return null;
+  // 账号已被删除时不复用账号（回退默认），但目录路径本身仍可复用
+  return { cloudAccountId: row.valid_account_id || null, targetPath: row.target_path || null };
+}
+
+/**
  * 把一条终态失败的转存记录重置为 pending，供重新转存复用。
  * 仅用于 completed+error / failed 这类失败记录；真正成功的 completed 不会被重置。
  */
@@ -64,6 +85,11 @@ export function resetTransferForRetry(id) {
   return db
     .prepare("UPDATE transfer SET status = 'pending', error = NULL, task_id = NULL, file_count = NULL, total_bytes = NULL, started_at = NULL, finished_at = NULL, saved_names = NULL, staging_path = ?, updated_at = ? WHERE id = ?")
     .run(stagingPath, now(), numericId).changes;
+}
+
+/** 清空某条转存的文件记录（识别失败、缓存已删除时调用） */
+export function clearTransferFiles(id) {
+  return getDb().prepare('DELETE FROM transfer_file WHERE transfer_id = ?').run(Number(id)).changes;
 }
 
 export function updateTransfer(id, patch = {}) {

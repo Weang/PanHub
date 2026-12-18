@@ -221,8 +221,8 @@
                 {{ movieCollection.name }} <el-icon><ArrowRight /></el-icon>
               </button>
             </div>
-            <div class="collection-rail" @click="openCollectionDetail">
-              <div v-for="member in collectionItems" :key="member.tmdbMovieId" class="collection-poster">
+            <div class="collection-rail">
+              <div v-for="member in collectionItems" :key="member.tmdbMovieId" class="collection-poster" @click="openCollectionItem(member)">
                 <div class="collection-poster-frame">
                   <div class="collection-poster-fallback">{{ (member.title || '?').slice(0, 2) }}</div>
                   <img v-if="member.posterUrl" :src="member.posterUrl" :alt="member.title" loading="lazy"
@@ -536,6 +536,7 @@ import TaskLogPanel from '../components/TaskLogPanel.vue';
 import { api } from '../api/index.js';
 import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog } from '../utils/format.js';
 import { prefsFromSettings, prefsToValues, getLastAccountId, rememberAccount } from '../utils/preference.js';
+import { openInNewTab } from '../utils/discoverOpen.js';
 import { onServerEvent } from '../stores/app.js';
 
 const route = useRoute();
@@ -929,7 +930,7 @@ async function confirmSupplement() {
   }
 }
 function openTmdb(item) {
-  router.push(`/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
+  openInNewTab(router, `/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
 }
 
 /* ---------------- 添加入库（合并自原 DiscoverView） ---------------- */
@@ -1077,7 +1078,18 @@ function openCollectionDetail() {
     ElMessage.warning('该合集尚未同步，请先在电影合集页刷新');
     return;
   }
-  router.push({ name: 'collection-detail', params: { id: collection.id } });
+  openInNewTab(router, { name: 'collection-detail', params: { id: collection.id } });
+}
+
+/** 合集成员海报：跳到该电影详情；已入库走本地详情，未入库走 TMDB 详情 */
+function openCollectionItem(member) {
+  if (member.mediaItemId) {
+    openInNewTab(router, `/media/${member.mediaItemId}`);
+    return;
+  }
+  if (member.tmdbMovieId) {
+    openInNewTab(router, `/media/tmdb/movie/${member.tmdbMovieId}`);
+  }
 }
 
 /** 执行日志时间按本地时区显示 HH:mm:ss（后端存 UTC，直接 slice 会差 8 小时） */
@@ -1529,11 +1541,12 @@ onBeforeUnmount(() => {
 .collection-enter:hover { color: var(--ph-accent); }
 .collection-rail {
   display: flex; gap: 9px; overflow-x: auto; padding: 2px 2px 10px;
-  scroll-snap-type: x proximity; cursor: pointer;
+  scroll-snap-type: x proximity;
 }
 .collection-rail::-webkit-scrollbar { height: 6px; }
 .collection-rail::-webkit-scrollbar-thumb { background: var(--ph-border-strong, var(--ph-border)); border-radius: 3px; }
-.collection-poster { flex: 0 0 92px; scroll-snap-align: start; }
+/* 固定宽度并归零 min-width，避免长标题把个别海报撑大导致大小不一 */
+.collection-poster { flex: 0 0 153px; min-width: 0; scroll-snap-align: start; cursor: pointer; }
 .collection-poster-frame {
   position: relative; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden;
   background: linear-gradient(135deg, var(--ph-panel-3), var(--ph-panel-2));
@@ -1658,7 +1671,7 @@ onBeforeUnmount(() => {
 }
 .mini-poster {
   flex: 0 0 auto;
-  width: 144px;
+  width: 153px;
   cursor: pointer;
 }
 .mini-poster-frame {

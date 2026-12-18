@@ -108,6 +108,7 @@ import EmptyState from '../components/EmptyState.vue';
 import CollectionsView from './CollectionsView.vue';
 import { api } from '../api/index.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
+import { openInNewTab } from '../utils/discoverOpen.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -291,7 +292,7 @@ function clearLibrary() {
 }
 
 function openDetail(item) {
-  router.push(`/media/${item.id}`);
+  openInNewTab(router, `/media/${item.id}`);
 }
 
 watch(

@@ -75,7 +75,7 @@
         v-for="item in items"
         :key="item.id"
         class="collection-card"
-        @click="$router.push(`/collections/${item.id}`)"
+        @click="openCollectionDetail(item.id)"
       >
         <div class="collection-cover">
           <img v-if="item.posterUrl" :src="item.posterUrl" :alt="item.name" loading="lazy" @error="$event.target.style.display = 'none'" />
@@ -113,6 +113,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
   CircleCheck, Download, Film, Grid, InfoFilled, MagicStick, Refresh, Search, WarningFilled,
@@ -122,6 +123,7 @@ import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
+import { openInNewTab } from '../utils/discoverOpen.js';
 
 const props = defineProps({
   /** 作为影视库 tab 内嵌时隐藏页面标题，搜索由上层筛选条提供 */
@@ -129,6 +131,12 @@ const props = defineProps({
   /** 上层影视库筛选条传入的关键词（内嵌时生效） */
   q: { type: String, default: '' },
 });
+
+const router = useRouter();
+
+function openCollectionDetail(id) {
+  if (id) openInNewTab(router, `/collections/${id}`);
+}
 
 const loading = ref(true);
 const loadingMore = ref(false);

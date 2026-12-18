@@ -2,11 +2,7 @@
   <div>
     <PageHeader title="自动追更" description="为连载中的剧集开启追更：定时检查已播出的缺失集，搜索并转存合适资源，再重新同步媒体库确认入库。">
       <template #actions>
-        <span class="ph-muted" style="font-size: 14.5px; display:inline-flex; align-items:center; gap:6px">
-          自动追更
-          <el-switch v-model="globalEnabled" :loading="savingPrefs" @change="toggleGlobal" />
-        </span>
-        <el-button :loading="checking" @click="checkNow">
+        <el-button :loading="checking" @click="openCheck">
           <el-icon><Timer /></el-icon><span>立即检查</span>
         </el-button>
         <el-button type="primary" @click="openCreate">
@@ -84,6 +80,34 @@
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveRule">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="checkVisible" title="立即检查" width="min(520px, 94vw)">
+      <div class="ph-muted" style="font-size: 14.5px; margin-bottom: 10px">
+        选择要检查的连载剧集，系统将搜索缺失集并补集。默认全选。
+      </div>
+      <div class="check-select-head">
+        <el-checkbox
+          :model-value="checkSelected.length === ongoingSeries.length && ongoingSeries.length > 0"
+          :indeterminate="checkSelected.length > 0 && checkSelected.length < ongoingSeries.length"
+          @change="toggleAllCheck"
+        >全选</el-checkbox>
+        <span class="ph-muted" style="font-size: 14px">已选 {{ checkSelected.length }} / {{ ongoingSeries.length }}</span>
+      </div>
+      <div class="check-list">
+        <el-checkbox-group v-model="checkSelected" class="check-group">
+          <el-checkbox v-for="item in ongoingSeries" :key="item.id" :value="item.id" class="check-item">
+            <span class="check-title">{{ item.title }}<span v-if="item.year" class="check-year"> ({{ item.year }})</span></span>
+          </el-checkbox>
+        </el-checkbox-group>
+        <div v-if="!ongoingSeries.length" class="ph-muted" style="font-size: 14.5px; padding: 12px 0">没有连载中的剧集</div>
+      </div>
+      <template #footer>
+        <el-button @click="checkVisible = false">取消</el-button>
+        <el-button type="primary" :loading="checking" :disabled="!checkSelected.length" @click="confirmCheck">
+          开始检查（{{ checkSelected.length }}）
+        </el-button>
       </template>
     </el-dialog>
 
@@ -169,6 +193,7 @@ import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { fromNow } from '../utils/format.js';
 import { prefsFromSettings, prefsToValues } from '../utils/preference.js';
+import { openInNewTab } from '../utils/discoverOpen.js';
 
 const router = useRouter();
 const loading = ref(true);
@@ -177,8 +202,9 @@ const saving = ref(false);
 const runningId = ref(null);
 const rules = ref([]);
 const seriesOptions = ref([]);
-const globalEnabled = ref(false);
-const savingPrefs = ref(false);
+
+const checkVisible = ref(false);
+const checkSelected = ref([]);
 
 const dialogVisible = ref(false);
 const editing = ref(null);
@@ -234,7 +260,7 @@ function posterOf(rule) {
   };
 }
 function openLocal(rule) {
-  router.push(`/media/${rule.mediaItemId}`);
+  openInNewTab(router, `/media/${rule.mediaItemId}`);
 }
 
 /** 连载中判定：与详情页 isOngoing 口径一致（TMDB status / inProduction / 下一集日期） */
@@ -244,21 +270,20 @@ function isOngoing(item) {
   return Boolean(item?.inProduction || item?.nextEpisodeAirDate);
 }
 
+/** 立即检查弹窗可勾选的剧集：媒体库里所有连载中的剧集（不含已完结） */
+const ongoingSeries = computed(() => seriesOptions.value.filter((item) => isOngoing(item)));
+
 async function load() {
   loading.value = true;
   try {
-    const [ruleData, allSettings, media] = await Promise.all([
+    const [ruleData, media] = await Promise.all([
       api.follow.rules({ pageSize: 100 }),
-      api.settings.list(),
       api.media.list({ type: 'series', pageSize: 200, sort: 'title' }),
     ]);
     rules.value = ruleData.items;
     // 新建追更只列连载中的剧集；已在追更的剧集始终保留（避免编辑时下拉丢当前值）
     const trackedIds = new Set(ruleData.items.map((rule) => rule.mediaItemId));
     seriesOptions.value = media.items.filter((item) => isOngoing(item) || trackedIds.has(item.id));
-    for (const item of allSettings) {
-      if (item.key === 'follow.enabled') globalEnabled.value = Boolean(item.value);
-    }
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
@@ -266,24 +291,22 @@ async function load() {
   }
 }
 
-async function toggleGlobal(value) {
-  savingPrefs.value = true;
-  try {
-    await api.settings.update({ 'follow.enabled': Boolean(value) });
-    ElMessage.success(value ? '已开启自动追更' : '已关闭自动追更');
-  } catch (error) {
-    globalEnabled.value = !value;
-    ElMessage.error(error.message);
-  } finally {
-    savingPrefs.value = false;
-  }
+function openCheck() {
+  checkSelected.value = ongoingSeries.value.map((item) => item.id);
+  checkVisible.value = true;
 }
 
-async function checkNow() {
+function toggleAllCheck(checked) {
+  checkSelected.value = checked ? ongoingSeries.value.map((item) => item.id) : [];
+}
+
+async function confirmCheck() {
+  if (!checkSelected.value.length) return;
   checking.value = true;
   try {
-    const result = await api.follow.check();
-    ElMessage.success(result.deduplicated ? '已有检查任务在执行' : '检查任务已入队，可在任务中心查看');
+    await api.follow.check(checkSelected.value.slice());
+    ElMessage.success(`已为 ${checkSelected.value.length} 部剧集入队检查，可在任务中心查看`);
+    checkVisible.value = false;
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
@@ -574,5 +597,33 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 5px 8px;
   font-size: 14px;
+}
+.check-select-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ph-border);
+}
+.check-list {
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.check-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.check-item {
+  width: 100%;
+  margin: 0;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--ph-border);
+}
+.check-title {
+  font-size: 14.5px;
+}
+.check-year {
+  color: var(--ph-text-3);
 }
 </style>

@@ -39,11 +39,11 @@
     </div>
 
     <div class="ph-card" style="margin-top: 14px">
-      <el-table v-loading="loading" :data="tasks" size="small" @row-click="openDetail">
+      <el-table class="task-table" v-loading="loading" :data="tasks" size="small" @row-click="openDetail">
         <el-table-column label="任务" min-width="200">
           <template #default="{ row }">
-            <div style="font-weight: 600">{{ row.typeLabel }}<template v-if="row.title"> · {{ row.title }}</template></div>
-            <div class="ph-muted" style="font-size: 14.5px">{{ row.currentStep || '—' }}</div>
+            <div class="task-name">{{ row.typeLabel }}<template v-if="row.title"> · {{ row.title }}</template></div>
+            <div class="task-step">{{ row.currentStep || '—' }}</div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -354,6 +354,34 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.task-table :deep(.el-table__body td.el-table__cell) {
+  padding: 13px 0;
+  vertical-align: top;
+}
+.task-table :deep(.el-table__body td.el-table__cell .cell) {
+  line-height: 1.5;
+}
+/* 首列与顶部筛选标签「全部」按钮左边缘对齐（卡片 pad 20 + tabs pad 3 + 边框 1 = 24，减去原 8px 内边距 → 23px） */
+.task-table :deep(.el-table__header th.el-table__cell:first-child .cell),
+.task-table :deep(.el-table__body td.el-table__cell:first-child .cell) {
+  padding-left: 23px;
+}
+.task-table :deep(.el-table__body td.el-table__cell:not(:first-child) .cell) {
+  padding-top: 1px;
+}
+.task-table :deep(.el-table__header th.el-table__cell) {
+  padding: 11px 0;
+}
+.task-name {
+  font-weight: 600;
+  line-height: 1.5;
+}
+.task-step {
+  font-size: 14.5px;
+  color: var(--ph-text-3);
+  line-height: 1.5;
+  margin-top: 2px;
+}
 .filter-row {
   display: flex;
   align-items: center;
