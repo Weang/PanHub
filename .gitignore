@@ -11,4 +11,6 @@ frontend/dist/
 coverage/
 .tmp/
 .workbuddy/
-.github/
+.github/*
+!.github/workflows/
+desktop/release-bundle/

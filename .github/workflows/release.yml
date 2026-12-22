@@ -1,0 +1,85 @@
+name: Build and Release PanHub Installers
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  installer:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, platform: mac, arch: arm64, label: 'macOS arm64 (dmg)' }
+          - { os: macos-15-intel, platform: mac, arch: x64, label: 'macOS x64 (dmg)' }
+          - { os: windows-latest, platform: win, arch: x64, label: 'Windows x64 (nsis)' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install backend and frontend dependencies
+        run: |
+          npm ci --prefix backend --omit=dev --no-audit --no-fund
+          npm ci --prefix frontend --no-audit --no-fund
+          npm run build
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Bundle app and Node runtime
+        shell: bash
+        run: |
+          node -e '
+          const fs = require("node:fs");
+          const cp = (s, d) => fs.cpSync(s, d, { recursive: true });
+          fs.rmSync("desktop/release-bundle", { recursive: true, force: true });
+          fs.mkdirSync("desktop/release-bundle/app/backend", { recursive: true });
+          cp("backend/src", "desktop/release-bundle/app/backend/src");
+          cp("backend/package.json", "desktop/release-bundle/app/backend/package.json");
+          cp("backend/node_modules", "desktop/release-bundle/app/backend/node_modules");
+          cp("frontend/dist", "desktop/release-bundle/app/frontend/dist");
+          fs.mkdirSync("desktop/release-bundle/node", { recursive: true });
+          cp(process.execPath, "desktop/release-bundle/node/" + (process.platform === "win32" ? "node.exe" : "node"));
+          '
+
+      - name: Build unsigned installer
+        working-directory: desktop
+        run: npx electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: panhub-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: PanHub ${{ github.ref_name }}
+          generate_release_notes: true
+          files: artifacts/*

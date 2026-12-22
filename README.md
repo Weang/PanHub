@@ -1,6 +1,6 @@
 # PanHub
 
-NAS 媒体库智能管理系统。一个 Docker 容器、一个 Web 后台，统一管理多台 Emby / Jellyfin / 飞牛影视，把电影、电视剧、季、集与「每台服务器上的实际入库情况」收进同一个数据库；再从 TMDB 补全元数据、检测缺失剧集，串起「搜索 → 转存 → 整理入库 → 自动追更」的完整链路。当前版本 0.5.0，定位为内网单用户自用工具。
+NAS 媒体库智能管理系统。一个 Docker 容器、一个 Web 后台，统一管理多台 Emby / Jellyfin / 飞牛影视，把电影、电视剧、季、集与「每台服务器上的实际入库情况」收进同一个数据库；再从 TMDB 补全元数据、检测缺失剧集，串起「搜索 → 转存 → 整理入库 → 自动追更」的完整链路。当前版本 1.0.0，定位为内网单用户自用工具。
 
 ---
 
@@ -28,6 +28,12 @@ docker compose up -d --build
 浏览器打开 `http://NAS_IP:18080`（容器 3000 → 宿主 18080，数据在 `./data` / 容器 `/app/data`）。
 
 飞牛 OS 也可以：Docker → Compose → 新建项目 → 粘贴 `docker-compose.yml` → 端口 `18080`、目录映射 `./data`。
+
+### 桌面安装包（macOS / Windows）
+
+GitHub Release 提供 macOS `.dmg`（arm64 / x64）与 Windows `.exe`（NSIS，x64）安装包，内置 Node 运行时与后端，数据存在系统用户目录（macOS `~/Library/Application Support/PanHub/data`、Windows `%APPDATA%\PanHub\data`），启动后自动打开本机随机端口，与 Docker 部署互不冲突。
+
+> 当前安装包未做代码签名：macOS 首次打开需「右键 → 打开」，Windows 可能弹出 SmartScreen 提示，选择「仍要运行」即可。
 
 ### 首次配置
 
