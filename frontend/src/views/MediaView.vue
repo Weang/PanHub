@@ -72,21 +72,6 @@
         <span v-if="loading" class="ph-muted" style="font-size: 14px">加载中…</span>
       </div>
 
-      <div v-if="pendingItems.length" class="ph-card pending-section">
-        <div class="ph-card-head">
-          <span class="ph-card-title">已入库待同步（{{ pendingItems.length }}）</span>
-          <span class="ph-muted" style="font-size: 14px">文件已整理到媒体目录，媒体服务器同步后会自动进入下方正式列表</span>
-        </div>
-        <div class="poster-grid">
-          <MediaPoster
-            v-for="item in pendingItems"
-            :key="item.id"
-            :item="item"
-            @click="openPendingDetail(item)"
-          />
-        </div>
-      </div>
-
       <PosterGrid :items="items" :loading="loading" @select="openDetail">
         <template #empty>
           <div class="ph-card">
@@ -121,7 +106,6 @@ import { Close, Film, Monitor, Search } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import PosterGrid from '../components/PosterGrid.vue';
 import EmptyState from '../components/EmptyState.vue';
-import MediaPoster from '../components/MediaPoster.vue';
 import CollectionsView from './CollectionsView.vue';
 import { api } from '../api/index.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
@@ -149,7 +133,6 @@ const filters = reactive({
 });
 
 const items = ref([]);
-const pendingItems = ref([]);
 const total = ref(0);
 const totalPages = ref(1);
 const loading = ref(true);
@@ -223,10 +206,9 @@ async function fetchData({ append = false } = {}) {
     if (filters.libraryId) params.libraryId = filters.libraryId;
     if (filters.completeness) params.completeness = filters.completeness;
 
-    const [result, yearList, pending] = await Promise.all([
+    const [result, yearList] = await Promise.all([
       api.media.list(params),
       append ? Promise.resolve(years.value) : api.media.years(filters.type || undefined).catch(() => []),
-      append ? Promise.resolve(pendingItems.value) : api.media.pending(params).catch(() => []),
     ]);
     if (append) {
       const seen = new Set(items.value.map((item) => item.id));
@@ -237,7 +219,6 @@ async function fetchData({ append = false } = {}) {
     total.value = result.total;
     totalPages.value = result.totalPages;
     if (!append) years.value = yearList;
-    if (!append) pendingItems.value = Array.isArray(pending) ? pending : [];
     if (filters.libraryId) {
       const library = await api.collections.detail(filters.libraryId).catch(() => null);
       libraryChip.value = library ? `${library.serverName} · ${library.name}` : `#${filters.libraryId}`;
@@ -316,12 +297,12 @@ function clearLibrary() {
 }
 
 function openDetail(item) {
+  // 虚拟待同步条目（id 为 ingest-<runId>）没有 media_item，详情走 TMDB 路由
+  if (String(item.id).startsWith('ingest-') && item.tmdbId) {
+    openInNewTab(router, `/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
+    return;
+  }
   openInNewTab(router, `/media/${item.id}`);
-}
-
-/** 待同步条目的详情走 TMDB 路由（还没有 media_item，不能用 /media/:id） */
-function openPendingDetail(item) {
-  openInNewTab(router, `/media/tmdb/${item.type === 'series' ? 'series' : 'movie'}/${item.tmdbId}`);
 }
 
 watch(
@@ -384,12 +365,5 @@ onMounted(async () => {
   justify-content: center;
   margin-top: 18px;
   font-size: 14.5px;
-}
-.pending-section {
-  padding: 14px 16px;
-  margin-bottom: 14px;
-}
-.pending-section .poster-grid {
-  margin-top: 12px;
 }
 </style>

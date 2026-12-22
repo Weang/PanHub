@@ -1,11 +1,12 @@
 /**
- * 搜寻偏好：6 个画质勾选项 + 1 个屏蔽 TC/枪版开关，本地缓存（localStorage），同时写回后端设置。
- * 三处弹窗（入库 / 补缺失集 / 追更）共用一套；屏蔽开关只在电影入库弹窗展示。
+ * 搜寻偏好：6 个画质勾选项 + 1 个屏蔽 TC/枪版开关 + 1 个最大文件大小限制（GB），
+ * 本地缓存（localStorage），同时写回后端设置。三处弹窗（入库 / 补缺失集 / 追更）共用一套；
+ * 屏蔽开关只在电影入库弹窗展示。
  */
 const PREF_KEYS = [
   'preference.resolution1080p', 'preference.resolution4k',
   'preference.dolbyVision', 'preference.hdr', 'preference.highFps', 'preference.highBitrate',
-  'preference.blockCamVersion',
+  'preference.blockCamVersion', 'preference.maxSizeGb',
 ];
 const LOCAL_KEY = 'panhub-search-preference';
 
@@ -17,32 +18,52 @@ const DEFAULTS = {
   highFps: false,
   highBitrate: false,
   blockCamVersion: false,
+  maxSizeGb: 0,
 };
 
 function asBool(value) {
   return value === true || value === 'true';
 }
 
+function asMaxSizeGb(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+}
+
 /** 从 localStorage 读本地缓存；无缓存时回退到后端设置数组 */
 export function prefsFromSettings(settings = []) {
+  const normalize = (source) => ({
+    ...Object.fromEntries(
+      Object.keys(DEFAULTS)
+        .filter((key) => key !== 'maxSizeGb')
+        .map((key) => [key, asBool(source?.[key])]),
+    ),
+    maxSizeGb: asMaxSizeGb(source?.maxSizeGb),
+  });
   try {
     const cached = localStorage.getItem(LOCAL_KEY);
     if (cached) {
       const parsed = JSON.parse(cached);
-      if (parsed && typeof parsed === 'object') {
-        return { ...DEFAULTS, ...Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, asBool(parsed[k])])) };
-      }
+      if (parsed && typeof parsed === 'object') return normalize(parsed);
     }
   } catch {
     // localStorage 不可用（隐私模式等）则回退设置
   }
   const byKey = Object.fromEntries((settings || []).map((item) => [item.key, item.value]));
-  return Object.fromEntries(PREF_KEYS.map((key) => [key.slice('preference.'.length), asBool(byKey[key])]));
+  const source = Object.fromEntries(PREF_KEYS.map((key) => [key.slice('preference.'.length), byKey[key]]));
+  return normalize(source);
 }
 
-/** 写本地缓存，并返回可提交给后端 settings.update 的 values（7 个 key） */
+/** 写本地缓存，并返回可提交给后端 settings.update 的 values */
 export function prefsToValues(pref = {}) {
-  const next = Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, Boolean(pref[k])]));
+  const next = {
+    ...Object.fromEntries(
+      Object.keys(DEFAULTS)
+        .filter((key) => key !== 'maxSizeGb')
+        .map((key) => [key, Boolean(pref[key])]),
+    ),
+    maxSizeGb: asMaxSizeGb(pref.maxSizeGb),
+  };
   try {
     localStorage.setItem(LOCAL_KEY, JSON.stringify(next));
   } catch {

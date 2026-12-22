@@ -8,7 +8,14 @@
 
     <template v-else>
       <div class="settings-stack">
-        <section v-for="group in groups" :key="group.key" class="ph-card" style="margin-bottom: 14px">
+        <section
+          v-for="group in groups"
+          :key="group.key"
+          class="ph-card"
+          :class="{ 'is-focused': String(route.query.group || '') === group.key }"
+          :data-group="group.key"
+          style="margin-bottom: 14px"
+        >
           <div class="ph-card-head">
             <span class="ph-card-title">
               <el-icon><component :is="group.icon" /></el-icon>
@@ -27,6 +34,11 @@
           </div>
           <div class="ph-card-body">
             <p v-if="group.description" class="ph-muted group-description">{{ group.description }}</p>
+            <div v-if="group.key === 'search'" class="hint-box search-pansou-hint">
+              建议本地部署 PanSou，避免公开实例限流或不可用，搜索更稳定。
+              Git 地址：<a href="https://github.com/fish2018/pansou" target="_blank" rel="noopener">https://github.com/fish2018/pansou</a>
+              （一体化镜像版：<a href="https://github.com/fish2018/pansou-web" target="_blank" rel="noopener">https://github.com/fish2018/pansou-web</a>）
+            </div>
 
             <div v-for="item in group.items" :key="item.key" class="setting-row">
               <div class="setting-label">
@@ -85,11 +97,14 @@
                   @update:model-value="setValue(item.key, $event)"
                 />
                 <div v-else-if="isDirKey(item.key)" class="dir-control">
-                  <el-input
-                    :model-value="draft[item.key]"
-                    placeholder="例如 /media/movies（容器内路径）"
-                    @update:model-value="setValue(item.key, $event)"
-                  />
+                  <div class="dir-input-row">
+                    <el-input
+                      :model-value="draft[item.key]"
+                      placeholder="例如 /media/movies（容器内路径）"
+                      @update:model-value="setValue(item.key, $event)"
+                    />
+                    <el-button :icon="Folder" @click="openDirPicker(item.key)">选择文件夹</el-button>
+                  </div>
                   <div class="path-feedback">
                     <div class="ph-muted">{{ DIR_PATH_HINT }}</div>
                     <div v-if="pathState(item.key).state === 'invalid'" class="path-error">{{ pathState(item.key).message }}</div>
@@ -127,6 +142,12 @@
       </div>
     </template>
 
+    <LocalDirPickerDialog
+      v-model="dirPickerVisible"
+      :initial-path="draft[dirPickerKey] || ''"
+      @select="onDirSelected"
+    />
+
     <div class="settings-savebar">
       <div class="settings-savebar-inner">
         <span class="savebar-hint">
@@ -142,16 +163,19 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { onBeforeRouteLeave, useRoute } from 'vue-router';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   Collection,
   Download,
   Files,
+  Folder,
   Search,
   Timer,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
+import LocalDirPickerDialog from '../components/LocalDirPickerDialog.vue';
 import { api } from '../api/index.js';
 import { useAppStore } from '../stores/app.js';
 import { formatBytes } from '../utils/format.js';
@@ -162,6 +186,7 @@ const optionValue = (option) => (option && typeof option === 'object' ? option.v
 const optionLabel = (option) => (option && typeof option === 'object' ? option.label : option);
 
 const app = useAppStore();
+const route = useRoute();
 const loading = ref(true);
 const saving = ref(false);
 const settings = ref([]);
@@ -216,10 +241,21 @@ const groups = computed(() => {
   return list;
 });
 
-// 本地目录类设置项：只接受手填绝对路径，不做浏览器目录选择（拿不到可用的绝对路径）
+// 本地目录类设置项：可手填绝对路径，也可用服务端目录浏览弹框选择（浏览器本身拿不到绝对路径）
 const DIR_KEYS = new Set(['local.movieDir', 'local.tvDir']);
 const isDirKey = (key) => DIR_KEYS.has(key);
 const pathState = (key) => validateLocalDirPath(draft[key]);
+
+const dirPickerVisible = ref(false);
+const dirPickerKey = ref('');
+function openDirPicker(key) {
+  dirPickerKey.value = key;
+  dirPickerVisible.value = true;
+}
+function onDirSelected(selectedPath) {
+  if (!dirPickerKey.value) return;
+  setValue(dirPickerKey.value, selectedPath);
+}
 
 const tmdbTesting = ref(false);
 
@@ -294,11 +330,56 @@ async function save() {
   }
 }
 
-onMounted(load);
+// 关闭/刷新标签页：浏览器只支持原生提示，无法自定义文案。
+function handleBeforeUnload(event) {
+  if (!dirtyKeys.value.length) return;
+  event.preventDefault();
+  event.returnValue = '';
+}
+
+// 应用内跳转（点击导航、浏览器后退/前进等）：有未保存修改时先确认，取消则阻止离开。
+onBeforeRouteLeave(async () => {
+  if (!dirtyKeys.value.length) return true;
+  try {
+    await ElMessageBox.confirm(
+      '当前有修改尚未保存，离开后这些修改会丢失。确定要离开吗？',
+      '有未保存的修改',
+      {
+        type: 'warning',
+        confirmButtonText: '放弃修改并离开',
+        cancelButtonText: '继续编辑',
+      },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+});
+
+async function focusGroupFromQuery() {
+  const group = String(route.query.group || '').trim();
+  if (!group) return;
+  await nextTick();
+  const target = document.querySelector(`[data-group="${group}"]`);
+  target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+onMounted(async () => {
+  await load();
+  focusGroupFromQuery();
+  window.addEventListener('beforeunload', handleBeforeUnload);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload);
+});
 </script>
 
 <style scoped>
 .settings-page { padding-bottom: 64px; }
+.ph-card.is-focused {
+  border-color: var(--ph-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ph-accent) 35%, transparent);
+}
 .settings-savebar {
   position: fixed;
   left: var(--ph-sidebar-width);
@@ -328,6 +409,9 @@ onMounted(load);
 }
 .settings-stack { display: flex; flex-direction: column; }
 .dir-control { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.dir-input-row { display: flex; align-items: center; gap: 8px; }
+.dir-input-row .el-input { flex: 1; min-width: 0; }
+.dir-input-row .el-button { flex-shrink: 0; }
 .path-feedback { font-size: 14.5px; line-height: 1.6; }
 .path-error { color: var(--ph-danger); }
 .path-feedback code { font-family: var(--ph-mono); }
@@ -387,6 +471,15 @@ onMounted(load);
   font-size: 15.5px;
   color: var(--ph-text-2);
   line-height: 1.7;
+}
+.search-pansou-hint {
+  margin-top: 0;
+  margin-bottom: 14px;
+  font-size: 14.5px;
+}
+.search-pansou-hint a {
+  color: var(--ph-accent);
+  word-break: break-all;
 }
 .hint-box code {
   font-family: var(--ph-mono);

@@ -18,6 +18,10 @@ const OPTIONS = [
 ];
 
 const value = computed(() => props.modelValue || {});
+const maxSizeGb = computed(() => {
+  const parsed = Number(value.value.maxSizeGb);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+});
 // 宿主传的是 const reactive 对象：直接 mutate 其属性即可响应式生效。
 // 不能 emit 新对象让 v-model 整体替换——setup 内的 const 绑定无法被重新赋值，勾选会反弹。
 const set = (key, val) => {
@@ -42,6 +46,20 @@ const set = (key, val) => {
       >屏蔽 TC / 枪版</el-checkbox>
       <span class="block-hint">搜索资源时过滤 TC、TS、CAM、枪版等影院偷拍版本</span>
     </div>
+    <div class="size-row">
+      <span class="size-label">最大文件大小</span>
+      <el-input-number
+        :model-value="maxSizeGb"
+        :min="0"
+        :max="10000"
+        :step="1"
+        controls-position="right"
+        style="width: 140px"
+        @update:model-value="set('maxSizeGb', Math.max(0, Math.round(Number($event) || 0)))"
+      />
+      <span class="size-unit">GB</span>
+      <span class="block-hint">0 表示不限制；如填 15 表示只选用不超过 15GB 的资源</span>
+    </div>
   </div>
 </template>
 
@@ -51,4 +69,7 @@ const set = (key, val) => {
 .pref-row.wrap { flex-wrap: wrap; }
 .block-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 15px; }
 .block-hint { color: var(--ph-text-3); font-size: 13.5px; }
+.size-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 15px; }
+.size-label { color: var(--ph-text-2); }
+.size-unit { color: var(--ph-text-3); font-size: 14px; margin-left: -4px; }
 </style>

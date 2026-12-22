@@ -25,6 +25,7 @@ before(async () => {
         'tmdb.baseUrl': tmdb.url,
         'tmdb.imageBaseUrl': 'https://img.test/t/p',
         'tmdb.language': 'zh-CN',
+        'quark.cookie': 'test-cookie',
       },
     },
   });
@@ -215,5 +216,32 @@ test('未上映的合集成员不计缺失', async () => {
     assert.equal(dune2.owned, false);
   } finally {
     db.prepare('UPDATE collection_item SET release_date = ? WHERE id = ?').run(original, row.id);
+  }
+});
+
+test('合集缺失筛选：指定合集时不会混入其它合集的缺失电影', async () => {
+  const db = getDb();
+  const other = collectionRepo.upsertCollection(db, {
+    tmdbCollectionId: '999001',
+    name: '另一合集',
+    itemCount: 1,
+  });
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO collection_item (collection_id, tmdb_movie_id, title, release_date, sort_order, created_at, updated_at)
+     VALUES (?, '888888', '另一合集的电影', '2020-01-01', 1, ?, ?)`,
+  ).run(other.id, now, now);
+
+  try {
+    const mine = collectionRepo.listMissingMovies({ collectionId: other.id });
+    assert.equal(mine.total, 1);
+    assert.deepEqual(mine.items.map((item) => item.tmdb_movie_id), ['888888']);
+
+    const first = collectionRepo.getCollectionByTmdbId('726871');
+    const firstMissing = collectionRepo.listMissingMovies({ collectionId: first.id });
+    assert.ok(!firstMissing.items.some((item) => item.tmdb_movie_id === '888888'), '不应包含其它合集的缺失电影');
+    assert.equal(firstMissing.total, 1);
+  } finally {
+    db.prepare('DELETE FROM collection WHERE tmdb_collection_id = ?').run('999001');
   }
 });

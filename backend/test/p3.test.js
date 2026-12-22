@@ -1,6 +1,9 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startHarness } from './harness.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startHarness, ACTIVE_TASK_STATUSES } from './harness.js';
 
 const h = await startHarness();
 const { createMockPansou } = await import('./mock-pansou.js');
@@ -115,7 +118,7 @@ async function setupQuark(overrides = {}) {
 
 /* ============================ 纯逻辑 ============================ */
 
-test('选优：只接受夸克、能确认覆盖缺失集且符合分辨率/合集规则的资源', () => {
+test('选优：只接受夸克、能确认覆盖缺失集的资源；忽略旧规则里的分辨率/合集/编码偏好', () => {
   const groups = followService.getMissingGroups(insertSeries('选优测试剧'));
   assert.equal(groups.length, 1);
   assert.equal(groups[0].seasonNumber, 2);
@@ -129,24 +132,17 @@ test('选优：只接受夸克、能确认覆盖缺失集且符合分辨率/合�
     { id: 5, cloudType: 'quark', title: '选优测试剧 更新至6集', seasonNumber: null, episodeStart: 1, episodeEnd: 6, isSeasonPack: true, resolution: '1080p', codec: 'H264', matchScore: 0.7 },
   ];
 
+  // 旧规则即使带着 allowCollection=false / minResolution=2160p 的旧值，也不再过滤：
+  // 覆盖全部缺失的合集（id=1）胜出，分辨率/编码只作为打分不构成硬门槛。
   const picked = followService.selectCandidates({
     items,
     groups,
-    rule: { minResolution: '1080p', allowCollection: false },
+    rule: { minResolution: '2160p', allowCollection: false, preferredCodec: 'H264' },
     mediaItem: { id: 0 },
   });
-  assert.equal(picked.length, 1, '只有 1 条满足：S02 + 1080p以上 + 非合集 + 覆盖缺失集');
-  assert.equal(picked[0].best.item.id, 2);
-  assert.deepEqual(picked[0].best.covered, [5]);
-
-  const relaxed = followService.selectCandidates({
-    items,
-    groups,
-    rule: { minResolution: null, allowCollection: true },
-    mediaItem: { id: 0 },
-  });
-  assert.equal(relaxed[0].best.item.id, 1, '放开合集与分辨率后，覆盖全部缺失的合集应胜出');
-  assert.deepEqual(relaxed[0].best.covered, [5, 6]);
+  assert.equal(picked.length, 1, '一个缺失季组只产出一个最优资源');
+  assert.equal(picked[0].best.item.id, 1, '覆盖全部缺失的合集胜出，不再被 allowCollection=false 挡掉');
+  assert.deepEqual(picked[0].best.covered, [5, 6]);
 });
 
 /* ============================ 规则 CRUD ============================ */
@@ -216,39 +212,26 @@ test('追更规则：校验、创建、重复冲突、编辑、删除', async ()
   assert.equal(missing.status, 404);
 });
 
-test('追更规则：只传 mediaItemId 时继承全局偏好设置', async () => {
-  // 设置全局偏好
-  const updated = await h.api('/api/settings', {
-    method: 'PUT',
-    body: { values: {
-      'follow.minResolution': '720p',
-      'follow.preferredCodec': 'H264',
-      'follow.allowCollection': true,
-      'follow.autoTransfer': false,
-      'follow.autoScan': false,
-    } },
-  });
-  assert.equal(updated.status, 200);
+test('追更规则：分辨率/编码/合集/同步确认设置项已移除，新建规则不再带这些偏好', async () => {
+  const settings = await h.api('/api/settings');
+  assert.equal(settings.status, 200);
+  const keys = (settings.body.data.items || []).map((item) => item.key);
+  for (const removed of [
+    'follow.enabled', 'follow.checkIntervalMinutes', 'follow.minResolution',
+    'follow.preferredCodec', 'follow.allowCollection', 'follow.confirmSync', 'follow.autoScan',
+  ]) {
+    assert.ok(!keys.includes(removed), `${removed} 不应再出现在设置项里`);
+  }
 
-  const mediaItemId = insertSeries('继承偏好测试剧');
+  const mediaItemId = insertSeries('无偏好测试剧');
   const create = await h.api('/api/follow/rules', { method: 'POST', body: { mediaItemId } });
   assert.equal(create.status, 201, JSON.stringify(create.body));
   const rule = create.body.data;
-  assert.equal(rule.minResolution, '720p');
-  assert.equal(rule.preferredCodec, 'H264');
-  assert.equal(rule.allowCollection, true);
-  assert.equal(rule.autoTransfer, false);
-  assert.equal(rule.autoScan, false);
+  assert.equal(rule.minResolution, null);
+  assert.equal(rule.preferredCodec, null);
+  assert.equal(rule.autoScan, true); // 规则表默认值，转存后固定自动同步
 
   await h.api(`/api/follow/rules/${rule.id}`, { method: 'DELETE' });
-  // 恢复默认，避免影响后续测试
-  await h.api('/api/settings', { method: 'PUT', body: { values: {
-    'follow.minResolution': '1080p',
-    'follow.preferredCodec': '',
-    'follow.allowCollection': false,
-    'follow.autoTransfer': true,
-    'follow.autoScan': true,
-  } } });
 });
 
 /* ============================ 预览（只读） ============================ */
@@ -371,10 +354,6 @@ test('周期检查：只入队到期规则，并推进 last_checked_at', async (
   getDb()
     .prepare('UPDATE follow_rule SET last_checked_at = ? WHERE id = ?')
     .run('2020-01-01T00:00:00Z', rule.id);
-  await h.api('/api/settings', {
-    method: 'PUT',
-    body: { values: { 'follow.enabled': true, 'follow.checkIntervalMinutes': 30 } },
-  });
 
   const enqueue = await h.api('/api/follow/check', { method: 'POST', body: {} });
   assert.equal(enqueue.status, 202);
@@ -392,12 +371,7 @@ test('手动勾选检查：只针对指定剧集入队，结果与选中数一�
   const targetId = insertSeries('勾选检查目标剧');
   const otherId = insertSeries('勾选检查其它剧');
   followRepo.createRule({ mediaItemId: targetId, keyword: '勾选检查目标剧' });
-  // 全局开关关闭时，周期检查会跳过；手动勾选检查应无视全局开关与到期间隔。
-  await h.api('/api/settings', {
-    method: 'PUT',
-    body: { values: { 'follow.enabled': false, 'follow.checkIntervalMinutes': 100000 } },
-  });
-
+  // 自动追更默认开启、无检查间隔选项；手动勾选检查仍按选中剧集入队。
   const enqueue = await h.api('/api/follow/check', {
     method: 'POST',
     body: { mediaItemIds: [targetId, otherId, targetId] },
@@ -409,4 +383,91 @@ test('手动勾选检查：只针对指定剧集入队，结果与选中数一�
   // 重复 id 去重：传入 3 个（含重复），实际只处理 2 部。
   assert.equal(task.result.selected, 3);
   assert.equal(task.result.enqueued + task.result.deduplicated, 2);
+});
+
+/* ============================ 本地剧集追更：下载到本地文件夹 ============================ */
+
+test('本地剧集追更：转存后入队 download.run 下载到剧集本地文件夹，不写网盘正式目录', async () => {
+  const mediaItemId = insertSeries('本地追更测试剧');
+  const localDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panhub-localfollow-'));
+  // 标记为本地剧集：track 下载根目录
+  getDb().prepare('UPDATE media_item SET local_download = 1, local_dir = ? WHERE id = ?').run(localDir, mediaItemId); 
+  const { quark, share } = await setupQuark({
+    shareId: 'localfollowp3',
+    title: '本地追更测试剧 第二季',
+    items: [{
+      name: '本地追更测试剧 S02', isDir: true,
+      children: [{ name: 'S02E05.mp4', size: 800 }, { name: 'S02E06.mp4', size: 810 }],
+    }],
+  });
+  await setupPansou({
+    本地追更测试剧: [{
+      title: '本地追更测试剧 S02E05-E06 1080p H265',
+      content: '', datetime: '2026-12-11T00:00:00Z',
+      links: [{ type: 'quark', url: `https://pan.quark.cn/s/${share.shareId}`, password: '' }],
+    }],
+  });
+
+  const enqueue = await h.api('/api/follow/supplement', { method: 'POST', body: { mediaItemId } });
+  assert.equal(enqueue.status, 202, JSON.stringify(enqueue.body));
+  const task = await h.waitForTask(enqueue.body.data.task.id, { timeout: 30000 });
+  assert.equal(task.status, 'completed', JSON.stringify(task.error));
+  assert.equal(task.result.beforeMissing, 2);
+  assert.equal(task.result.localDownload, true);
+  assert.ok((task.result.downloadRunIds || []).length >= 1, '应记录派生出的下载任务 ID');
+  assert.match(task.result.message || '', /已添加到下载/);
+  // 本地剧集不写网盘、不标「转存待媒体库更新」
+  const pendingCount = getDb()
+    .prepare('SELECT COUNT(*) AS count FROM episode WHERE media_item_id = ? AND transfer_pending_at IS NOT NULL')
+    .get(mediaItemId).count;
+  assert.equal(pendingCount, 0, '本地剧集追更不应标记网盘待更新');
+
+  // 本地剧集追更应派生 download.run：下载到 local_dir 的 Season 02
+  const started = Date.now();
+  let dRun = null;
+  while (Date.now() - started < 30000) {
+    const dRuns = await h.api('/api/downloads/runs?pageSize=100');
+    dRun = (dRuns.body.data.items || []).find((item) => Number(item.mediaItemId) === mediaItemId);
+    if (dRun && !['pending', 'running'].includes(dRun.status)) break;
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  assert.ok(dRun, '应生成 download_run 记录');
+  assert.equal(dRun.status, 'completed', dRun.error);
+  assert.equal(dRun.localDir, localDir, '应下载到剧集所在本地文件夹');
+
+  const localSeason = path.join(localDir, '本地追更测试剧 (2023)', 'Season 02');
+  assert.deepEqual(fs.readdirSync(localSeason).sort(), ['本地追更测试剧 - S02E05.mp4', '本地追更测试剧 - S02E06.mp4']);
+  // 本地剧集不应在网盘创建正式媒体目录
+  assert.equal(quark.findByName('本地追更测试剧 (2023)'), null, '本地剧集不应写网盘正式目录');
+  fs.rmSync(localDir, { recursive: true, force: true });
+});
+
+test('创建追更规则时自动继承已有本地下载标记（仅内部字段，接口不暴露）', async () => {
+  const mediaItemId = insertSeries('继承本地标记剧');
+  const tmdbId = getDb().prepare('SELECT tmdb_id FROM media_item WHERE id = ?').get(mediaItemId).tmdb_id;
+  const localDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panhub-localmark-'));
+  getDb()
+    .prepare(
+      `INSERT INTO download_run (tmdb_id, title, type, status, local_dir, total_files, downloaded_files)
+       VALUES (?, ?, 'series', 'completed', ?, 2, 2)`,
+    )
+    .run(String(tmdbId), '继承本地标记剧', localDir);
+
+  const created = await h.api('/api/follow/rules', {
+    method: 'POST',
+    body: { mediaItemId, keyword: '继承本地标记剧' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.ok(created.body.data?.id, '规则应创建成功');
+  const row = getDb().prepare('SELECT local_download, local_dir FROM media_item WHERE id = ?').get(mediaItemId);
+  assert.equal(row.local_download, 1, '应标记为本地剧集');
+  assert.equal(row.local_dir, localDir, '应记录本地下载目录');
+
+  // 标记仅为内部字段：媒体接口不暴露给前端
+  const detail = await h.api(`/api/media/${mediaItemId}`);
+  assert.equal(detail.status, 200, JSON.stringify(detail.body));
+  const item = detail.body.data.item;
+  assert.equal('localDownload' in item, false);
+  assert.equal('localDir' in item, false);
+  fs.rmSync(localDir, { recursive: true, force: true });
 });

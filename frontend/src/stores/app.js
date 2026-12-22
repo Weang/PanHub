@@ -25,6 +25,8 @@ export const useAppStore = defineStore('app', {
     lastEventAt: null,
     /** 全局活跃任务数，用于侧边栏徽标 */
     activeTaskCount: 0,
+    /** 正在下载的下载任务数，用于侧边栏徽标 */
+    activeDownloadCount: 0,
     meta: null,
   }),
   getters: {
@@ -53,6 +55,9 @@ export const useAppStore = defineStore('app', {
     },
     setActiveTaskCount(count) {
       this.activeTaskCount = Math.max(0, Number(count) || 0);
+    },
+    setActiveDownloadCount(count) {
+      this.activeDownloadCount = Math.max(0, Number(count) || 0);
     },
     connectEvents() {
       if (eventSource) return;

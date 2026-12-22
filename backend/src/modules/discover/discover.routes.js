@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { discoverOptions, doubanCover, feed, proxyDoubanImage, search, tmdbFullDetail, tmdbSeasonEpisodes } from './discover.service.js';
 import { ok } from '../../utils/respond.js';
+import { getTmdbCache, tmdbCacheKeys } from '../../utils/tmdbCache.js';
 
 const router = Router();
 
@@ -32,17 +33,40 @@ router.get('/search', async (req, res) => {
   ok(res, await search(req.query || {}));
 });
 
-/** TMDB 完整详情（沉浸式详情页用） */
+function isCacheOnly(query) {
+  return String(query?.cached) === '1' || String(query?.cached) === 'true';
+}
+
+/** TMDB 完整详情（沉浸式详情页用）；cached=1 只读本地数据库缓存，不请求 TMDB */
 router.get('/tmdb-detail', async (req, res) => {
-  ok(res, await tmdbFullDetail({ tmdbId: req.query.tmdbId, type: req.query.type || 'movie' }));
+  const params = { tmdbId: req.query.tmdbId, type: req.query.type || 'movie' };
+  if (isCacheOnly(req.query)) {
+    const id = String(params.tmdbId || '').trim();
+    if (!/^\d+$/.test(id)) {
+      ok(res, null);
+      return;
+    }
+    const tmdbType = params.type === 'tv' || params.type === 'series' ? 'tv' : 'movie';
+    ok(res, getTmdbCache(tmdbCacheKeys.detail(tmdbType, id)));
+    return;
+  }
+  ok(res, await tmdbFullDetail(params));
 });
 
-/** TMDB 单季集列表（榜单详情页的「季与集」区块用） */
+/** TMDB 单季集列表（榜单详情页的「季与集」区块用）；cached=1 只读本地数据库缓存 */
 router.get('/tmdb-season', async (req, res) => {
-  ok(res, await tmdbSeasonEpisodes({
-    tmdbId: req.query.tmdbId,
-    seasonNumber: req.query.seasonNumber,
-  }));
+  const params = { tmdbId: req.query.tmdbId, seasonNumber: req.query.seasonNumber };
+  if (isCacheOnly(req.query)) {
+    const id = String(params.tmdbId || '').trim();
+    const season = Number(params.seasonNumber);
+    if (!/^\d+$/.test(id) || !Number.isInteger(season) || season < 0) {
+      ok(res, null);
+      return;
+    }
+    ok(res, getTmdbCache(tmdbCacheKeys.season(id, season)));
+    return;
+  }
+  ok(res, await tmdbSeasonEpisodes(params));
 });
 
 export default router;

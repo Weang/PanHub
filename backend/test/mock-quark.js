@@ -17,6 +17,7 @@ export async function createMockQuark({
   cookie = 'test-cookie',
   share = null,
   tree = null,
+  contentChunks = null, // 可选：{ count, delayMs, size } 让 /file-content 分块慢速输出，用于下载进度/取消测试
 } = {}) {
   // 文件表：fid -> node
   const nodes = new Map();
@@ -288,8 +289,23 @@ export async function createMockQuark({
       const fid = String(url.searchParams.get('fid') || '');
       const node = nodes.get(fid);
       if (!node) return send(res, { message: '文件不存在' }, 404);
+      const chunk = Buffer.from(`mock-content:${node.name}`);
+      if (contentChunks) {
+        const count = Math.max(1, Number(contentChunks.count) || 10);
+        const delayMs = Math.max(0, Number(contentChunks.delayMs) || 20);
+        const piece = Math.max(1, Math.ceil(chunk.length / count));
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(chunk.length) });
+        let sent = 0;
+        const tick = () => {
+          if (sent >= chunk.length) return res.end();
+          res.write(chunk.subarray(sent, Math.min(sent + piece, chunk.length)));
+          sent += piece;
+          setTimeout(tick, delayMs);
+        };
+        return tick();
+      }
       res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
-      res.end(Buffer.from(`mock-content:${node.name}`));
+      res.end(chunk);
       return;
     }
 

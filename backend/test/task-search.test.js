@@ -71,17 +71,25 @@ test('按类型名搜索仍受隐藏类型约束', async () => {
   assert.ok(data.items.every((task) => task.type === 'ingest.run'));
 });
 
-test('媒体库同步任务从任务中心彻底移除，显式 type 也查不出来', async () => {
-  createTask({ type: 'library.sync', payload: { title: '不该出现的同步任务' } });
+test('媒体库同步任务在任务中心展示，连接测试任务隐藏', async () => {
+  createTask({ type: 'library.sync', payload: { title: '媒体库同步回归任务' } });
+  createTask({ type: 'library.test', payload: { title: '连接测试回归任务' } });
+
   const byType = await h.api('/api/tasks?type=library.sync');
   assert.equal(byType.status, 200, JSON.stringify(byType.body));
-  // 显式 type=library.sync 不再作为筛选条件，退化为「排除所有隐藏类型」的普通列表
-  assert.ok(byType.body.data.items.length === 0 || byType.body.data.items.every((task) => task.type !== 'library.sync'));
+  assert.equal(byType.body.data.items.length, 1);
+  assert.equal(byType.body.data.items[0].type, 'library.sync');
+  assert.equal(byType.body.data.items[0].typeLabel, '媒体库同步');
 
-  const bySearch = await search('不该出现的同步任务');
+  const all = await h.api('/api/tasks?pageSize=200');
+  assert.ok(all.body.data.items.some((task) => task.type === 'library.sync'), '任务中心应展示媒体库同步任务');
+  assert.ok(all.body.data.items.every((task) => task.type !== 'library.test'), '任务中心不应展示连接测试任务');
+
+  const bySearch = await search('连接测试回归任务');
   assert.equal(bySearch.total, 0);
 
   const types = await h.api('/api/tasks/types');
   assert.equal(types.status, 200);
-  assert.ok(!types.body.data.some((item) => item.value === 'library.sync'));
+  assert.ok(types.body.data.some((item) => item.value === 'library.sync' && item.label === '媒体库同步'), '类型筛选应包含媒体库同步');
+  assert.ok(!types.body.data.some((item) => item.value === 'library.test'), '类型筛选不应包含连接测试');
 });

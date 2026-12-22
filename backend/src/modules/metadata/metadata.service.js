@@ -5,8 +5,15 @@ import * as mediaRepo from '../media/media.repository.js';
 import * as collectionService from '../collection/collection.service.js';
 import { Errors } from '../../utils/errors.js';
 import { normalizeTitle } from '../../adapters/normalize.js';
+import { hasTransferCloudAccount } from '../cloud/cloud.service.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
 
 /** 检查 TMDB 配置并创建适配器；未配置时给出可操作的报错 */
 export function requireTmdb() {
@@ -272,6 +279,12 @@ async function autoFollowOngoingSeries(ctx, db) {
   const libraryRepo = await import('../library/library.repository.js');
   const serverIds = libraryRepo.listAutoFollowServerIds();
   if (!serverIds.length) return;
+  // 新增媒体库时若尚未添加网盘：不自动追更、不自动补缺，清除一次性标记并提示
+  if (!hasTransferCloudAccount()) {
+    for (const id of serverIds) libraryRepo.updateServer(id, { autoFollowOngoing: false });
+    ctx.log('warn', '尚未添加网盘，已跳过自动追更与自动补缺：请先到「网盘管理」添加网盘账号');
+    return;
+  }
 
   const placeholders = serverIds.map(() => '?').join(',');
   // 连载中：in_production=1 或 tmdb_status 为 Returning Series/In Production

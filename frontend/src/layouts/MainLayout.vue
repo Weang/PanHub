@@ -52,7 +52,7 @@
           <span>搜索资源</span>
         </router-link>
 
-        <div class="ph-nav-group">管理</div>
+        <div class="ph-nav-group">媒体管理</div>
         <router-link
           to="/missing"
           class="ph-nav-item"
@@ -108,6 +108,16 @@
           <span v-if="app.activeTaskCount" class="ph-nav-badge">{{ app.activeTaskCount }}</span>
         </router-link>
         <router-link
+          to="/downloads"
+          class="ph-nav-item"
+          :class="{ 'is-active': route.path === '/downloads' }"
+          @click="sidebarOpen = false"
+        >
+          <el-icon><Download /></el-icon>
+          <span>下载管理</span>
+          <span v-if="app.activeDownloadCount" class="ph-nav-badge">{{ app.activeDownloadCount }}</span>
+        </router-link>
+        <router-link
           to="/settings"
           class="ph-nav-item"
           :class="{ 'is-active': route.path === '/settings' }"
@@ -151,6 +161,7 @@ import {
   Calendar,
   Cloudy,
   Compass,
+  Download,
   Film,
   HomeFilled,
   Refresh,
@@ -182,8 +193,12 @@ let countTimer = null;
 
 async function refreshActiveCount() {
   try {
-    const result = await api.tasks.list({ status: 'active', pageSize: 1 });
-    app.setActiveTaskCount(result.total);
+    const [tasks, downloads] = await Promise.all([
+      api.tasks.list({ status: 'active', pageSize: 1 }).catch(() => null),
+      api.downloads.activeCount().catch(() => null),
+    ]);
+    if (tasks) app.setActiveTaskCount(tasks.total);
+    if (downloads) app.setActiveDownloadCount(downloads.count);
   } catch {
     /* ignore */
   }

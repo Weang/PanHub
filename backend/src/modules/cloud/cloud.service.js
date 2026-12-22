@@ -121,6 +121,28 @@ export function listAccounts() {
   return repo.listAccounts();
 }
 
+/**
+ * 是否存在可用于转存/下载的网盘：
+ * 已添加支持转存的网盘账号，或旧版本仅在系统设置中配置了夸克 Cookie。
+ */
+export function hasTransferCloudAccount() {
+  const accounts = repo.listAccounts();
+  if (accounts.some((account) => getCloudProviderMeta(account.provider)?.capabilities?.transfer)) return true;
+  return Boolean(String(getSetting('quark.cookie') || '').trim());
+}
+
+/**
+ * 入库 / 追更 / 补缺前校验：必须先添加网盘，否则直接报错提示用户，不创建任务。
+ */
+export function requireTransferCloudAccount(actionLabel = '该操作') {
+  if (hasTransferCloudAccount()) return true;
+  const accounts = repo.listAccounts();
+  if (!accounts.length) {
+    throw Errors.validation(`尚未添加网盘，无法${actionLabel}：请先到「网盘管理」添加网盘账号`);
+  }
+  throw Errors.validation(`已添加的网盘暂不支持转存，无法${actionLabel}：请先到「网盘管理」添加夸克网盘账号`);
+}
+
 /* ---------------- 多账号管理 ---------------- */
 
 /**

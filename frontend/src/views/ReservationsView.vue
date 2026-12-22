@@ -40,17 +40,14 @@
 
     <div v-else class="poster-grid">
       <div v-for="item in visibleItems" :key="item.id" class="reservation-card">
-        <MediaPoster :item="posterOf(item)" @click="openDetail(item)" />
-        <div class="reservation-status">
+        <MediaPoster :item="posterOf(item)" hide-season-info @click="openDetail(item)" />
+        <div v-if="statusOf(item.status).label" class="reservation-status">
           <el-tag :type="tagTypeOf(item.status)" size="small" effect="dark">
             {{ statusOf(item.status).label }}
           </el-tag>
-          <span class="ph-muted">{{ item.releaseDate ? `上映 ${item.releaseDate}` : '上映待定' }}</span>
         </div>
-        <div class="reservation-meta">预定于 {{ item.createdAt ? formatDateTime(item.createdAt) : '—' }}</div>
         <div v-if="item.lastError" class="reservation-error" :title="item.lastError">{{ item.lastError }}</div>
         <div class="reservation-actions">
-          <el-button size="small" @click="openDetail(item)">详情</el-button>
           <el-button size="small" type="danger" plain :loading="cancellingId === item.id" @click="cancel(item)">取消预定</el-button>
         </div>
       </div>
@@ -67,7 +64,6 @@ import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import MediaPoster from '../components/MediaPoster.vue';
 import { api } from '../api/index.js';
-import { formatDateTime } from '../utils/format.js';
 import {
   buildReservationQuery,
   filterReservations,
@@ -77,6 +73,7 @@ import {
   reservationTagType,
   RESERVATION_TABS,
 } from '../utils/reservationView.js';
+import { openInNewTab } from '../utils/discoverOpen.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -119,7 +116,7 @@ function switchTab(value) {
 function openDetail(item) {
   if (!item?.tmdbId) return;
   const type = item.type === 'series' ? 'series' : 'movie';
-  router.push(`/media/tmdb/${type}/${item.tmdbId}`);
+  openInNewTab(router, `/media/tmdb/${type}/${item.tmdbId}`);
 }
 
 async function cancel(item) {
@@ -149,7 +146,42 @@ onMounted(load);
 </script>
 
 <style scoped>
-.tab-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+/* 顶部 tab：与缺失媒体页保持一致的胶囊切换样式 */
+.tab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.type-tabs {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ph-panel-3);
+  gap: 2px;
+}
+.type-tab {
+  border: none;
+  background: transparent;
+  color: var(--ph-text-2);
+  font-size: 17px;
+  font-weight: 500;
+  padding: 7px 18px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.type-tab:hover {
+  color: var(--ph-text);
+}
+.type-tab.is-active {
+  background: var(--ph-panel);
+  color: var(--ph-accent);
+  box-shadow: var(--ph-shadow-sm);
+  font-weight: 600;
+}
 /* 海报墙：与追更页、缺失媒体页同款 6 列海报（.poster-grid 全局定义，窄屏逐级递减） */
 .reservation-card {
   display: flex;
@@ -165,13 +197,6 @@ onMounted(load);
   font-size: 14px;
 }
 .reservation-status .el-tag { height: 20px; font-size: 14px; }
-.reservation-meta {
-  font-size: 14px;
-  color: var(--ph-text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .reservation-error { color: var(--ph-danger); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reservation-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .reservation-actions .el-button { margin: 0; padding: 5px 8px; font-size: 14px; }

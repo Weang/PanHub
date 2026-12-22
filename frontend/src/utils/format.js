@@ -64,6 +64,29 @@ export function episodeCode(seasonNumber, episodeNumber) {
   return `S${s}E${e}`;
 }
 
+function localDateKey(now) {
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** 下一集播出日期是否还没过去：今天或之后都算待播，当天播出的剧集仍算连载中（TMDB 的 In Production 对长寿综艺不可靠） */
+export function hasFutureEpisode(nextEpisodeAirDate, now = new Date()) {
+  const date = String(nextEpisodeAirDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  return date >= localDateKey(now);
+}
+
+/** 是否连载中：TMDB 明确 Returning Series，或还有今天/未来的播出集；其余按已完结展示 */
+export function isSeriesOngoing(status, nextEpisodeAirDate, now = new Date()) {
+  if (String(status || '').toLowerCase() === 'returning series') return true;
+  return hasFutureEpisode(nextEpisodeAirDate, now);
+}
+
+/** 剧集状态二分：连载中 / 已完结 */
+export function seriesStatusLabel(status, nextEpisodeAirDate, now = new Date()) {
+  return isSeriesOngoing(status, nextEpisodeAirDate, now) ? '连载中' : '已完结';
+}
+
 /** 日志文本转义 + URL/站内快捷入口转超链（用于 v-html 渲染任务日志） */
 export function linkifyLog(text) {
   const escapeHtml = (s) => String(s ?? '')
@@ -72,8 +95,9 @@ export function linkifyLog(text) {
   const urlRe = /(https?:\/\/[^\s，。；）)"'<>]+)/g;
   // 后端失败日志会写入 [去搜索资源](/resource-search?q=...)；只放行这一条站内路径，避免任意链接注入
   const resourceSearchRe = /\[([^\]\n]+)\]\((\/resource-search\?q=[^\s)]+)\)/g;
+  const arrow = '<svg class="log-link-arrow" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   return escapeHtml(text)
-    .replace(resourceSearchRe, (_, label, href) => `<a href="${href}" class="log-link">${label}</a>`)
+    .replace(resourceSearchRe, (_, label, href) => `<a href="${href}" class="log-link log-link-action">${label}${arrow}</a>`)
     .replace(urlRe, (url) => {
       // 链接里的 & 已被转义成 &amp;，作为 href 可直接用
       return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="log-link">${url}</a>`;

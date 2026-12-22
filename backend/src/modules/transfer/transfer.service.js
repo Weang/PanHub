@@ -11,7 +11,7 @@ import { parseEpisodeFromFileName, isVideoFile } from '../../utils/fileNaming.js
 import { getSetting } from '../settings/settings.service.js';
 import { taskQueue } from '../task/task.queue.js';
 import { Errors } from '../../utils/errors.js';
-import { randomTempDir } from '../../utils/randomDir.js';
+import { TEMP_STAGING_PATH } from '../../utils/tempDir.js';
 import { logger } from '../../utils/logger.js';
 
 const DEFAULT_TARGET_PATH = '/PanHub';
@@ -31,16 +31,16 @@ function resolveTargetPath(input) {
   return normalized.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || DEFAULT_TARGET_PATH;
 }
 
-/** 暂存目录：网盘根目录下的 16 位随机文件夹，整理完整体删除；不再生成 _tmp/_inbox 目录 */
+/** 暂存目录：网盘根目录下唯一的 /PanHub临时转存，整理完清空，下次转存自动重建 */
 function resolveStagingPath() {
-  return randomTempDir();
+  return TEMP_STAGING_PATH;
 }
 
 /**
  * 创建转存任务。
  * 支持传入 resourceId（已入库资源）或 shareUrl（临时链接）。
  */
-export function createTransfers({ items = [], targetPath = null, mediaItemId = null, retryFailedTransfers = false, enqueue = true } = {}) {
+export function createTransfers({ items = [], targetPath = null, mediaItemId = null, retryFailedTransfers = false, enqueue = true, skipOrganize = false } = {}) {
   if (!Array.isArray(items) || !items.length) {
     throw Errors.validation('请至少选择一个资源');
   }
@@ -116,7 +116,9 @@ export function createTransfers({ items = [], targetPath = null, mediaItemId = n
       mediaItemId: mediaItemId || null,
       targetPath: resolvedTargetPath,
       stagingPath,
-      finalPath: resolvedTargetPath,
+      // skipOrganize：本地剧集追更只转存到暂存目录，不移动到网盘正式目录，
+      // 后续由 download.run 下载到剧集本地文件夹。
+      finalPath: skipOrganize ? null : resolvedTargetPath,
       shareUrl,
       shareId,
       sharePath,
@@ -279,7 +281,18 @@ async function locateShareTarget(adapter, { shareId, stoken, sharePath }) {
 }
 
 /** 任务执行：转存 + 记录真实文件清单 */
-export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null, onlyEpisodes = null, preferredMedia = null } = {}) {
+/** 从整理明细中提取实际整理成功（moved）的季集集合 */
+export function collectOrganizedEpisodes(details = []) {
+  const episodes = [];
+  for (const detail of details || []) {
+    if (detail?.status !== 'moved') continue;
+    if (detail.seasonNumber == null || detail.episodeNumber == null) continue;
+    episodes.push({ seasonNumber: Number(detail.seasonNumber), episodeNumber: Number(detail.episodeNumber) });
+  }
+  return episodes;
+}
+
+export async function runTransferTask(ctx, { transferIds = [], segments = [], targetPath = null, onlyEpisodes = null, preferredMedia = null, localDownload = false } = {}) {
   if (!transferIds.length) throw Errors.badRequest('任务缺少 transferIds');
 
   // 按第一条转存记录的账号取适配器（同一批转存属于同一网盘），兼容历史空账号
@@ -453,7 +466,7 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
       });
 
       // 两段式流程：暂存完成后识别影视并整理到正式目录
-      if (transfer.finalPath) {
+      if (transfer.finalPath || localDownload) {
         ctx.update({
           progress: Math.round(baseProgress + span * 0.85),
           step: `[${index + 1}/${transferIds.length}] 识别并整理`,
@@ -477,6 +490,10 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
           const analyzed = await analyzeAndOrganizeTransfer(ctx, transferId, adapter, {
             onlyEpisodes,
             preferredMedia: mediaHint,
+            // 本地剧集追更：只在暂存目录内整理，不移动到网盘正式目录，
+            // 由调用方拿 analyzed.plan 入队 download.run 下载到本地剧集文件夹。
+            stayInStaging: localDownload,
+            targetRootOverride: localDownload ? TEMP_STAGING_PATH : null,
           });
           if (analyzed?.skipped && analyzed.reason === 'unidentified' && transfer.mediaItemId) {
             // 补缺/追更转存识别失败已在 analyze 内按失败转存处理并清理缓存，修正统计口径
@@ -485,6 +502,21 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
             ctx.log('warn', '识别失败：按失败转存处理', { transferId, reason: analyzed.reason });
           } else {
             summary.organized = (summary.organized || 0) + (analyzed.moved || 0);
+            // 记录实际整理成功的季集集合：补缺只应把真正转存到的集标为「待媒体库刷新」，
+            // 不能按目标集全标（资源可能只覆盖目标集的一部分）。
+            summary.organizedEpisodes = summary.organizedEpisodes || [];
+            summary.organizedEpisodes.push(...collectOrganizedEpisodes(analyzed.details));
+            if (localDownload && (analyzed.plan || []).length) {
+              // 本地剧集追更：把整理好的计划交给调用方入队 download.run
+              summary.downloadPlans = summary.downloadPlans || [];
+              summary.downloadPlans.push({
+                transferId,
+                plan: analyzed.plan,
+                stagingFid: analyzed.tempFid,
+                cloudAccountId: transfer.cloudAccountId || first.cloudAccountId || null,
+                title: analyzed.title,
+              });
+            }
             ctx.log('info', `识别整理完成：${analyzed.title || '未识别'}`, analyzed);
           }
         } catch (error) {

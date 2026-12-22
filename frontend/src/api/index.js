@@ -3,6 +3,7 @@ import http from './client.js';
 export const api = {
   health: () => http.get('/health'),
   meta: () => http.get('/system/meta'),
+  localDirs: (params) => http.get('/system/local-dirs', { params }),
   dashboard: () => http.get('/dashboard'),
 
   servers: {
@@ -33,7 +34,7 @@ export const api = {
     detail: (id) => http.get(`/movie-collections/${id}`),
     resolve: (tmdbId) => http.post('/movie-collections/resolve', { tmdbId }),
     refreshOne: (id) => http.post(`/movie-collections/${id}/refresh`),
-    ingestMissing: (id) => http.post(`/movie-collections/${id}/ingest-missing`),
+    ingestMissing: (id, body = {}) => http.post(`/movie-collections/${id}/ingest-missing`, body),
     ingestSelected: (id, tmdbIds) => http.post(`/movie-collections/${id}/ingest-selected`, { tmdbIds }),
     refreshAll: () => http.post('/movie-collections/refresh'),
     /** 扫描本地电影补齐合集归属 + 拉取成员（修复存量合集不显示） */
@@ -89,6 +90,19 @@ export const api = {
     preview: (payload) => http.post('/ingest/preview', payload),
     run: (payload) => http.post('/ingest/run', payload),
     runs: (params) => http.get('/ingest/runs', { params }),
+  },
+
+  /** 本地下载中心：入库/追更勾选下载后由独立任务异步执行 */
+  downloads: {
+    activeCount: () => http.get('/downloads/active-count'),
+    runs: (params) => http.get('/downloads/runs', { params }),
+    detail: (id) => http.get(`/downloads/runs/${id}`),
+    cancel: (id) => http.post(`/downloads/runs/${id}/cancel`, {}),
+    remove: (id) => http.delete(`/downloads/runs/${id}`),
+    pauseRun: (id) => http.post(`/downloads/runs/${id}/pause`, {}),
+    resumeRun: (id) => http.post(`/downloads/runs/${id}/resume`, {}),
+    pauseFile: (id, fid) => http.post(`/downloads/runs/${id}/files/${encodeURIComponent(fid)}/pause`, {}),
+    resumeFile: (id, fid) => http.post(`/downloads/runs/${id}/files/${encodeURIComponent(fid)}/resume`, {}),
   },
 
   /** 预定：未播出影视到期自动入库并追更 */

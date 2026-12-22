@@ -22,13 +22,15 @@ export function recomputeAllStats() {
 }
 
 /**
- * 缺失检测任务：先刷新 TMDB 元数据（获取完整季集与播出日期），再重算完整度。
- * 单纯依据媒体服务器已有集数判断完整性是禁止的，所以必须先有 TMDB 预期数据。
+ * 缺失检测任务：逐个剧集强制向 TMDB 刷新元数据（获取完整季集与播出日期），再重算完整度。
+ * 单纯依据媒体服务器已有集数判断完整性是禁止的，所以必须先有 TMDB 预期数据；
+ * 这里忽略「元数据刷新间隔」的增量跳过，每部剧集都会实际请求 TMDB 进行比对。
  */
 export async function runMissingScan(ctx) {
   requireTmdb();
-  ctx.update({ status: 'running', progress: 2, step: '刷新 TMDB 元数据' });
-  const meta = await runMetadataScan(ctx, { force: false });
+  const seriesIds = mediaRepo.listSeriesIds();
+  ctx.update({ status: 'running', progress: 2, step: `刷新 TMDB 剧集元数据（${seriesIds.length} 部）` });
+  const meta = await runMetadataScan(ctx, { force: true, ids: seriesIds });
 
   ctx.throwIfCancelled();
   ctx.update({ progress: 96, step: '重算缺失剧集' });
@@ -106,23 +108,32 @@ export function getMediaMissing(mediaItemId) {
     bySeason.get(episode.season_number).push(episode);
   }
 
+  const pendingEpisodes = episodes.filter(
+    (episode) => Number(episode.aired) === 1 && !episode.available && episode.transfer_pending_at,
+  ).length;
   return {
     mediaItemId: Number(mediaItemId),
     airedEpisodes: item.aired_episode_count,
     availableEpisodes: item.available_aired_episode_count,
     missingEpisodes: item.missing_episode_count,
+    pendingEpisodes,
     completeness: item.completeness,
     metadataState: item.metadata_state,
     seasons: seasons.map((season) => {
       const list = bySeason.get(season.season_number) || [];
-      const missing = list
-        .filter((episode) => Number(episode.aired) === 1 && !episode.available)
-        .map((episode) => ({
-          episodeNumber: episode.episode_number,
-          title: episode.title,
-          airDate: episode.air_date,
-          transferPending: Boolean(episode.transfer_pending_at),
-        }));
+      const airedWithoutFile = list.filter((episode) => Number(episode.aired) === 1 && !episode.available);
+      const format = (episode) => ({
+        episodeNumber: episode.episode_number,
+        title: episode.title,
+        airDate: episode.air_date,
+        transferPending: Boolean(episode.transfer_pending_at),
+      });
+      const missing = airedWithoutFile
+        .filter((episode) => !episode.transfer_pending_at)
+        .map(format);
+      const pending = airedWithoutFile
+        .filter((episode) => Boolean(episode.transfer_pending_at))
+        .map(format);
       return {
         seasonNumber: season.season_number,
         expectedEpisodeCount: season.expected_episode_count,
@@ -130,7 +141,9 @@ export function getMediaMissing(mediaItemId) {
         airedEpisodeCount: season.aired_episode_count,
         availableEpisodeCount: season.available_episode_count,
         missingEpisodeCount: season.missing_episode_count,
+        pendingEpisodeCount: season.pending_episode_count || pending.length,
         missing,
+        pending,
       };
     }),
   };

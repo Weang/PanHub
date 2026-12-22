@@ -52,3 +52,33 @@ test('extractMediaFile 从路径文件名兜底推断分辨率/编码/容器', a
   assert.equal(plain.videoCodec, null, '文件名无编码信息不猜');
   assert.equal(plain.resolution, null);
 });
+
+test('飞牛 Jellyfin 路径解析器：无单集标题时也能用剧名 + 季集匹配路径', () => {
+  const r = new FnosJellyfinPaths({ baseUrl: 'http://x:5666', username: 'u', password: 'p' });
+  r.episodePaths.set('广州十三行|1|7', '/vol02/影音库/剧集/广州风云 (2026)/Season 01/广州风云 - S01E07.mkv');
+  // TrimMedia 对第 7 集之后不返回 title；只传剧名也必须命中
+  assert.equal(
+    r.episodePath({ seriesTitle: '广州十三行', episodeTitle: '', seasonNumber: 1, episodeNumber: 7 }),
+    '/vol02/影音库/剧集/广州风云 (2026)/Season 01/广州风云 - S01E07.mkv',
+  );
+  assert.equal(r.episodePath({ seasonNumber: 1, episodeNumber: 7 }), null, '完全没有标题时不瞎猜');
+});
+
+test('飞牛适配器 fetchEpisodes 会把剧名传给路径解析器', async () => {
+  const { FnosAdapter } = await import('../src/adapters/fnos/FnosAdapter.js');
+  const adapter = new FnosAdapter({ baseUrl: 'http://x:5666', username: 'u', password: 'p' });
+  const calls = [];
+  adapter.callApi = async () => [
+    { guid: 'ep-7', season_number: 1, episode_number: 7, title: null },
+  ];
+  adapter.jellyfinPaths = {
+    ensureLoaded: async () => {},
+    episodePath: (params) => {
+      calls.push(params);
+      return '/vol02/影音库/剧集/广州风云 (2026)/Season 01/广州风云 - S01E07.mkv';
+    },
+  };
+  const episodes = await adapter.fetchEpisodes('season-1', 1, { seriesTitle: '广州十三行' });
+  assert.equal(calls[0].seriesTitle, '广州十三行');
+  assert.equal(episodes[0].file.path, '/vol02/影音库/剧集/广州风云 (2026)/Season 01/广州风云 - S01E07.mkv');
+});

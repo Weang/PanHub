@@ -77,10 +77,13 @@ export function updateRun(id, patch = {}) {
   return getRun(id);
 }
 
-export function listRuns({ tmdbId = null, type = null, status = null, page = 1, pageSize = 20 } = {}) {
+export function listRuns({ tmdbId = null, type = null, status = null, downloadToLocal = null, page = 1, pageSize = 20 } = {}) {
   const db = getDb();
   const where = [];
   const params = {};
+  if (downloadToLocal === true || downloadToLocal === 1 || downloadToLocal === 'true') {
+    where.push('download_to_local = 1');
+  }
   if (tmdbId) {
     where.push('tmdb_id = @tmdbId');
     params.tmdbId = String(tmdbId);
@@ -150,6 +153,17 @@ export function listAutoFollowRuns() {
     )
     .all()
     .map(hydrate);
+}
+
+/**
+ * 用户取消下载时一并取消入库：状态改为 cancelled 且 moved_files 清零。
+ * pendingIngestRows 依赖 moved_files>0 判定「待同步」，清零后虚拟条目自然消失；
+ * getIngestPending 的 getLastOrganizedRun 同样依赖 moved_files>0，随之消失。
+ */
+export function cancelRunForDownload(id) {
+  return getDb()
+    .prepare("UPDATE ingest_run SET status = 'cancelled', moved_files = 0, message = '下载已取消，入库已撤销', finished_at = ? WHERE id = ?")
+    .run(new Date().toISOString(), Number(id)).changes > 0;
 }
 
 /** 取消待同步剧集的追更意向（不影响入库任务本身） */

@@ -19,11 +19,15 @@
             <div class="hero-tags">
               <span class="hero-chip solid">{{ isSeries ? '剧集' : '电影' }}</span>
               <span v-if="inLibrary" class="hero-chip ok">已入库</span>
+              <span v-else-if="ingestPending" class="hero-chip warn">已转存 · 待媒体库刷新</span>
               <span v-else class="hero-chip warn">未入库</span>
               <span v-if="isSeries && local?.missingEpisodeCount" class="hero-chip danger">
                 缺 {{ local.missingEpisodeCount }} 集
               </span>
-              <span v-if="tmdb?.status" class="hero-chip">{{ statusLabel }}</span>
+              <span v-if="isSeries && pendingEpisodeCount" class="hero-chip warn">
+                待媒体库刷新 {{ pendingEpisodeCount }} 集
+              </span>
+              <span v-if="statusLabel" class="hero-chip">{{ statusLabel }}</span>
             </div>
 
             <h1 class="hero-title">
@@ -52,15 +56,8 @@
             <p v-if="tagline" class="hero-tagline">{{ tagline }}</p>
 
             <div class="hero-actions">
-              <!-- 已入库待媒体库刷新：文件已整理到正式目录，媒体库尚未同步，不再提供入库按钮 -->
-              <template v-if="ingestPending">
-                <el-button size="large" disabled>
-                  <el-icon><Clock /></el-icon>
-                  <span>已入库待媒体库刷新</span>
-                </el-button>
-              </template>
               <!-- 未入库且未播出：只显示预定按钮，上映后自动搜寻入库并追更 -->
-              <template v-else-if="!inLibrary && isUnaired">
+              <template v-if="!inLibrary && isUnaired && !ingestPending">
                 <el-button v-if="!myReservation" type="primary" size="large" :loading="reserving" @click="reserve">
                   <el-icon><Clock /></el-icon>
                   <span>预定</span>
@@ -73,14 +70,42 @@
                   上映播出后自动搜寻入库并追更
                 </span>
               </template>
-              <!-- 未入库：已完结显示「添加入库」，未完结显示「入库并添加追更」 -->
+              <!-- 未入库（含已转存待媒体库刷新）：不限制操作，可重新入库 / 追更 / 补缺失集 -->
               <template v-else-if="!inLibrary">
-                <el-button type="primary" size="large" @click="openIngest(false)">
+                <el-button type="primary" size="large" @click="openIngest(isOngoing)">
                   <el-icon><Plus /></el-icon>
-                  <span>{{ isOngoing ? '入库并添加追更' : '添加入库' }}</span>
+                  <span>{{ ingestActionLabel }}</span>
                 </el-button>
+                <el-button
+                  v-if="local && isSeries && isOngoing"
+                  size="large"
+                  :type="hasFollowRule ? 'success' : 'default'"
+                  plain
+                  :loading="subscribing"
+                  @click="hasFollowRule ? $router.push('/follow') : subscribe()"
+                >
+                  <el-icon><Star /></el-icon>
+                  <span>{{ hasFollowRule ? '追更中' : '添加追更' }}</span>
+                </el-button>
+                <el-button
+                  v-if="local && isSeries && (local.missingEpisodeCount || pendingEpisodeCount)"
+                  size="large"
+                  @click="openSupplementDialog"
+                >
+                  <el-icon><Warning /></el-icon>
+                  <span>补缺失集</span>
+                </el-button>
+                <span
+                  v-if="ingestPending && detail.ingestPending.downloading"
+                  class="ph-muted"
+                  style="font-size: 14px; align-self: center"
+                >
+                  已下载 {{ detail.ingestPending.downloadedFiles || 0 }}/{{ detail.ingestPending.totalFiles || 0 }} 个文件，可在
+                  <router-link :to="{ name: 'downloads' }" class="download-shortcut">下载中心</router-link>
+                  查看
+                </span>
               </template>
-              <!-- 已入库：显示「播放」跳媒体服务器；未完结剧集另显示「添加追更」 -->
+              <!-- 已入库：播放 / 追更 / 补缺失集 -->
               <template v-else>
                 <el-button v-if="playUrl" type="primary" size="large" @click="play">
                   <el-icon><VideoPlay /></el-icon>
@@ -98,7 +123,7 @@
                   <span>{{ hasFollowRule ? '追更中' : '添加追更' }}</span>
                 </el-button>
                 <el-button
-                  v-if="isSeries && local.missingEpisodeCount"
+                  v-if="isSeries && (local.missingEpisodeCount || pendingEpisodeCount)"
                   size="large"
                   @click="openSupplementDialog"
                 >
@@ -156,6 +181,7 @@
                 <span class="ph-muted" style="font-size: 14px">
                   {{ seasons.length }} 季 · {{ totalEpisodes }} 集已入库
                   <template v-if="local?.missingEpisodeCount"> · <b class="danger-text">缺 {{ local.missingEpisodeCount }} 集</b></template>
+                  <template v-if="pendingEpisodeCount"> · <b class="pending-text">待刷新 {{ pendingEpisodeCount }} 集</b></template>
                 </span>
                 <el-checkbox v-if="showSpecialToggle" v-model="showSpecials" @change="onToggleSpecials">显示特别篇</el-checkbox>
               </div>
@@ -179,6 +205,7 @@
                     <span>{{ seasonLabel(season.seasonNumber) }}</span>
                     <span class="season-count">{{ season.availableEpisodeCount }}/{{ season.airedEpisodeCount || season.knownEpisodeCount }}</span>
                     <span v-if="season.missingEpisodeCount" class="season-missing">缺 {{ season.missingEpisodeCount }}</span>
+                    <span v-if="season.pendingEpisodeCount" class="season-pending">待刷新 {{ season.pendingEpisodeCount }}</span>
                   </span>
                 </button>
               </div>
@@ -195,7 +222,7 @@
                     <img v-if="episodeCover(episode)" :src="episodeCover(episode)" :alt="episode.title || '剧照'" loading="lazy" />
                     <div v-else class="episode-cover-fallback">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</div>
                     <span v-if="episode.status === 'missing'" class="episode-tag missing">缺失</span>
-                    <span v-else-if="episode.status === 'transfer_pending'" class="episode-tag pending">待更新</span>
+                    <span v-else-if="episode.status === 'transfer_pending'" class="episode-tag pending">待刷新</span>
                     <span v-else-if="episode.status === 'unaired'" class="episode-tag">未播出</span>
                   </div>
                   <div class="episode-line">
@@ -317,31 +344,29 @@
               <span class="info-label">入库时间</span>
               <span class="info-value">{{ detail.item.lastAddedAt ? formatDateTime(detail.item.lastAddedAt) : '—' }}</span>
             </div>
-          </div>
-
-          <div v-if="local && detail.fileCount" class="info-card">
-            <el-collapse>
-              <el-collapse-item name="files">
-                <template #title>
-                  <span class="ph-card-title" style="font-size: 15px">文件路径与编码（{{ detail.fileCount }}）</span>
-                </template>
-                <div v-if="!detail.fileInfoAvailable" class="ph-muted" style="font-size: 14px; line-height: 1.6">
-                  媒体服务器未返回路径/编码信息（飞牛影视需通过 8005 Jellyfin 兼容接口读取，重做一次媒体库同步后可见）。
-                </div>
-                <div v-for="group in detail.fileGroups" :key="group.serverId" class="path-group">
-                  <div class="ph-muted" style="font-size: 14px; margin-bottom: 6px">{{ group.serverName }} · {{ group.libraryName }}</div>
-                  <div v-for="(file, i) in group.files" :key="file.externalItemId || i" class="path-file">
-                    <div class="ph-row wrap" style="gap: 5px">
-                      <span v-if="file.resolution" class="ph-chip">{{ file.resolution }}</span>
-                      <span v-if="file.videoCodec" class="ph-chip">{{ file.videoCodec }}</span>
-                      <span v-if="file.audioCodec" class="ph-chip">{{ file.audioCodec }}</span>
-                      <span v-if="file.sizeBytes" class="ph-chip">{{ formatBytes(file.sizeBytes) }}</span>
+            <!-- 电影：文件路径并入「媒体文件 / 所在服务器 / 入库时间」信息组；剧集路径在单集抽屉中展示 -->
+            <div v-if="!isSeries && detail.fileCount" class="info-row path-row">
+              <span class="info-label">文件路径</span>
+              <div class="info-value path-value">
+                <template v-if="detail.fileInfoAvailable">
+                  <div v-for="group in detail.fileGroups" :key="group.serverId" class="path-group">
+                    <div class="ph-muted" style="font-size: 14px; margin-bottom: 6px">{{ group.serverName }} · {{ group.libraryName }}</div>
+                    <div v-for="(file, i) in group.files" :key="file.externalItemId || i" class="path-file">
+                      <div class="ph-row wrap" style="gap: 5px">
+                        <span v-if="file.resolution" class="ph-chip">{{ file.resolution }}</span>
+                        <span v-if="file.videoCodec" class="ph-chip">{{ file.videoCodec }}</span>
+                        <span v-if="file.audioCodec" class="ph-chip">{{ file.audioCodec }}</span>
+                        <span v-if="file.sizeBytes" class="ph-chip">{{ formatBytes(file.sizeBytes) }}</span>
+                      </div>
+                      <div class="ph-mono path-line">{{ file.path || '服务器未返回路径' }}</div>
                     </div>
-                    <div class="ph-mono path-line">{{ file.path || '服务器未返回路径' }}</div>
                   </div>
-                </div>
-              </el-collapse-item>
-            </el-collapse>
+                </template>
+                <span v-else class="ph-muted" style="font-size: 14px; font-weight: 400; line-height: 1.6">
+                  媒体服务器未返回路径/编码信息（飞牛影视需通过 8005 Jellyfin 兼容接口读取，重做一次媒体库同步后可见）。
+                </span>
+              </div>
+            </div>
           </div>
         </aside>
       </div>
@@ -444,7 +469,7 @@
     </el-dialog>
 
     <!-- 补缺失集：勾选要补齐的季/集 -->
-    <el-dialog v-model="supplementDialog" title="选择要补齐的季集" width="min(620px, 94vw)" append-to-body>
+    <el-dialog v-model="supplementDialog" title="选择要补齐的季集" width="min(720px, 94vw)" append-to-body>
       <div v-if="supplementLoading" class="ph-muted" style="padding: 16px 0">加载缺失集…</div>
       <template v-else-if="supplementSeasons.length">
         <div class="supp-tip ph-muted">点击季可展开/收起；勾选整季或其中几集，只会补齐勾选的集。</div>
@@ -482,8 +507,8 @@
               @change="toggleEpisode(season.seasonNumber, ep.episodeNumber, $event)"
             >
               <span class="supp-ep-code">{{ episodeCode(season.seasonNumber, ep.episodeNumber) }}</span>
-              <span class="supp-ep-title">{{ ep.title || '未命名' }}</span>
-              <span v-if="ep.transferPending" class="ph-chip warn">待更新</span>
+              <span class="supp-ep-title" :title="ep.title || '未命名'">{{ ep.title || '未命名' }}</span>
+              <span v-if="ep.transferPending" class="ph-chip warn supp-ep-pending">待刷新</span>
             </el-checkbox>
           </div>
         </div>
@@ -534,9 +559,10 @@ import SearchPreference from '../components/SearchPreference.vue';
 import TransferDetailTable from '../components/TransferDetailTable.vue';
 import TaskLogPanel from '../components/TaskLogPanel.vue';
 import { api } from '../api/index.js';
-import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog } from '../utils/format.js';
+import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog, isSeriesOngoing, seriesStatusLabel } from '../utils/format.js';
 import { prefsFromSettings, prefsToValues, getLastAccountId, rememberAccount } from '../utils/preference.js';
-import { openInNewTab } from '../utils/discoverOpen.js';
+import { readCachedTmdbDetail, readCachedTmdbSeason, readCachedTmdbTitle } from '../utils/detailCache.js';
+import { openInNewTab, openUrlInNewTab } from '../utils/discoverOpen.js';
 import { onServerEvent } from '../stores/app.js';
 
 const route = useRoute();
@@ -587,6 +613,10 @@ const myReservation = computed(() => {
 const collectionItems = ref([]);
 let pollTimer = null;
 let unsubscribeEvents = null;
+// 详情加载序号：路由切换 / 重新 load 时丢弃过期响应；季集加载序号用于避免静默刷新覆盖用户新选的季
+let loadSeq = 0;
+let seasonSeq = 0;
+const tmdbSeasonRefreshing = new Set();
 
 const isTmdbMode = computed(() => route.name === 'media-tmdb' || Boolean(route.params.tmdbId));
 const tmdbId = computed(() => route.params.tmdbId || detail.value?.item?.tmdbId || null);
@@ -613,17 +643,29 @@ const local = computed(() => {
 });
 /** 是否真的在库：本地条目存在且服务器上有文件（0 文件视为未入库） */
 const inLibrary = computed(() => Boolean(local.value) && Number(detail.value?.fileCount || 0) > 0);
-/** 已入库待媒体库刷新：入库任务已整理出文件，但媒体库还没同步到（此时不提供入库按钮） */
+/** 已转存待媒体库刷新：入库任务已整理出文件/下载完成，但媒体库还没同步到；仅标记状态，不阻断操作 */
 const ingestPending = computed(() => Boolean(detail.value?.ingestPending) && !inLibrary.value);
-
-// 未完结（连载中）：TMDB status 或 inProduction/下一集播出日期标志
-const isOngoing = computed(() => {
-  const status = String(tmdb.value?.status || detail.value?.item?.tmdbStatus || '').toLowerCase();
-  if (['returning series', 'in production', 'planned', 'upcoming'].includes(status)) return true;
-  if (tmdb.value?.inProduction === true || detail.value?.item?.inProduction === true) return true;
-  return Boolean(tmdb.value?.nextEpisodeAirDate || detail.value?.item?.nextEpisodeAirDate);
+/** 已转存待媒体库刷新的集数（不计入缺失，仅单独标记） */
+const pendingEpisodeCount = computed(() => {
+  const fromDetail = Number(detail.value?.pendingEpisodeCount || 0);
+  if (fromDetail) return fromDetail;
+  if (!local.value) return 0;
+  return Number(detail.value?.item?.pendingEpisodeCount || 0);
 });
+
+// 下一集播出日期：TMDB 完整详情 → tmdb-title → 本地元数据，三级兜底
+const nextEpisodeAirDate = computed(
+  () => tmdb.value?.nextEpisodeAirDate || detail.value?.tmdb?.nextEpisodeAirDate || detail.value?.item?.nextEpisodeAirDate || null,
+);
+// 剧集状态与追更入口：TMDB 明确 Returning Series，或还有今天/未来的播出集；不再照搬 TMDB 的 In Production
+const seriesStatus = computed(() => tmdb.value?.status || detail.value?.item?.tmdbStatus || '');
+const isOngoing = computed(() => isSeries.value && isSeriesOngoing(seriesStatus.value, nextEpisodeAirDate.value));
 const hasFollowRule = computed(() => Boolean(detail.value?.follow?.hasRule));
+const ingestActionLabel = computed(() => {
+  const withFollow = isSeries.value && isOngoing.value;
+  if (ingestPending.value) return withFollow ? '重新入库并添加追更' : '重新入库';
+  return withFollow ? '入库并添加追更' : '添加入库';
+});
 
 // 未播出：上映/首播日期在未来（截图里 2026 年「制作中」的剧集即属此类）
 const releaseDate = computed(() => tmdb.value?.releaseDate || detail.value?.item?.releaseDate || null);
@@ -675,7 +717,10 @@ const STATUS_MAP = {
   Rumored: '传闻中',
   PostProduction: '后期制作',
 };
-const statusLabel = computed(() => STATUS_MAP[tmdb.value?.status] || tmdb.value?.status || detail.value?.item?.tmdbStatus || '');
+const statusLabel = computed(() => {
+  if (isSeries.value) return seriesStatusLabel(seriesStatus.value, nextEpisodeAirDate.value);
+  return STATUS_MAP[tmdb.value?.status] || tmdb.value?.status || detail.value?.item?.tmdbStatus || '';
+});
 
 const LANGUAGE_MAP = { en: '英语', zh: '中文', ja: '日语', ko: '韩语', fr: '法语', de: '德语', es: '西班牙语', ru: '俄语', it: '意大利语' };
 const languageLabel = computed(() => {
@@ -759,7 +804,7 @@ const initials = computed(() => String(title.value || '?').replace(/\s+/g, '').s
 const STATUS_TEXT = {
   available: '已入库',
   missing: '已播出 · 缺失',
-  transfer_pending: '已转存 · 待媒体库更新',
+  transfer_pending: '已转存 · 待媒体库刷新',
   unaired: '尚未播出',
   special: '特别篇',
   unknown: '播出状态未知',
@@ -841,9 +886,15 @@ async function openSupplementDialog() {
   expandedSeasons.value = new Set();
   try {
     const result = await api.missing.detail(Number(mediaItemId));
-    // 只保留有缺失集且已播出的季；缺省视为无缺失
+    // 缺失集与「已转存待媒体库刷新」集都可勾选：后者仅做状态标记，仍支持重新补齐
     supplementSeasons.value = (result.seasons || [])
-      .map((season) => ({ ...season, missing: season.missing || [] }))
+      .map((season) => ({
+        ...season,
+        missing: [
+          ...(season.missing || []),
+          ...(season.pending || []).map((episode) => ({ ...episode, transferPending: true })),
+        ].sort((a, b) => Number(a.episodeNumber) - Number(b.episodeNumber)),
+      }))
       .filter((season) => season.missing.length);
   } catch (error) {
     ElMessage.error(error.message);
@@ -967,7 +1018,7 @@ function play() {
     ElMessage.info('该条目所在媒体服务器未配置外网播放地址');
     return;
   }
-  window.open(playUrl.value, '_blank', 'noopener,noreferrer');
+  openUrlInNewTab(playUrl.value);
 }
 
 async function loadReservations() {
@@ -1067,10 +1118,11 @@ async function loadCollectionMembers() {
   if (!collection?.id) return;
   try {
     const result = await api.movieCollections.detail(collection.id);
+    if (movieCollection.value?.id !== collection.id) return;
     collectionItems.value = result?.items || [];
   } catch {
     // 合集成员拉取失败不影响详情页主体，海报区显示空态即可
-    collectionItems.value = [];
+    if (movieCollection.value?.id === collection.id) collectionItems.value = [];
   }
 }
 
@@ -1137,32 +1189,87 @@ function firstRegularSeason(seasonList = []) {
   return seasonList.find((season) => Number(season.seasonNumber) !== 0) || null;
 }
 
-async function loadEpisodes(seasonNumber) {
+function tmdbDetailType(kind) {
+  return kind === 'series' ? 'tv' : 'movie';
+}
+
+/** TMDB 季集结果映射为页面同构的集列表（纯 TMDB 模式使用） */
+function mapTmdbSeasonEpisodes(result, seasonNumber, pendingIngest) {
+  const today = new Date().toISOString().slice(0, 10);
+  return (result?.episodes || []).map((episode) => ({
+    id: `tmdb-${seasonNumber}-${episode.episodeNumber}`,
+    seasonNumber,
+    episodeNumber: episode.episodeNumber,
+    title: episode.title,
+    status: episode.airDate && episode.airDate > today ? 'unaired' : (pendingIngest ? 'transfer_pending' : 'missing'),
+    airDate: episode.airDate,
+    availability: [],
+    transferPending: pendingIngest,
+  }));
+}
+
+async function loadEpisodes(seasonNumber, { silent = false } = {}) {
   if (seasonNumber === null || seasonNumber === undefined) return;
-  episodesLoading.value = true;
-  try {
-    if (!detail.value?.item?.id) {
-      // 本地无条目（纯 TMDB 模式）：拉 TMDB 预期集，每集标记为未入库
-      const result = await api.discover.tmdbSeason({ tmdbId: route.params.tmdbId, seasonNumber });
-      const today = new Date().toISOString().slice(0, 10);
-      episodes.value = (result.episodes || []).map((episode) => ({
-        id: `tmdb-${seasonNumber}-${episode.episodeNumber}`,
-        seasonNumber,
-        episodeNumber: episode.episodeNumber,
-        title: episode.title,
-        status: episode.airDate && episode.airDate > today ? 'unaired' : 'missing',
-        airDate: episode.airDate,
-        availability: [],
-      }));
-    } else {
-      const result = await api.media.episodes(detail.value.item.id, seasonNumber);
-      episodes.value = result.episodes;
+  const requestId = ++seasonSeq;
+  const isCurrent = () => requestId === seasonSeq && Number(selectedSeason.value) === Number(seasonNumber);
+
+  if (!detail.value?.item?.id) {
+    // 本地无条目（纯 TMDB 模式）：拉 TMDB 预期集；已转存待刷新的集标为 transfer_pending 而不是缺失
+    const tmdbId = String(route.params.tmdbId || detail.value?.item?.tmdbId || '');
+    if (!tmdbId) return;
+    const pendingIngest = Boolean(detail.value?.ingestPending);
+    const apply = (result) => {
+      if (!isCurrent()) return;
+      episodes.value = mapTmdbSeasonEpisodes(result, seasonNumber, pendingIngest);
+    };
+    // 先从本地数据库缓存读取：有缓存立即填充，再静默请求 TMDB 刷新（后端写回数据库）
+    const cached = await readCachedTmdbSeason(tmdbId, seasonNumber);
+    if (!isCurrent()) return;
+    if (cached) {
+      episodesLoading.value = false;
+      apply(cached);
+      const refreshKey = `${tmdbId}:${seasonNumber}`;
+      if (!tmdbSeasonRefreshing.has(refreshKey)) {
+        tmdbSeasonRefreshing.add(refreshKey);
+        api.discover.tmdbSeason({ tmdbId, seasonNumber })
+          .then((fresh) => {
+            if (selectedSeason.value !== null && selectedSeason.value !== undefined && Number(selectedSeason.value) === Number(seasonNumber)) {
+              episodes.value = mapTmdbSeasonEpisodes(fresh, seasonNumber, Boolean(detail.value?.ingestPending));
+            }
+          })
+          .catch(() => {})
+          .finally(() => tmdbSeasonRefreshing.delete(refreshKey));
+      }
+      return;
     }
+
+    if (!silent) episodesLoading.value = true;
+    try {
+      const result = await api.discover.tmdbSeason({ tmdbId, seasonNumber });
+      apply(result);
+    } catch (error) {
+      if (!silent) {
+        ElMessage.error(error.message);
+        if (isCurrent()) episodes.value = [];
+      }
+    } finally {
+      if (!silent) episodesLoading.value = false;
+    }
+    return;
+  }
+
+  if (!silent) episodesLoading.value = true;
+  try {
+    const result = await api.media.episodes(detail.value.item.id, seasonNumber);
+    if (!isCurrent()) return;
+    episodes.value = result.episodes;
   } catch (error) {
-    ElMessage.error(error.message);
-    episodes.value = [];
+    if (!silent) {
+      ElMessage.error(error.message);
+      if (isCurrent()) episodes.value = [];
+    }
   } finally {
-    episodesLoading.value = false;
+    if (!silent) episodesLoading.value = false;
   }
 }
 
@@ -1187,91 +1294,229 @@ function openEpisode(episode) {
   episodeDrawer.value = true;
 }
 
+/** 用 TMDB 季概览构造与本地同构的 detail（本地无条目 / 待刷新状态） */
+function buildSyntheticTmdbDetail(info, full) {
+  const kind = full?.type === 'series' || info?.type === 'series' || route.params.type === 'series' ? 'series' : 'movie';
+  const seasonList = full?.seasonList || [];
+  const pendingIngest = Boolean(info?.ingestPending);
+  const seasons = seasonList.map((season) => ({
+    seasonNumber: season.seasonNumber,
+    name: season.name,
+    airedEpisodeCount: season.episodeCount,
+    knownEpisodeCount: season.episodeCount,
+    availableEpisodeCount: 0,
+    missingEpisodeCount: pendingIngest ? 0 : season.episodeCount,
+    pendingEpisodeCount: pendingIngest ? season.episodeCount : 0,
+  }));
+  return {
+    item: {
+      id: null,
+      type: kind,
+      tmdbId: String(info?.tmdbId || route.params.tmdbId || full?.tmdbId || ''),
+      title: info?.title || full?.title,
+      year: info?.year ?? (full?.releaseDate ? Number(String(full.releaseDate).slice(0, 4)) : null),
+      rating: info?.rating ?? full?.rating,
+      posterUrl: info?.posterUrl || full?.posterUrl,
+      backdropUrl: info?.backdropUrl || full?.backdropUrl,
+    },
+    fileCount: 0,
+    fileGroups: [],
+    seasons,
+    pendingEpisodeCount: pendingIngest ? seasons.reduce((sum, season) => sum + season.pendingEpisodeCount, 0) : 0,
+    overview: info?.overview || full?.overview,
+    ingestPending: info?.ingestPending || null,
+  };
+}
+
+function applySyntheticTmdbDetail(info, full, { keepSeason = false } = {}) {
+  const next = buildSyntheticTmdbDetail(info, full);
+  detail.value = next;
+  if (!keepSeason || selectedSeason.value === null) {
+    const firstSeason = firstRegularSeason(next.seasons);
+    if (firstSeason) {
+      selectedSeason.value = firstSeason.seasonNumber;
+      loadEpisodes(firstSeason.seasonNumber);
+    }
+  }
+  return next;
+}
+
+/** 用 tmdb-title + tmdb-detail 更新页面（本地有记录时复用车详情，否则用 TMDB 季概览） */
+async function applyTmdbModeDetail(info, full, seq, { keepSeason = false, silent = false } = {}) {
+  tmdb.value = full ? { ...full, local: info?.local ?? null } : info;
+  if (info?.local?.mediaItemId) {
+    try {
+      // 本地已有条目：复用影视库详情数据（含 fileGroups 播放链接、真实季与集），与本地详情完全一致
+      const localDetail = await api.media.detail(info.local.mediaItemId);
+      if (seq !== loadSeq) return;
+      detail.value = localDetail;
+      if (localDetail.item.type === 'series') {
+        const existing = keepSeason && selectedSeason.value !== null && selectedSeason.value !== undefined
+          ? localDetail.seasons.find((season) => Number(season.seasonNumber) === Number(selectedSeason.value))
+          : null;
+        const target = existing || firstRegularSeason(localDetail.seasons);
+        if (target) {
+          const keep = Boolean(existing);
+          if (!keep) selectedSeason.value = target.seasonNumber;
+          loadEpisodes(selectedSeason.value, { silent: keep });
+        }
+      }
+      return;
+    } catch (error) {
+      // 本地条目可能已被删除或接口异常：回退到 TMDB 预期季结构，不阻塞页面
+      if (seq !== loadSeq) return;
+      if (!silent && !full) throw error;
+    }
+  }
+  applySyntheticTmdbDetail(info, full, { keepSeason });
+}
+
+/** TMDB 模式的静默刷新：拿到最新 tmdb-title / tmdb-detail 后静默更新页面与缓存 */
+async function revalidateTmdbMode({ kind, tmdbId, seq, info: cachedInfo, full: cachedFull }) {
+  const [titleResult, fullResult] = await Promise.allSettled([
+    api.resources.tmdbTitle({ tmdbId, type: kind }),
+    api.discover.tmdbDetail({ tmdbId, type: tmdbDetailType(kind) }),
+  ]);
+  if (seq !== loadSeq) return;
+
+  const info = titleResult.status === 'fulfilled' ? titleResult.value : cachedInfo;
+  const full = fullResult.status === 'fulfilled' ? fullResult.value : cachedFull;
+  if (titleResult.status !== 'fulfilled' && fullResult.status !== 'fulfilled') return;
+
+  const nextTmdb = full ? { ...full, local: info?.local ?? null } : info;
+  if (nextTmdb) tmdb.value = nextTmdb;
+
+  const localIdBefore = detail.value?.item?.id || null;
+  const localIdAfter = info?.local?.mediaItemId || null;
+  const pendingBefore = Boolean(detail.value?.ingestPending);
+  const pendingAfter = Boolean(info?.ingestPending);
+
+  if (String(localIdBefore ?? '') !== String(localIdAfter ?? '')) {
+    // 本地是否入库发生变化：按新数据重建结构，保留用户当前选中的季
+    await applyTmdbModeDetail(info, full, seq, { keepSeason: true, silent: true });
+    if (seq !== loadSeq) return;
+    if (!localIdAfter && selectedSeason.value !== null && selectedSeason.value !== undefined) {
+      // 从本地条目切回纯 TMDB 结构时，重新加载当前季的 TMDB 预期集
+      loadEpisodes(selectedSeason.value, { silent: true });
+    }
+    return;
+  }
+  if (!localIdAfter) {
+    // 纯 TMDB 模式：静默更新季结构与待刷新状态
+    applySyntheticTmdbDetail(info, full, { keepSeason: true });
+    if ((pendingBefore !== pendingAfter || fullResult.status === 'fulfilled') && selectedSeason.value !== null && selectedSeason.value !== undefined) {
+      loadEpisodes(selectedSeason.value, { silent: true });
+    }
+  }
+}
+
+async function loadTmdbMode(seq) {
+  const tmdbId = String(route.params.tmdbId || '');
+  const kind = route.params.type === 'series' ? 'series' : 'movie';
+  // 先从本地数据库缓存读取（只查库、不请求 TMDB）
+  const [cachedInfo, cachedFull] = await Promise.all([
+    readCachedTmdbTitle(kind, tmdbId),
+    readCachedTmdbDetail(tmdbDetailType(kind), tmdbId),
+  ]);
+  if (seq !== loadSeq) return;
+
+  if (cachedInfo || cachedFull) {
+    // 先用缓存填充，让页面立即可见
+    const info = cachedInfo || {
+      tmdbId,
+      type: kind,
+      title: cachedFull?.title,
+      originalTitle: cachedFull?.originalTitle,
+      overview: cachedFull?.overview,
+      posterUrl: cachedFull?.posterUrl,
+      backdropUrl: cachedFull?.backdropUrl,
+      rating: cachedFull?.rating,
+      year: cachedFull?.releaseDate ? Number(String(cachedFull.releaseDate).slice(0, 4)) : null,
+      local: null,
+      ingestPending: null,
+    };
+    await applyTmdbModeDetail(info, cachedFull, seq, { keepSeason: false });
+    if (seq !== loadSeq) return;
+    // 再静默拉取 TMDB 最新数据，拿到后更新页面（后端同步写回数据库缓存）
+    revalidateTmdbMode({ kind, tmdbId, seq, info, full: cachedFull });
+    return;
+  }
+
+  const [titleResult, fullResult] = await Promise.allSettled([
+    api.resources.tmdbTitle({ tmdbId, type: kind }),
+    api.discover.tmdbDetail({ tmdbId, type: tmdbDetailType(kind) }),
+  ]);
+  if (seq !== loadSeq) return;
+  if (titleResult.status !== 'fulfilled') throw titleResult.reason;
+  const info = titleResult.value;
+  const full = fullResult.status === 'fulfilled' ? fullResult.value : null;
+  await applyTmdbModeDetail(info, full, seq, { keepSeason: false });
+}
+
+async function loadLocalMode(seq) {
+  const result = await api.media.detail(route.params.id);
+  if (seq !== loadSeq) return;
+  detail.value = result;
+  const firstSeason = firstRegularSeason(result.seasons);
+  if (result.item.type === 'series' && firstSeason) {
+    selectedSeason.value = firstSeason.seasonNumber;
+    loadEpisodes(firstSeason.seasonNumber);
+  }
+  if (!result.item.tmdbId) return;
+  const tmdbType = result.item.type === 'series' ? 'tv' : 'movie';
+  // 优先读本地数据库里的 TMDB 缓存，再静默刷新（后端自动写回数据库）
+  const cached = await readCachedTmdbDetail(tmdbType, result.item.tmdbId);
+  if (seq !== loadSeq) return;
+  const applyFresh = (fresh) => {
+    if (seq !== loadSeq) return;
+    tmdb.value = fresh;
+  };
+  if (cached) {
+    tmdb.value = cached;
+    api.discover.tmdbDetail({ tmdbId: result.item.tmdbId, type: tmdbType })
+      .then(applyFresh)
+      .catch(() => {});
+    return;
+  }
+  // 首次没有缓存：TMDB 详情是增强信息，失败不影响本地数据展示
+  try {
+    const fresh = await api.discover.tmdbDetail({ tmdbId: result.item.tmdbId, type: tmdbType });
+    applyFresh(fresh);
+  } catch {
+    if (seq === loadSeq) tmdb.value = null;
+  }
+}
+
 async function load() {
+  const seq = ++loadSeq;
+  seasonSeq += 1;
   loading.value = true;
   posterFailed.value = false;
   tmdb.value = null;
   detail.value = null;
   selectedSeason.value = null;
   episodes.value = [];
+  episodesLoading.value = false;
+  doubanCoverUrl.value = '';
   try {
     if (isTmdbMode.value) {
       // TMDB 条目：本地可能没有记录，用 tmdb-title 的本地匹配 + tmdb-detail 的完整信息组装成同一份 detail
-      const kind = route.params.type === 'series' ? 'series' : 'movie';
-      const info = await api.resources.tmdbTitle({ tmdbId: route.params.tmdbId, type: kind });
-      let full = null;
-      try {
-        full = await api.discover.tmdbDetail({ tmdbId: route.params.tmdbId, type: kind === 'series' ? 'tv' : 'movie' });
-      } catch {
-        full = null;
-      }
-      // tmdb-detail 提供 cast/recommendations/seasonList，补足 tmdb-title 缺失的字段
-      tmdb.value = full ? { ...full, local: info.local } : info;
-      if (info.local?.mediaItemId) {
-        // 本地已有条目：复用影视库详情数据（含 fileGroups 播放链接、真实季与集），与本地详情完全一致
-        const localDetail = await api.media.detail(info.local.mediaItemId);
-        detail.value = localDetail;
-        const firstSeason = firstRegularSeason(localDetail.seasons);
-        if (localDetail.item.type === 'series' && firstSeason) {
-          selectedSeason.value = firstSeason.seasonNumber;
-          loadEpisodes(firstSeason.seasonNumber);
-        }
-      } else {
-        // 本地无条目：用 TMDB 季概览构造与本地同构的 seasons（无本地文件）
-        const seasonList = full?.seasonList || [];
-        const seasons = seasonList.map((season) => ({
-          seasonNumber: season.seasonNumber,
-          name: season.name,
-          airedEpisodeCount: season.episodeCount,
-          knownEpisodeCount: season.episodeCount,
-          availableEpisodeCount: 0,
-          missingEpisodeCount: season.episodeCount,
-        }));
-        detail.value = {
-          item: { id: null, type: kind, tmdbId: String(route.params.tmdbId), title: info.title || full?.title, year: info.year, rating: info.rating, posterUrl: info.posterUrl, backdropUrl: info.backdropUrl },
-          fileCount: 0,
-          fileGroups: [],
-          seasons,
-          overview: info.overview || full?.overview,
-          ingestPending: info.ingestPending || null,
-        };
-        const firstSeason = firstRegularSeason(seasons);
-        if (firstSeason) {
-          selectedSeason.value = firstSeason.seasonNumber;
-          loadEpisodes(firstSeason.seasonNumber);
-        }
-      }
+      await loadTmdbMode(seq);
     } else {
-      const result = await api.media.detail(route.params.id);
-      detail.value = result;
-      const firstSeason = firstRegularSeason(result.seasons);
-      if (result.item.type === 'series' && firstSeason) {
-        selectedSeason.value = firstSeason.seasonNumber;
-        loadEpisodes(firstSeason.seasonNumber);
-      }
-      // TMDB 详情是增强信息，失败不影响本地数据展示
-      if (result.item.tmdbId) {
-        try {
-          tmdb.value = await api.discover.tmdbDetail({
-            tmdbId: result.item.tmdbId,
-            type: result.item.type === 'series' ? 'tv' : 'movie',
-          });
-        } catch {
-          tmdb.value = null;
-        }
-      }
+      await loadLocalMode(seq);
     }
-    doubanCoverUrl.value = '';
+    if (seq !== loadSeq) return;
     if (isSeries.value) loadDoubanFallback();
     // 所属合集：加载成员海报（不阻塞详情页主体）
     if (movieCollection.value?.id) loadCollectionMembers();
     else collectionItems.value = [];
     loadReservations();
   } catch (error) {
+    if (seq !== loadSeq) return;
     ElMessage.error(error.message);
     detail.value = null;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -1459,6 +1704,23 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+.download-shortcut {
+  color: #2f74d8;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.download-shortcut:hover {
+  color: #1f5fc0;
+  text-decoration: underline;
+}
+:global(html.dark) .download-shortcut {
+  color: #8fc1ff;
+}
+:global(html.dark) .download-shortcut:hover {
+  color: #b9dcff;
 }
 .body-grid {
   display: grid;
@@ -1716,6 +1978,24 @@ onBeforeUnmount(() => {
   text-align: right;
   word-break: break-word;
 }
+.info-row.path-row {
+  align-items: flex-start;
+}
+.path-value {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-weight: 400;
+}
+.path-value .path-group + .path-group {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ph-border);
+}
+.path-value .path-file:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
 .season-tabs {
   display: flex;
   gap: 10px;
@@ -1778,6 +2058,17 @@ onBeforeUnmount(() => {
   background: var(--ph-danger-soft);
   border-radius: 4px;
   padding: 1px 5px;
+}
+.season-pending {
+  font-size: 14.5px;
+  color: var(--ph-warn, #b8860b);
+  background: rgba(184, 134, 11, 0.14);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.pending-text {
+  color: var(--ph-warn, #b8860b);
+  font-weight: 600;
 }
 .episode-grid {
   display: flex;
@@ -1883,10 +2174,52 @@ onBeforeUnmount(() => {
 .supp-season-arrow { font-size: 14px; color: var(--ph-text-3); transition: transform 0.2s; }
 .supp-season-arrow.expanded { transform: rotate(90deg); }
 .supp-season-progress { font-size: 13.5px; margin-top: 2px; padding-left: 18px; }
-.supp-episodes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; padding: 10px 12px; border-top: 1px solid var(--ph-border); }
-.supp-episodes :deep(.el-checkbox) { margin-right: 0; height: 26px; }
-.supp-ep-code { font-family: var(--ph-mono); color: var(--ph-accent); margin-right: 6px; }
-.supp-ep-title { color: var(--ph-text-2); }
+.supp-episodes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 16px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--ph-border);
+}
+.supp-episodes :deep(.el-checkbox) {
+  margin-right: 0;
+  height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+}
+.supp-episodes :deep(.el-checkbox__input) {
+  flex: none;
+}
+.supp-episodes :deep(.el-checkbox__label) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.supp-ep-code {
+  font-family: var(--ph-mono);
+  color: var(--ph-accent);
+  flex: none;
+}
+.supp-ep-title {
+  color: var(--ph-text-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.supp-ep-pending {
+  flex: none;
+  font-size: 13px;
+  padding: 0 5px;
+}
 @media (max-width: 560px) { .supp-episodes { grid-template-columns: 1fr; } }
 .episode-line {
   display: flex;

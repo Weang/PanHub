@@ -3,6 +3,7 @@ import { ADAPTER_TYPES } from '../../adapters/index.js';
 import { config } from '../../config.js';
 import { getDatabaseSize } from '../../database/client.js';
 import { ok } from '../../utils/respond.js';
+import { listLocalDirs } from './localDir.service.js';
 
 const router = Router();
 
@@ -37,6 +38,11 @@ router.get('/meta', (req, res) => {
       auth: { available: false, stage: null, reason: '不开发：定位为内网单用户工具，请勿直接暴露公网' },
     },
   });
+});
+
+/** 本地目录浏览：只列子目录，供设置页选择 PanHub 运行环境内的绝对路径 */
+router.get('/local-dirs', async (req, res) => {
+  ok(res, await listLocalDirs(req.query.path ? String(req.query.path) : ''));
 });
 
 export default router;

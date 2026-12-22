@@ -14,6 +14,7 @@ const RE = {
 };
 
 const PREF_FIELDS = ['resolution1080p', 'resolution4k', 'dolbyVision', 'hdr', 'highFps', 'highBitrate', 'blockCamVersion'];
+const MAX_SIZE_KEY = 'maxSizeGb';
 
 /**
  * 影院偷拍/枪版标记：TC(TeleCine)、TS(TeleSync)、CAM、枪版、抢先版等。
@@ -30,10 +31,12 @@ function boolSetting(key) {
   return value === true || String(value ?? 'false') === 'true';
 }
 
-/** 读取搜寻偏好配置（每次读取，便于设置改动后立即生效）；含 6 个画质项与 1 个屏蔽开关 */
+/** 读取搜寻偏好配置（每次读取，便于设置改动后立即生效）；含 6 个画质项、屏蔽开关与最大体积限制 */
 export function readQualityPreference() {
   const prefs = {};
   for (const field of PREF_FIELDS) prefs[field] = boolSetting(`preference.${field}`);
+  const rawMax = Number(getSetting('preference.maxSizeGb')) || 0;
+  prefs[MAX_SIZE_KEY] = rawMax > 0 ? rawMax : 0;
   return prefs;
 }
 
@@ -44,7 +47,23 @@ export function normalizePreference(input = null) {
   const pick = (key) => input[key] === undefined ? base[key] : (input[key] === true || input[key] === 'true');
   const prefs = {};
   for (const field of PREF_FIELDS) prefs[field] = pick(field);
+  if (input[MAX_SIZE_KEY] === undefined || input[MAX_SIZE_KEY] === null || input[MAX_SIZE_KEY] === '') {
+    prefs[MAX_SIZE_KEY] = base[MAX_SIZE_KEY];
+  } else {
+    const parsed = Number(input[MAX_SIZE_KEY]);
+    prefs[MAX_SIZE_KEY] = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
   return prefs;
+}
+
+/** 资源体积是否超过搜寻偏好的最大限制（GB）；未知体积不拦截 */
+export function exceedsMaxSize(item = {}, prefs = null) {
+  const p = prefs || readQualityPreference();
+  const maxGb = Number(p?.[MAX_SIZE_KEY]) || 0;
+  if (maxGb <= 0) return false;
+  const size = Number(item?.sizeBytes);
+  if (!Number.isFinite(size) || size <= 0) return false;
+  return size > maxGb * 1024 * 1024 * 1024;
 }
 
 /**

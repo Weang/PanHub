@@ -2,6 +2,7 @@ import { getDb } from '../../database/client.js';
 import { requireTmdb } from '../metadata/metadata.service.js';
 import { logger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
+import { getTmdbCache, setTmdbCache, tmdbCacheKeys } from '../../utils/tmdbCache.js';
 
 /**
  * 「按 TMDB 影视条目搜资源」的查询层。
@@ -92,7 +93,10 @@ export function findLocalByTmdbId(tmdbId, type = null) {
       `SELECT mi.id, mi.type, mi.title, mi.year, mi.missing_episode_count, mi.episode_count,
               mi.aired_episode_count, mi.available_aired_episode_count, mi.completeness, mi.poster_url,
               (SELECT COUNT(*) FROM media_file mf WHERE mf.media_item_id = mi.id) AS file_count,
-              (SELECT COUNT(*) FROM media_item_source src WHERE src.media_item_id = mi.id) AS source_count
+              (SELECT COUNT(*) FROM media_item_source src WHERE src.media_item_id = mi.id) AS source_count,
+              (SELECT COUNT(*) FROM episode e WHERE e.media_item_id = mi.id AND e.aired = 1
+                 AND e.transfer_pending_at IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id)) AS pending_episode_count
        FROM media_item mi
        WHERE ${clause}
        ORDER BY mi.id ASC LIMIT 1`,
@@ -111,6 +115,7 @@ export function findLocalByTmdbId(tmdbId, type = null) {
     airedEpisodeCount: row.aired_episode_count,
     availableAiredEpisodeCount: row.available_aired_episode_count,
     missingEpisodeCount: row.missing_episode_count,
+    pendingEpisodeCount: row.pending_episode_count || 0,
     completeness: row.completeness,
   };
 }
@@ -129,7 +134,20 @@ function ingestPendingFor(tmdbId, isSeries, local) {
     )
     .get(String(tmdbId), isSeries ? 'series' : 'movie');
   if (!row) return null;
-  return { runId: row.id, movedFiles: row.moved_files, finishedAt: row.finished_at || null };
+  // 下载中：入库勾选了下载到本地，异步下载仍在进行（详情页据此显示「下载完成后可入库」）
+  const download = getDb()
+    .prepare('SELECT id, status, downloaded_files, total_files FROM download_run WHERE ingest_run_id = ? ORDER BY id DESC LIMIT 1')
+    .get(row.id);
+  const downloading = Boolean(download && ['pending', 'running'].includes(download.status));
+  return {
+    runId: row.id,
+    movedFiles: row.moved_files,
+    finishedAt: row.finished_at || null,
+    downloading,
+    downloadRunId: download?.id || null,
+    downloadedFiles: download?.downloaded_files || 0,
+    totalFiles: download?.total_files || 0,
+  };
 }
 
 /** 获取某 TMDB 条目的详情（用于添加确认弹窗与详情页展示） */
@@ -147,7 +165,7 @@ export async function getTmdbTitle({ tmdbId, type = 'movie' } = {}) {
     : Number(detail.runtime || 0) || null;
   const local = findLocalByTmdbId(id, isSeries ? 'series' : 'movie');
 
-  return {
+  const result = {
     tmdbId: id,
     type: isSeries ? 'series' : 'movie',
     title: isSeries ? detail.name : detail.title,
@@ -162,11 +180,28 @@ export async function getTmdbTitle({ tmdbId, type = 'movie' } = {}) {
     runtime,
     genres: (detail.genres || []).map((item) => item.name).filter(Boolean),
     status: detail.status || null,
+    nextEpisodeAirDate: isSeries ? (detail.next_episode_to_air?.air_date || null) : null,
     seasons: isSeries ? Number(detail.number_of_seasons || 0) || null : null,
     episodes: isSeries ? Number(detail.number_of_episodes || 0) || null : null,
     local,
     ingestPending: ingestPendingFor(id, isSeries, local),
   };
+  setTmdbCache(tmdbCacheKeys.title(isSeries ? 'series' : 'movie', id), result);
+  return result;
+}
+
+/**
+ * 读取本地数据库缓存的基础条目信息（不请求 TMDB）；无缓存返回 null。
+ * local / ingestPending 属于本地动态状态，读取时按当前数据库重新计算，避免缓存过期。
+ */
+export function getCachedTmdbTitle({ tmdbId, type = 'movie' } = {}) {
+  const id = String(tmdbId || '').trim();
+  if (!/^\d+$/.test(id)) return null;
+  const isSeries = type === 'series';
+  const cached = getTmdbCache(tmdbCacheKeys.title(isSeries ? 'series' : 'movie', id));
+  if (!cached) return null;
+  const local = findLocalByTmdbId(id, isSeries ? 'series' : 'movie');
+  return { ...cached, local, ingestPending: ingestPendingFor(id, isSeries, local) };
 }
 
 /**

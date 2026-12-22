@@ -47,7 +47,7 @@
     </div>
 
     <div class="ph-card" style="margin-top: 14px">
-      <el-table class="task-table" v-loading="loading" :data="tasks" size="small" @row-click="openDetail">
+      <el-table class="task-table" v-loading="loading" :data="tasks" row-key="id" size="small" @row-click="openDetail">
         <el-table-column label="任务" min-width="200">
           <template #default="{ row }">
             <div class="task-name">{{ row.typeLabel }}<template v-if="row.title"> · {{ row.title }}</template></div>
@@ -230,21 +230,80 @@ function syncQuery() {
   }
 }
 
-async function fetchPage(pageNumber, { append = false } = {}) {
-  const document = await api.tasks.list({
+/** 只比较表格真正展示的字段，数据无变化时不替换数组，避免无意义的整表重渲染 */
+function tasksDigest(list) {
+  return JSON.stringify(
+    list.map((task) => [
+      task.id,
+      task.typeLabel,
+      task.title,
+      task.status,
+      task.progress,
+      task.currentStep,
+      task.createdAt,
+      task.startedAt,
+      task.finishedAt,
+      task.error,
+    ]),
+  );
+}
+let tasksDigestValue = '';
+let silentRefreshing = false;
+
+function buildTaskParams(pageNumber) {
+  return {
     status: status.value,
     type: type.value || undefined,
     q: q.value || undefined,
     page: pageNumber,
     pageSize: pageSize.value,
-  });
+  };
+}
+
+async function fetchPage(pageNumber, { append = false } = {}) {
+  const document = await api.tasks.list(buildTaskParams(pageNumber));
   if (append) {
     const seen = new Set(tasks.value.map((task) => task.id));
-    for (const task of document.items) if (!seen.has(task.id)) tasks.value.push(task);
+    const next = [...tasks.value];
+    for (const task of document.items) if (!seen.has(task.id)) next.push(task);
+    tasks.value = next;
+    tasksDigestValue = tasksDigest(next);
   } else {
     tasks.value = document.items;
+    tasksDigestValue = tasksDigest(document.items);
   }
   total.value = document.total;
+}
+
+/** 静默刷新：不显示 loading 遮罩、不清空列表，逐页取回后整体替换并做内容摘要去重 */
+async function silentReload() {
+  if (loading.value || loadingMore.value || silentRefreshing) return;
+  silentRefreshing = true;
+  try {
+    const targetPage = Math.max(Number(page.value) || 1, 1);
+    const collected = [];
+    const seen = new Set();
+    let nextTotal = total.value;
+    for (let current = 1; current <= targetPage; current += 1) {
+      const document = await api.tasks.list(buildTaskParams(current));
+      for (const task of document.items) {
+        if (seen.has(task.id)) continue;
+        seen.add(task.id);
+        collected.push(task);
+      }
+      nextTotal = document.total;
+      if (document.items.length < pageSize.value) break;
+    }
+    total.value = nextTotal;
+    if (tasksDigest(collected) !== tasksDigestValue) {
+      tasksDigestValue = tasksDigest(collected);
+      tasks.value = collected;
+    }
+  } catch {
+    // 静默刷新失败不打扰用户，等下一次事件再试
+  } finally {
+    silentRefreshing = false;
+  }
 }
 
 async function load({ silent = false, append = false } = {}) {
@@ -262,11 +321,14 @@ async function load({ silent = false, append = false } = {}) {
     }
     return;
   }
+  if (silent) {
+    await silentReload();
+    return;
+  }
   loading.value = true;
   try {
     // 从 URL 恢复深页码时，逐页补齐到目标页，才能定位到原来的列表位置
     const targetPage = Math.max(Number(page.value) || 1, 1);
-    tasks.value = [];
     let loaded = 0;
     for (let current = 1; current <= targetPage; current += 1) {
       try {
@@ -402,13 +464,14 @@ async function cleanup() {
 
 let unsubscribe = null;
 let timer = null;
-function scheduleRefresh() {
+/** 活跃任务高频上报进度时放慢刷新频率，终态变更时快速刷新 */
+function scheduleRefresh(delay = 1000) {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
     load({ silent: true });
     if (drawerVisible.value && activeTask.value) refreshDetail(activeTask.value.id);
-  }, 500);
+  }, delay);
 }
 
 // 浏览器前进/后退：以 URL 为准恢复筛选与页码
@@ -431,8 +494,11 @@ onMounted(async () => {
   } catch {
     types.value = [];
   }
-  unsubscribe = onServerEvent((eventType) => {
-    if (eventType === 'task.created' || eventType === 'task.updated') scheduleRefresh();
+  unsubscribe = onServerEvent((eventType, data) => {
+    if (eventType !== 'task.created' && eventType !== 'task.updated') return;
+    const finalStatuses = ['completed', 'failed', 'cancelled'];
+    const active = data && typeof data === 'object' && data.status && !finalStatuses.includes(data.status);
+    scheduleRefresh(active ? 1000 : 300);
   });
 });
 

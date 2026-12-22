@@ -1,13 +1,15 @@
 import { taskQueue } from './task.queue.js';
 import { runLibrarySync } from '../library/sync.service.js';
 import * as libraryService from '../library/library.service.js';
+import * as libraryRepo from '../library/library.repository.js';
 import { Errors } from '../../utils/errors.js';
 import { runMetadataScan } from '../metadata/metadata.service.js';
-import { runMissingScan } from '../missing/missing.service.js';
-import { getSetting, getTmdbSettings } from '../settings/settings.service.js';
+import { runMissingScan, recomputeAllStats } from '../missing/missing.service.js';
+import { getTmdbSettings } from '../settings/settings.service.js';
 import { runTransferTask } from '../transfer/transfer.service.js';
 import { searchResources } from '../resource/resource.service.js';
 import {
+  attachPendingFollowRules,
   runFollowCheck,
   runFollowConfirm,
   runFollowRule,
@@ -16,28 +18,70 @@ import {
 } from '../follow/follow.service.js';
 import { refreshAllCollections, syncCollectionsFromLibrary } from '../collection/collection.service.js';
 import { runIngest } from '../ingest/ingest.service.js';
+import { runDownload } from '../download/download.service.js';
 import { runReservation } from '../reservation/reservation.service.js';
+
+/** 让子流程（媒体库同步、元数据扫描）的 0-100 进度映射到整条任务的指定区间 */
+function withProgressRange(ctx, from, to) {
+  return {
+    ...ctx,
+    update: (patch = {}) => {
+      if (patch.progress === undefined || patch.progress === null) return ctx.update(patch);
+      const ratio = Math.max(0, Math.min(1, Number(patch.progress) / 100));
+      return ctx.update({ ...patch, progress: from + (to - from) * ratio });
+    },
+  };
+}
 
 /** 注册任务处理器：所有耗时操作统一在任务队列中执行 */
 export function registerTaskHandlers(queue = taskQueue) {
   queue.register('library.sync', async (ctx) => {
-    const summary = await runLibrarySync(ctx);
-    // 可选：同步完成后自动跑一次元数据/缺失检测（受设置控制，且已配置 TMDB 才触发）
-    try {
-      if (getSetting('missing.autoAfterSync') && getTmdbSettings().apiKey) {
-        const { task, deduplicated } = queue.enqueue({
-          type: 'metadata.scan',
-          payload: { force: false },
-          priority: 8,
-          dedupeKey: 'metadata.scan:auto',
-          maxAttempts: 1,
-        });
-        ctx.log('info', deduplicated ? '已有元数据扫描任务在队列中' : '已自动排队元数据扫描', { taskId: task.id });
+    // 媒体库同步 + TMDB 元数据刷新 + 缺失检测 + 自动追更合并为同一条任务：
+    // 同步完成后直接拉取元数据（匹配连载状态/季集/播出日期），再自动重算缺失，
+    // 并按服务器「自动追更」开关为连载中的剧集建立追更规则，不再另起 metadata.scan 任务。
+    const summary = await runLibrarySync(withProgressRange(ctx, 2, 70));
+    const result = { ...summary };
+
+    if (!getTmdbSettings().apiKey) {
+      if (libraryRepo.listAutoFollowServerIds().length > 0) {
+        ctx.log('warn', '尚未配置 TMDB API Key，已跳过元数据刷新、缺失检测与自动追更；请到「系统设置 → 元数据（TMDB）」配置');
       }
-    } catch (error) {
-      ctx.log('warn', `自动元数据扫描入队失败：${error.message}`);
+      return result;
     }
-    return summary;
+
+    let metadata = null;
+    try {
+      ctx.update({ progress: 70, step: '刷新 TMDB 元数据' });
+      metadata = await runMetadataScan(withProgressRange(ctx, 70, 90), { force: false });
+      result.metadata = metadata;
+      ctx.log('info', `元数据刷新完成：匹配 ${metadata.matched}，未匹配 ${metadata.unmatched}，失败 ${metadata.failed}`, {
+        episodes: metadata.episodes,
+      });
+    } catch (error) {
+      if (error?.code === 'TASK_CANCELLED') throw error;
+      ctx.log('warn', `元数据刷新失败，已跳过缺失检测与自动追更：${error.message}`);
+      return result;
+    }
+
+    ctx.throwIfCancelled();
+    try {
+      ctx.update({ progress: 92, step: '自动检测缺失剧集' });
+      const stats = recomputeAllStats();
+      result.missing = stats;
+      ctx.log('info', `缺失检测完成：${stats.series} 部剧集，缺失 ${stats.missing} 集，已播出 ${stats.aired} 集`, stats);
+    } catch (error) {
+      ctx.log('warn', `缺失检测失败：${error.message}`);
+    }
+
+    try {
+      const pending = attachPendingFollowRules();
+      if (pending.created > 0) ctx.log('info', `已为入库待追更的 ${pending.created} 部剧集补建追更规则`);
+    } catch (error) {
+      ctx.log('warn', `补建追更规则失败：${error.message}`);
+    }
+
+    ctx.update({ progress: 98, step: '同步完成' });
+    return result;
   });
 
   queue.register('library.test', async (ctx) => {
@@ -52,6 +96,21 @@ export function registerTaskHandlers(queue = taskQueue) {
       libraries: result.libraries?.length || 0,
       warnings: result.warnings,
     });
+    // 新增服务器：探测成功后自动触发一次媒体库同步
+    if (ctx.task.payload?.syncAfter) {
+      try {
+        const { task, deduplicated } = queue.enqueue({
+          type: 'library.sync',
+          payload: { serverId: Number(serverId) },
+          priority: 5,
+          dedupeKey: `library.sync:${serverId}`,
+          maxAttempts: 2,
+        });
+        ctx.log('info', deduplicated ? '已有媒体库同步任务在队列中' : '已自动排队媒体库同步', { taskId: task.id });
+      } catch (error) {
+        ctx.log('warn', `自动媒体库同步入队失败：${error.message}`);
+      }
+    }
     return {
       serverName: result.serverName,
       version: result.version,
@@ -168,6 +227,9 @@ export function registerTaskHandlers(queue = taskQueue) {
 
   // 添加入库：搜索 → 自动选优 → 转存临时目录 → 整理重命名 → 移动到正式目录
   queue.register('ingest.run', async (ctx) => runIngest(ctx, ctx.task.payload || {}));
+
+  // 本地下载：入库整理完成后入队，异步下载到本地并清理网盘暂存文件
+  queue.register('download.run', async (ctx) => runDownload(ctx, ctx.task.payload || {}));
 
   // 预定到期：自动搜寻入库，入库完成后为剧集建追更规则
   queue.register('reservation.run', async (ctx) => runReservation(ctx.task.payload || {}, ctx));

@@ -9,7 +9,13 @@ import { getDb } from '../../database/client.js';
  * 合集成员「缺失」判定：未入库且已上映（release_date 为空视为无法判断，不算缺失）。
  * 未上映（日期在未来）不计缺失，与剧集「未播出不计缺失」口径一致。
  */
-const MISSING_SQL = `(ci.media_item_id IS NULL AND ci.release_date IS NOT NULL AND ci.release_date <> '' AND date(ci.release_date) <= date('now'))`;
+// 已通过「添加入库」转存到网盘、等待媒体库刷新的成员：只做状态标记，不算缺失
+const PENDING_INGEST_SQL = `(ci.media_item_id IS NULL AND EXISTS (
+  SELECT 1 FROM ingest_run ir
+  WHERE ir.tmdb_id = ci.tmdb_movie_id AND ir.type = 'movie' AND ir.moved_files > 0
+))`;
+const MISSING_SQL = `(ci.media_item_id IS NULL AND ci.release_date IS NOT NULL AND ci.release_date <> ''
+  AND date(ci.release_date) <= date('now') AND NOT ${PENDING_INGEST_SQL})`;
 
 function parseJson(value) {
   if (!value) return [];
@@ -65,8 +71,8 @@ export function listCollections({ q = null, page = 1, pageSize = 24, onlyMissing
     params.q = `%${q}%`;
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const missingSql = `(SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ci.media_item_id IS NULL
-     AND ci.release_date IS NOT NULL AND ci.release_date <> '' AND date(ci.release_date) <= date('now'))`;
+  const missingSql = `(SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ${MISSING_SQL})`;
+  const pendingSql = `(SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ${PENDING_INGEST_SQL})`;
   // onlyMissing 过滤放进 SQL（原先在分页后过滤，导致分页与总数不准）
   const havingSql = onlyMissing ? `WHERE missing_count > 0` : '';
   const orderBy = sort === 'title' ? 'name ASC' : 'missing_count DESC, name ASC';
@@ -86,7 +92,8 @@ export function listCollections({ q = null, page = 1, pageSize = 24, onlyMissing
       `SELECT * FROM (
          SELECT c.*,
            (SELECT COUNT(*) FROM collection_item ci WHERE ci.collection_id = c.id AND ci.media_item_id IS NOT NULL) AS owned_count,
-           ${missingSql} AS missing_count
+           ${missingSql} AS missing_count,
+           ${pendingSql} AS pending_count
          FROM collection c ${whereSql}
        ) ${havingSql}
        ORDER BY ${orderBy}
@@ -106,7 +113,11 @@ export function listCollectionItems(collectionId) {
   return getDb()
     .prepare(
       `SELECT ci.*, mi.title AS local_title, mi.year AS local_year, mi.poster_url AS local_poster_url,
-              mi.metadata_state AS local_metadata_state
+              mi.metadata_state AS local_metadata_state,
+              EXISTS (
+                SELECT 1 FROM ingest_run ir
+                WHERE ir.tmdb_id = ci.tmdb_movie_id AND ir.type = 'movie' AND ir.moved_files > 0
+              ) AS pending_refresh
        FROM collection_item ci
        LEFT JOIN media_item mi ON mi.id = ci.media_item_id
        WHERE ci.collection_id = ?
@@ -116,10 +127,19 @@ export function listCollectionItems(collectionId) {
 }
 
 /** 合集内缺失的电影：TMDB 有、本地没有 */
-export function listMissingMovies({ collectionId = null, page = 1, pageSize = 48 } = {}) {
+export function listMissingMovies({ collectionId = null, page = 1, pageSize = 48, includePending = false, onlyPending = false } = {}) {
   const db = getDb();
   const params = {};
-  let clause = `WHERE ${MISSING_SQL}`;
+  // 待媒体库刷新的成员（已转存待刷新），按需要可纳入补齐/重新入库
+  const pendingClause = `(ci.media_item_id IS NULL AND ci.release_date IS NOT NULL AND ci.release_date <> '' AND date(ci.release_date) <= date('now') AND ${PENDING_INGEST_SQL})`;
+  const condition = onlyPending
+    ? pendingClause
+    : includePending
+      ? `(${MISSING_SQL}) OR ${pendingClause}`
+      : MISSING_SQL;
+  // 条件里含 OR（缺失 OR 待刷新），与合集过滤用 AND 组合时必须整体加括号，
+  // 否则 OR 优先级会导致其它合集的缺失电影也被选中。
+  let clause = `WHERE (${condition})`;
   if (collectionId) {
     clause += ' AND ci.collection_id = @collectionId';
     params.collectionId = Number(collectionId);
@@ -300,8 +320,13 @@ export function collectionStats() {
         (SELECT COUNT(*) FROM collection) AS collections,
         (SELECT COUNT(*) FROM collection_item) AS members,
         (SELECT COUNT(*) FROM collection_item WHERE media_item_id IS NOT NULL) AS owned,
-        (SELECT COUNT(*) FROM collection_item WHERE media_item_id IS NULL
-           AND release_date IS NOT NULL AND release_date <> '' AND date(release_date) <= date('now')) AS missing`,
+        (SELECT COUNT(*) FROM collection_item ci WHERE ci.media_item_id IS NULL
+           AND ci.release_date IS NOT NULL AND ci.release_date <> '' AND date(ci.release_date) <= date('now')
+           AND NOT EXISTS (
+             SELECT 1 FROM ingest_run ir
+             WHERE ir.tmdb_id = ci.tmdb_movie_id AND ir.type = 'movie' AND ir.moved_files > 0
+           )) AS missing
+      `,
     )
     .get();
 }

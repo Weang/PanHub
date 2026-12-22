@@ -194,13 +194,23 @@ test('再次同步媒体库不会删除 TMDB 的预期集（缺失集必须保�
   assert.equal(detail.body.data.missing.missingEpisodes, 1);
 });
 
-test('缺失检测任务：刷新元数据并重算统计', async () => {
+test('缺失检测任务：逐个剧集强制调用 TMDB 比对并重算统计', async () => {
+  const seriesDetailRequests = () => tmdb.requests.filter((item) => /^\/3\/tv\/\d+$/.test(item.path)).length;
+  const movieDetailRequests = () => tmdb.requests.filter((item) => /^\/3\/movie\/\d+$/.test(item.path)).length;
+  const seriesBefore = seriesDetailRequests();
+  const movieBefore = movieDetailRequests();
+
   const scan = await h.api('/api/missing/scan', { method: 'POST', body: {} });
   assert.equal(scan.status, 202);
   const task = await h.waitForTask(scan.body.data.task.id);
   assert.equal(task.status, 'completed', task.error);
   assert.equal(task.result.missing, 1);
   assert.equal(task.result.aired, 5);
+  // 即使元数据刚刚刷新过，缺失检测也会对每部剧集强制请求 TMDB，而不是按刷新间隔跳过
+  assert.equal(task.result.total, 1, '缺失检测只扫描剧集');
+  const seriesAfter = seriesDetailRequests();
+  assert.equal(seriesAfter - seriesBefore, 1, '每部剧集都应调用一次 TMDB 详情接口进行比对');
+  assert.equal(movieDetailRequests() - movieBefore, 0, '缺失检测不应重复刷新电影');
 
   const overview = await h.api('/api/missing/overview');
   assert.equal(overview.body.data.missingEpisodes, 1);

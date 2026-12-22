@@ -34,6 +34,7 @@ function collectionDto(row) {
     fetchedAt: row.fetched_at,
     ownedCount: row.owned_count ?? null,
     missingCount: row.missing_count ?? null,
+    pendingCount: row.pending_count ?? null,
   };
 }
 
@@ -52,6 +53,8 @@ function itemDto(row) {
     sortOrder: row.sort_order,
     mediaItemId: row.media_item_id,
     owned: Boolean(row.media_item_id),
+    // 已转存到网盘但媒体库还没刷新的电影：只标状态，不算缺失/未入库
+    pendingRefresh: !row.media_item_id && Boolean(row.pending_refresh),
     released: isReleased(row),
     collectionId: row.collection_id ?? null,
     collectionName: row.collection_name ?? null,
@@ -81,16 +84,19 @@ export function getCollectionDetail(id) {
   if (!row) throw Errors.notFound('合集不存在');
   const items = repo.listCollectionItems(row.id).map(itemDto);
   const owned = items.filter((item) => item.owned);
-  const missing = items.filter((item) => !item.owned && item.released);
+  const pending = items.filter((item) => item.pendingRefresh);
+  const missing = items.filter((item) => !item.owned && !item.pendingRefresh && item.released);
   return {
     collection: collectionDto({
       ...row,
       owned_count: owned.length,
       missing_count: missing.length,
+      pending_count: pending.length,
     }),
     items,
     ownedCount: owned.length,
     missingCount: missing.length,
+    pendingCount: pending.length,
   };
 }
 
@@ -118,13 +124,20 @@ export function stats() {
  * 每部电影独立走 ingest.run（搜索 → 选优 → 转存 → 识别整理），互不影响；
  * 已有添加任务的影片会被跳过，不重复排队。
  */
-export function ingestMissingMovies(collectionId, { max = 50 } = {}) {
+export function ingestMissingMovies(collectionId, { max = 50, onlyPending = false, includePending = true } = {}) {
   const id = Number(collectionId);
   const collection = repo.getCollection(id);
   if (!collection) throw Errors.notFound('合集不存在');
 
   const limit = Math.min(Math.max(Number(max) || 50, 1), 100);
-  const result = repo.listMissingMovies({ collectionId: id, page: 1, pageSize: limit });
+  // 待媒体库刷新的成员也可重新入库/补齐（不限制操作），仅做去重
+  const result = repo.listMissingMovies({
+    collectionId: id,
+    page: 1,
+    pageSize: limit,
+    includePending: Boolean(includePending),
+    onlyPending: Boolean(onlyPending),
+  });
   const tasks = [];
   const skipped = [];
 

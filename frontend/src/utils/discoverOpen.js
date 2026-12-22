@@ -7,12 +7,32 @@ export function feedItemKey(item) {
 }
 
 /**
+ * 在新标签页打开外部链接。
+ * 用临时 <a target="_blank"> 触发而不是 window.open：
+ * window.open 容易被浏览器的弹窗拦截（尤其带 noopener 参数时可能静默失败），
+ * 而链接点击属于普通导航，不会被拦截，行为也更接近用户直接点链接。
+ */
+export function openUrlInNewTab(url) {
+  if (!url) return;
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  anchor.style.position = 'fixed';
+  anchor.style.left = '-9999px';
+  anchor.style.top = '0';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+/**
  * 在新标签页打开站内路由；只开新标签页，不改变当前页。
  * to 支持字符串路径或 route location 对象（如 { name, params }）。
  */
 export function openInNewTab(router, to) {
   const { href } = router.resolve(to);
-  window.open(href, '_blank', 'noopener,noreferrer');
+  openUrlInNewTab(href);
 }
 
 /**
@@ -35,8 +55,7 @@ export async function openDiscoverItem(item, router, openingRef) {
   }
   const fallbackToDouban = () => {
     const url = item.url || `https://search.douban.com/movie/subject_search?search_text=${encodeURIComponent(title)}`;
-    const win = window.open(url, '_blank', 'noopener,noreferrer');
-    if (!win) window.location.href = url;
+    openUrlInNewTab(url);
   };
   if (openingRef) openingRef.value = true;
   try {

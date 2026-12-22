@@ -8,6 +8,10 @@ import 'element-plus/theme-chalk/dark/css-vars.css';
 import App from './App.vue';
 import router from './router/index.js';
 import './styles/index.css';
+import { installImeEscapeGuard } from './utils/imeEscapeGuard.js';
+
+// 全局拦截输入法候选状态下的 ESC，避免同时关闭弹框
+installImeEscapeGuard();
 
 const app = createApp(App);
 app.use(createPinia());

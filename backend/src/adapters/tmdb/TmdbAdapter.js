@@ -35,13 +35,13 @@ export class TmdbAdapter {
     return url.toString();
   }
 
-  async get(pathname, params = {}, { retries = 1 } = {}) {
+  async get(pathname, params = {}, { retries = 1, timeout = config.httpTimeoutMs } = {}) {
     const headers = { Accept: 'application/json' };
     if (this.isBearer) headers.Authorization = `Bearer ${this.apiKey}`;
     try {
       const { data } = await requestJson(this.url(pathname, params), {
         headers,
-        timeout: config.httpTimeoutMs,
+        timeout,
         retries,
         logger: this.logger,
       });

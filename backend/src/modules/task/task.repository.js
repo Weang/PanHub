@@ -23,6 +23,7 @@ export const TASK_TYPE_LABELS = {
   'collection.refresh': '电影合集刷新',
   'collection.sync': '从本地电影补齐合集',
   'ingest.run': '添加入库',
+  'download.run': '本地下载',
 };
 
 // 任务中心不展示的类型：底层链路仍在执行，只是无需用户感知
@@ -30,18 +31,21 @@ export const TASK_TYPE_LABELS = {
 // - resource.search / organize.*：功能已移除，仅保留占位兼容历史队列
 // - follow.supplement / follow.confirm：旧补集链路已被 oneshot 取代，追更确认在幕后执行
 // - library.scan / metadata.scan：媒体库扫描与元数据扫描在幕后执行，任务中心不再展示
-// - library.sync：媒体库同步改为进入页面时触发，后台链路保留但任务中心彻底移除
-//   （不影响入库后通知扫描、同步后元数据扫描等业务链路，仅隐藏展示）
+//   （元数据刷新已合并进「媒体库同步」任务，不再作为独立类型展示）
+// - library.test：连接测试只在添加/测试服务器时后台执行，任务中心不展示
+// - library.sync：媒体库同步（含元数据刷新、缺失检测与自动追更）在任务中心展示
+// - download.run：本地下载是独立模块，由下载管理页展示，任务中心不展示
 export const HIDDEN_TASK_TYPES = [
   'transfer.run', 'transfer.create',
   'resource.search', 'organize.strm', 'organize.scan',
   'follow.supplement', 'follow.confirm',
   'library.scan', 'metadata.scan',
-  'library.sync',
+  'library.test',
+  'download.run',
 ];
 
-// 即使 URL 显式带 type=library.sync 也不允许从任务中心查出，区别于其它「显式可查」的隐藏类型
-export const FORCED_HIDDEN_TASK_TYPES = ['library.sync'];
+// 预留：需要从任务中心彻底移除（显式 type 也不放行）的类型；当前没有
+export const FORCED_HIDDEN_TASK_TYPES = [];
 
 const EDITABLE_COLUMNS = {
   status: 'status',
@@ -115,6 +119,10 @@ function resolveTaskTitle(payload) {
   if (payload.tmdbId != null) {
     const row = db.prepare('SELECT title FROM media_item WHERE tmdb_id = ? LIMIT 1').get(String(payload.tmdbId));
     if (row?.title) return row.title;
+  }
+  if (payload.serverId != null) {
+    const row = db.prepare('SELECT name FROM library_server WHERE id = ?').get(payload.serverId);
+    if (row?.name) return row.name;
   }
   return null;
 }
@@ -283,8 +291,7 @@ export function listTasks({ status, type, q, page = 1, pageSize = 20 } = {}) {
     where.push('type = @type');
     params.type = type;
   } else {
-    // 隐藏底层任务类型（转存、已移除功能、旧补集链路），仅按 type 显式查询时可查；
-    // library.sync 是强制隐藏，显式传 type 也不放行，任务中心彻底移除该类型。
+    // 隐藏底层任务类型（转存、已移除功能、旧补集链路、连接测试、本地下载等），仅按 type 显式查询时可查。
     const placeholders = HIDDEN_TASK_TYPES.map((_, i) => `@hidden${i}`).join(', ');
     HIDDEN_TASK_TYPES.forEach((value, i) => { params[`hidden${i}`] = value; });
     where.push(`type NOT IN (${placeholders})`);

@@ -17,8 +17,8 @@ test('非法 query 回落默认值，不把脏值写回 URL', () => {
   assert.deepEqual(parseTaskQuery({ status: 'unknown', page: '-2' }), { status: 'all', type: '', q: '', page: 1 });
   assert.deepEqual(parseTaskQuery({ page: 'abc', q: 123 }), { status: 'all', type: '', q: '', page: 1 });
   assert.equal(TASK_STATUS_KEYS.includes('cancelled'), true);
-  // 旧链接里的媒体库同步类型已被任务中心移除，不恢复为筛选条件
-  assert.deepEqual(parseTaskQuery({ type: 'library.sync', page: '2' }), { status: 'all', type: '', q: '', page: 2 });
+  // 媒体库同步类型已恢复在任务中心展示，旧链接里的类型应保留
+  assert.deepEqual(parseTaskQuery({ type: 'library.sync', page: '2' }), { status: 'all', type: 'library.sync', q: '', page: 2 });
 });
 
 test('生成 URL 只保留非默认值，筛选变化后不带旧页码', () => {

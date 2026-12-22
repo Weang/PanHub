@@ -10,7 +10,7 @@
           <el-icon><Refresh /></el-icon>
           <span>刷新</span>
         </el-button>
-        <el-button type="primary" @click="openCreate">
+        <el-button type="primary" :loading="checkingAdd" @click="openCreate">
           <el-icon><Plus /></el-icon>
           <span>添加媒体服务器</span>
         </el-button>
@@ -179,15 +179,8 @@
             <el-table-column label="剧集" width="90" align="right">
               <template #default="{ row }">{{ row.seriesCount }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="160" align="right">
+            <el-table-column label="操作" width="110" align="right">
               <template #default="{ row }">
-                <el-button
-                  size="small"
-                  link
-                  type="primary"
-                  :loading="refreshingLibId === row.id"
-                  @click="refreshLibrary(row)"
-                >测试刷新</el-button>
                 <router-link :to="{ path: '/media', query: { libraryId: String(row.id) } }">
                   <el-button size="small" link type="primary">查看内容</el-button>
                 </router-link>
@@ -215,6 +208,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   Collection,
@@ -239,14 +233,15 @@ import { onServerEvent, useAppStore } from '../stores/app.js';
 import { fromNow } from '../utils/format.js';
 
 const app = useAppStore();
+const router = useRouter();
 const loading = ref(true);
 const servers = ref([]);
 const collections = ref([]);
 const dialogVisible = ref(false);
+const checkingAdd = ref(false);
 const editingServer = ref(null);
 const testingId = ref(null);
 const syncingId = ref(null);
-const refreshingLibId = ref(null);
 const adapterTypes = computed(() => app.meta?.adapters || [{ value: 'emby', label: 'Emby' }, { value: 'jellyfin', label: 'Jellyfin' }, { value: 'fnos', label: '飞牛影视' }]);
 
 const TYPE_SHORT = { emby: 'Emby', jellyfin: 'JF', fnos: '飞牛' };
@@ -292,7 +287,40 @@ async function load() {
   }
 }
 
-function openCreate() {
+async function openCreate() {
+  if (checkingAdd.value) return;
+  checkingAdd.value = true;
+  let configured = false;
+  try {
+    const settings = await api.settings.list();
+    const tmdbKey = (Array.isArray(settings) ? settings : []).find((item) => item.key === 'tmdb.apiKey');
+    configured = Boolean(tmdbKey?.configured);
+  } catch (error) {
+    ElMessage.error(`读取系统设置失败：${error.message}`);
+    checkingAdd.value = false;
+    return;
+  } finally {
+    checkingAdd.value = false;
+  }
+  if (!configured) {
+    try {
+      await ElMessageBox.confirm(
+        '尚未配置 TMDB API Key。媒体库同步后需要依靠 TMDB 匹配元数据、检测缺失剧集并自动追更，请先到「系统设置 → 元数据（TMDB）」填写 API Key 或 Read Access Token。',
+        '请先配置 TMDB',
+        {
+          type: 'warning',
+          confirmButtonText: '前往设置',
+          cancelButtonText: '取消',
+          closeOnPressEscape: false,
+          closeOnClickModal: false,
+        },
+      );
+    } catch {
+      return;
+    }
+    router.push({ name: 'settings', query: { group: 'metadata' } });
+    return;
+  }
   editingServer.value = null;
   dialogVisible.value = true;
 }
@@ -327,23 +355,6 @@ async function sync(server) {
     ElMessage.error(error.message);
   } finally {
     syncingId.value = null;
-  }
-}
-
-async function refreshLibrary(row) {
-  if (!row.serverId || !row.externalId) {
-    ElMessage.error('该媒体库缺少服务器或外部 ID，无法刷新');
-    return;
-  }
-  refreshingLibId.value = row.id;
-  try {
-    const result = await api.servers.scan(row.serverId, row.externalId);
-    if (result.ok) ElMessage.success(`已通知媒体服务器扫描媒体库「${row.name}」`);
-    else ElMessage.error(`扫描通知失败：${result.attempts?.map(a => a.status ? `${a.status}` : a.message).join(' / ') || '未知原因'}`);
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    refreshingLibId.value = null;
   }
 }
 

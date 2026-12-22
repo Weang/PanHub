@@ -5,11 +5,13 @@ import { getSetting } from '../modules/settings/settings.service.js';
 import { scheduleDueReservations } from '../modules/reservation/reservation.service.js';
 import * as followRepo from '../modules/follow/follow.repository.js';
 import { attachPendingFollowRules } from '../modules/follow/follow.service.js';
+import { refreshAiredStatus } from '../modules/media/media.service.js';
 import { isFollowCheckDue, localDateKey, followSlotKey } from '../utils/followSchedule.js';
 
 const logger = createLogger({ module: 'scheduler' });
 let timer = null;
 let lastFollowSlot = null;
+let lastAiredDay = null;
 
 /**
  * P3：按「检查频率 + 每天检查时间点」触发追更规则检查（只入队）。
@@ -18,7 +20,6 @@ let lastFollowSlot = null;
  */
 function tickFollow() {
   try {
-    if (!getSetting('follow.enabled')) return;
     const now = new Date();
     const frequency = getSetting('follow.checkFrequency') || 'airing_day';
     const hours = getSetting('follow.checkHours') || [];
@@ -42,6 +43,22 @@ function tickFollow() {
   }
 }
 
+/**
+ * 跨天刷新 TMDB 分集的播出状态（aired）：aired 会随日期变化，
+ * 之前只在元数据同步时计算一次，导致已到播出日的集一直停留在「未播出」。
+ */
+function tickAiredRefresh() {
+  try {
+    const day = localDateKey(new Date());
+    if (day === lastAiredDay) return;
+    const changed = refreshAiredStatus();
+    lastAiredDay = day;
+    if (changed) logger.info('已刷新分集播出状态', { items: changed, day });
+  } catch (error) {
+    logger.error('刷新分集播出状态异常', { message: error.message });
+  }
+}
+
 /** 检查到上映时间的预定，入队自动入库任务（每次 tick 检查，队列内按 dedupeKey 去重） */
 function tickReservations() {
   try {
@@ -58,6 +75,7 @@ export function tick() {
     // 媒体库同步已改为「进入影视库/缺失剧集/自动追更页面时触发」，调度器只保留追更与预定检查。
     tickFollow();
     tickReservations();
+    tickAiredRefresh();
     // 「入库并追更」的剧集：媒体库真正同步出本地条目后才补建正式规则
     attachPendingFollowRules();
   } catch (error) {

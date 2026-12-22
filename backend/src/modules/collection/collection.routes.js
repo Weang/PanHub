@@ -55,7 +55,11 @@ router.get('/:id', (req, res) => {
 /** 一键补齐已上映缺失电影：每部电影一个独立添加任务 */
 router.post('/:id/ingest-missing', (req, res, next) => {
   try {
-    const data = service.ingestMissingMovies(req.params.id, { max: req.body?.max });
+    const data = service.ingestMissingMovies(req.params.id, {
+      max: req.body?.max,
+      onlyPending: req.body?.onlyPending === true,
+      includePending: req.body?.includePending !== false,
+    });
     res.json({ ok: true, data });
   } catch (error) {
     next(error);

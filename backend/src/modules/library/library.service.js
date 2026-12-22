@@ -6,6 +6,7 @@ import { int, oneOf, str } from '../../utils/validate.js';
 import { taskQueue } from '../task/task.queue.js';
 import { clearFnosSession } from '../../adapters/fnos/FnosAdapter.js';
 import { publish } from '../task/events.js';
+import { hasTransferCloudAccount } from '../cloud/cloud.service.js';
 import { createLogger } from '../../utils/logger.js';
 
 const logger = createLogger({ module: 'library' });
@@ -85,7 +86,12 @@ export function createServer(payload = {}) {
   const baseUrl = str(payload.baseUrl, { field: '服务地址', required: true, max: 512 });
   const syncEnabled = payload.syncEnabled === true || payload.syncEnabled === 'true';
   const syncIntervalMinutes = int(payload.syncIntervalMinutes, { field: '自动同步间隔', min: 0, max: 60 * 24 * 30, fallback: 360 });
-  const autoFollowOngoing = payload.autoFollowOngoing === true || payload.autoFollowOngoing === 'true';
+  let autoFollowOngoing = payload.autoFollowOngoing === true || payload.autoFollowOngoing === 'true';
+  // 尚未添加网盘时不自动追更/补缺：忽略本次「自动追更」开关
+  if (autoFollowOngoing && !hasTransferCloudAccount()) {
+    autoFollowOngoing = false;
+    logger.warn('尚未添加网盘，已忽略新建媒体服务器的自动追更开关', { name });
+  }
 
   // 两种认证方式：Emby/Jellyfin 用 API Key，飞牛影视用账号密码
   const credentials = readCredentials(type, payload, { requireAll: true });
@@ -110,15 +116,29 @@ export function createServer(payload = {}) {
 
   logger.info('已添加媒体服务器', { id: created.id, name, type });
 
-  // 后台任务：立即测试连接并同步媒体库列表（失败不影响创建结果）
-  const { task } = taskQueue.enqueue({
+  // 后台任务 1：探测连接并拉取媒体库列表（失败不影响创建结果）
+  const { task: probeTask } = taskQueue.enqueue({
     type: 'library.test',
     payload: { serverId: created.id, probeOnly: true },
     priority: 4,
     dedupeKey: `library.test:${created.id}`,
   });
 
-  return { server: toPublic(repo.getServer(created.id)), probeTaskId: task.id };
+  // 后台任务 2：无论是否勾选「自动同步」，添加成功后都立即执行一次媒体库同步；
+  // 同步任务自身会测试连接并更新服务器状态，不依赖探测任务的结果。
+  const { task: syncTask } = taskQueue.enqueue({
+    type: 'library.sync',
+    payload: { serverId: created.id },
+    priority: 5,
+    dedupeKey: `library.sync:${created.id}`,
+    maxAttempts: 2,
+  });
+
+  return {
+    server: toPublic(repo.getServer(created.id)),
+    probeTaskId: probeTask.id,
+    syncTaskId: syncTask.id,
+  };
 }
 
 export function updateServer(id, payload = {}) {
@@ -156,6 +176,13 @@ export function updateServer(id, payload = {}) {
   if (payload.syncIntervalMinutes !== undefined) {
     patch.syncIntervalMinutes = int(payload.syncIntervalMinutes, { field: '自动同步间隔', min: 0, max: 60 * 24 * 30 });
   }
+  if (payload.autoFollowOngoing !== undefined) {
+    patch.autoFollowOngoing = payload.autoFollowOngoing === true || payload.autoFollowOngoing === 'true';
+    if (patch.autoFollowOngoing && !hasTransferCloudAccount()) {
+      patch.autoFollowOngoing = false;
+      logger.warn('尚未添加网盘，已忽略自动追更开关', { id });
+    }
+  }
 
   // 切换类型后必须补齐该类型的凭据
   const nextType = patch.type || existing.type;
@@ -180,6 +207,14 @@ export function updateServer(id, payload = {}) {
     clearFnosSession(id);
   }
   logger.info('已更新媒体服务器', { id, fields: Object.keys(patch) });
+  // 编辑时开启自动追更：立即触发一次同步 + 元数据匹配，完成后自动建追更规则
+  if (patch.autoFollowOngoing === true && updated.enabled) {
+    try {
+      syncServer(id, { priority: 4 });
+    } catch (error) {
+      logger.warn('自动追更触发同步失败', { id, error: error.message });
+    }
+  }
   return toPublic(updated);
 }
 

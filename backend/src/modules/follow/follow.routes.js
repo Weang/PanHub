@@ -12,6 +12,7 @@ import {
 } from './follow.service.js';
 import { taskQueue } from '../task/task.queue.js';
 import { ok } from '../../utils/respond.js';
+import { requireTransferCloudAccount } from '../cloud/cloud.service.js';
 
 const router = Router();
 
@@ -38,6 +39,7 @@ router.delete('/rules/:id', (req, res) => {
 
 router.post('/rules/:id/run', (req, res) => {
   getRule(req.params.id); // 存在性校验，错误在入队前返回
+  requireTransferCloudAccount('开启追更');
   const { task, deduplicated } = taskQueue.enqueue({
     type: 'follow.run',
     payload: {
@@ -82,6 +84,7 @@ router.get('/preview', async (req, res) => {
 
 /** 手动触发检查：可传 mediaItemIds 只检查勾选的连载剧集；不传则检查所有到期规则（只入队，不直接联网）。 */
 router.post('/check', (req, res) => {
+  requireTransferCloudAccount('开启追更');
   const body = req.body || {};
   const mediaItemIds = Array.isArray(body.mediaItemIds)
     ? body.mediaItemIds.map(Number).filter(Boolean)
@@ -104,6 +107,7 @@ router.post('/supplement', (req, res) => {
     ok(res, { error: '缺少 mediaItemId' }, 400);
     return;
   }
+  requireTransferCloudAccount('自动补缺');
   const { task, deduplicated } = taskQueue.enqueue({
     type: 'follow.supplement',
     payload: {
@@ -125,6 +129,7 @@ router.post('/supplement-oneshot', (req, res) => {
     ok(res, { error: '缺少 mediaItemId' }, 400);
     return;
   }
+  requireTransferCloudAccount('补缺失集');
   const { task, deduplicated } = taskQueue.enqueue({
     type: 'follow.supplement.oneshot',
     payload: {

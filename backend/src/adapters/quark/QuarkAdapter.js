@@ -17,14 +17,13 @@
  *
  * 注意：
  * - 这是网页端使用的非公开接口，随时可能变更；变更时只需修改本文件。
- * - 下载链接受账号权益限制（实测非 SVIP 会返回 23018 download file size limit）。
+ * - 下载直链接口按 UA 区分权益：浏览器 UA 会返回 23018 download file size limit，
+ *   必须用客户端 UA（见 DOWNLOAD_UA，2026-12-19 实测与 OpenList 一致）。
  * - Cookie 属于敏感凭据，绝不可写入日志。
  */
 import { setTimeout as delay } from 'node:timers/promises';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { CloudStorageAdapter } from '../base/CloudStorageAdapter.js';
 import { logger as rootLogger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
@@ -36,6 +35,26 @@ const API_PREFIX = '/1/clouddrive';
 
 const DEFAULT_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+/**
+ * 下载专用 UA：夸克桌面客户端。
+ * 关键实测（2026-12-19）：/file/download 接口按 UA 区分权益——
+ * 浏览器 UA（DEFAULT_UA）即使账号是 EXP_SVIP 也会返回 23018 download file size limit；
+ * 换成客户端 UA 后同一账号、同一文件立即返回 code=0 并给出 CDN 直链（与 OpenList 实现一致）。
+ * 仅用于下载链路，列目录/转存等其它接口仍走 DEFAULT_UA，避免影响既有行为。
+ */
+const DOWNLOAD_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch';
+const DOWNLOAD_REFERER = 'https://pan.quark.cn/';
+
+/**
+ * 下载分块参数（2026-12-20 实测）：
+ * 夸克 CDN 对整文件（无 Range 或开放 Range）的单连接流式下载限速约 0.1MB/s；
+ * 定长 Range 分块请求可命中缓存高速通道，10MB × 3 并发实测 ~25MB/s（与 OpenList 同策略：3 并发 / 10MB）。
+ */
+const DOWNLOAD_PART_SIZE = 10 * 1024 * 1024;
+const DOWNLOAD_CONCURRENCY = 3;
+const DOWNLOAD_PART_RETRIES = 3;
 
 /** 夸克业务错误码中代表「登录态失效」的集合 */
 const AUTH_CODES = new Set([31001, 31002, 31003, 31004]);
@@ -128,7 +147,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
 
   /* ----------------------------- 底层请求 ----------------------------- */
 
-  async #request(url, { method = 'GET', body = null, host = DRIVE_HOST, retries = 2, timeout = null } = {}) {
+  async #request(url, { method = 'GET', body = null, host = DRIVE_HOST, retries = 2, timeout = null, userAgent = null } = {}) {
     if (!this.configured) {
       throw Errors.validation(`尚未配置${this.familyLabel} Cookie：系统设置 → 网盘`);
     }
@@ -139,7 +158,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
 
     const headers = {
       Cookie: this.cookie,
-      'User-Agent': this.userAgent,
+      'User-Agent': userAgent || this.userAgent,
       Accept: 'application/json, text/plain, */*',
       Referer: `${host}/`,
     };
@@ -392,16 +411,20 @@ export class QuarkAdapter extends CloudStorageAdapter {
   async getDownloadUrl({ fids = [] }) {
     if (!fids.length) throw Errors.validation('需要至少一个文件 fid');
     try {
+      // 下载直链接口按 UA 区分权益：浏览器 UA 会被 23018 拦截，必须用客户端 UA。
       const payload = await this.#request(`${this.endpoints.drive}${API_PREFIX}/file/download?${this.#qs()}`, {
         method: 'POST',
         body: { fids },
+        userAgent: this.provider === 'quark' ? DOWNLOAD_UA : this.userAgent,
       });
       const list = payload?.data || [];
       return list.map((item) => ({ fid: item.fid, downloadUrl: item.download_url, fileName: item.file_name }));
     } catch (error) {
       // 23018 = 账号权益限制，明确告知，不伪装成成功
       if (error.details?.code === 23018 || String(error.message).includes('download file size limit')) {
-        throw Errors.unsupported(`${this.familyLabel}账号当前权益不允许下载该文件（非会员/体验会员会受到单文件大小限制）`);
+        throw Errors.unsupported(
+          `${this.familyLabel}下载接口拒绝了该文件（download file size limit）：已使用客户端 UA，若仍出现请检查账号权益或稍后重试`,
+        );
       }
       throw error;
     }
@@ -409,31 +432,208 @@ export class QuarkAdapter extends CloudStorageAdapter {
 
   /**
    * 下载单个文件到本地路径。直链需要带上与接口相同的 UA / Cookie。
+   *
+   * 优先按定长 Range 分块并发下载（夸克 CDN 对整文件单连接流式限速约 0.1MB/s，
+   * 定长分块可走高速缓存通道）；若服务端忽略 Range（返回 200），退化为单流顺序写入。
    * 返回实际写入字节数；账号权益不足时 getDownloadUrl 会明确报错。
    */
-  async downloadTo({ fid, destPath, onProgress = null }) {
+  async downloadTo({ fid, destPath, onProgress = null, shouldAbort = null, startAt = 0 }) {
     const links = await this.getDownloadUrl({ fids: [fid] });
     const link = links.find((item) => String(item.fid) === String(fid));
     if (!link?.downloadUrl) throw Errors.upstream('未获取到文件下载直链');
 
-    const response = await fetch(link.downloadUrl, {
-      headers: { 'User-Agent': DEFAULT_UA, Cookie: this.cookie },
-      redirect: 'follow',
-    });
-    if (!response.ok || !response.body) {
-      throw Errors.upstream(`下载文件失败：HTTP ${response.status}`);
-    }
+    const ua = this.provider === 'quark' ? DOWNLOAD_UA : this.userAgent;
+    const baseHeaders = {
+      'User-Agent': ua,
+      Cookie: this.cookie,
+      Referer: this.family.referer || DOWNLOAD_REFERER,
+    };
+    const cancelError = () => new Error('下载已取消');
+    const ensureActive = () => {
+      if (shouldAbort?.()) throw cancelError();
+    };
 
     await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+    ensureActive();
+
+    // 续传起点：只有本地已有残缺文件且大小足够时才按 startAt 续传，否则从头下载
+    let startOffset = Math.max(0, Math.floor(Number(startAt) || 0));
+    if (startOffset > 0) {
+      try {
+        const stat = await fs.promises.stat(destPath);
+        if (!stat.isFile() || stat.size < startOffset) startOffset = 0;
+      } catch {
+        startOffset = 0;
+      }
+    }
+
+    // 取消/暂停轮询：大文件/慢链路下也能及时中断在途请求
+    const controller = new AbortController();
+    const abortTimer = shouldAbort
+      ? setInterval(() => {
+        if (shouldAbort()) controller.abort();
+      }, 300)
+      : null;
+    abortTimer?.unref?.();
+
+    try {
+      // 探测：请求 0-0 的定长 Range。
+      // 206 + Content-Range → 支持分块，走按批并发 + 顺序落盘（保证已写字节是连续前缀，支持暂停后续传）；
+      // 200 → 服务端忽略 Range，直接顺序写入该响应体（兼容测试 Mock 等，无法续传则从头覆盖）。
+      const probe = await fetch(link.downloadUrl, {
+        headers: { ...baseHeaders, Range: 'bytes=0-0' },
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (!probe.ok || !probe.body) {
+        throw Errors.upstream(`下载文件失败：HTTP ${probe.status}`);
+      }
+
+      if (probe.status !== 206) {
+        if (onProgress && startOffset > 0) onProgress({ received: 0, total: 0 });
+        return await this.#writeResponseToFile(probe, { destPath, onProgress, shouldAbort });
+      }
+
+      const rangeMatch = /^bytes\s+0-0\/(\d+)$/i.exec(String(probe.headers.get('content-range') || '').trim());
+      if (!rangeMatch || Number(rangeMatch[1]) <= 0) {
+        // 206 但拿不到总大小：取消探测响应体，改发普通请求顺序写入
+        try {
+          await probe.body.cancel();
+        } catch {
+          // 忽略
+        }
+        const full = await fetch(link.downloadUrl, {
+          headers: baseHeaders,
+          redirect: 'follow',
+          signal: controller.signal,
+        });
+        if (!full.ok || !full.body) {
+          throw Errors.upstream(`下载文件失败：HTTP ${full.status}`);
+        }
+        return await this.#writeResponseToFile(full, { destPath, onProgress, shouldAbort });
+      }
+
+      const total = Number(rangeMatch[1]);
+      if (startOffset >= total) startOffset = 0;
+      try {
+        await probe.body.cancel();
+      } catch {
+        // 释放探测响应体失败不影响下载
+      }
+
+      const remaining = total - startOffset;
+      const partCount = Math.ceil(remaining / DOWNLOAD_PART_SIZE);
+      const fileHandle = await fs.promises.open(destPath, startOffset > 0 ? 'r+' : 'w');
+      let received = startOffset;
+      let firstError = null;
+
+      const fetchPartBuffer = async (index) => {
+        const start = startOffset + index * DOWNLOAD_PART_SIZE;
+        const end = Math.min(total - 1, start + DOWNLOAD_PART_SIZE - 1);
+        const expected = end - start + 1;
+        let lastError = null;
+        for (let attempt = 1; attempt <= DOWNLOAD_PART_RETRIES; attempt += 1) {
+          ensureActive();
+          try {
+            const response = await fetch(link.downloadUrl, {
+              headers: { ...baseHeaders, Range: `bytes=${start}-${end}` },
+              redirect: 'follow',
+              signal: controller.signal,
+            });
+            if (response.status !== 206) {
+              try {
+                await response.body?.cancel();
+              } catch {
+                // 忽略
+              }
+              throw Errors.upstream(`分块下载失败：HTTP ${response.status}`);
+            }
+            const buffer = Buffer.from(await response.arrayBuffer());
+            if (buffer.length !== expected) {
+              throw Errors.upstream(`分块下载不完整：期望 ${expected} 字节，实际 ${buffer.length} 字节`);
+            }
+            ensureActive();
+            return buffer;
+          } catch (error) {
+            if (shouldAbort?.() || error?.name === 'AbortError') throw cancelError();
+            lastError = error;
+            if (attempt < DOWNLOAD_PART_RETRIES) await delay(300 * attempt);
+          }
+        }
+        throw lastError || Errors.upstream('分块下载失败');
+      };
+
+      try {
+        let nextPart = 0;
+        while (nextPart < partCount) {
+          ensureActive();
+          const batch = [];
+          for (let i = 0; i < DOWNLOAD_CONCURRENCY && nextPart + i < partCount; i += 1) {
+            batch.push(nextPart + i);
+          }
+          let buffers;
+          try {
+            buffers = await Promise.all(batch.map((index) => fetchPartBuffer(index)));
+          } catch (error) {
+            if (!firstError) firstError = error;
+            controller.abort();
+            throw error;
+          }
+          // 顺序写入：进度只统计已连续落盘的字节，暂停后可从 received 精确续传
+          for (let i = 0; i < batch.length; i += 1) {
+            ensureActive();
+            const index = batch[i];
+            const offset = startOffset + index * DOWNLOAD_PART_SIZE;
+            await fileHandle.write(buffers[i], 0, buffers[i].length, offset);
+            received += buffers[i].length;
+            if (onProgress) onProgress({ received, total });
+          }
+          nextPart += batch.length;
+        }
+      } finally {
+        await fileHandle.close().catch(() => {});
+      }
+      return { destPath, bytes: received };
+    } catch (error) {
+      if (shouldAbort?.() || error?.name === 'AbortError') throw cancelError();
+      throw error;
+    } finally {
+      if (abortTimer) clearInterval(abortTimer);
+    }
+  }
+
+  /** 顺序写入一个完整响应体（服务端忽略 Range 时的兜底路径） */
+  async #writeResponseToFile(response, { destPath, onProgress, shouldAbort }) {
     const total = Number(response.headers.get('content-length') || 0);
+    const fileHandle = await fs.promises.open(destPath, 'w');
+    const reader = response.body.getReader();
     let received = 0;
-    const stream = Readable.fromWeb(response.body);
-    stream.on('data', (chunk) => {
-      received += chunk.length;
-      if (onProgress) onProgress({ received, total });
-    });
-    await pipeline(stream, fs.createWriteStream(destPath));
-    return { destPath, bytes: received };
+    try {
+      while (true) {
+        if (shouldAbort?.()) {
+          await reader.cancel().catch(() => {});
+          throw new Error('下载已取消');
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (shouldAbort?.()) {
+          await reader.cancel().catch(() => {});
+          throw new Error('下载已取消');
+        }
+        const buffer = Buffer.from(value);
+        await fileHandle.write(buffer, 0, buffer.length, received);
+        received += buffer.length;
+        if (onProgress) onProgress({ received, total });
+      }
+      return { destPath, bytes: received };
+    } finally {
+      await fileHandle.close().catch(() => {});
+      try {
+        reader.releaseLock();
+      } catch {
+        // 忽略
+      }
+    }
   }
 
   /* ----------------------------- 分享 ----------------------------- */

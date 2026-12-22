@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { startHarness } from './harness.js';
 
 const h = await startHarness();
+await h.api('/api/settings', { method: 'PUT', body: { 'quark.cookie': 'test-cookie' } });
 const { pickResource } = await import('../src/modules/ingest/ingest.service.js');
 
 after(async () => {
@@ -82,21 +83,45 @@ test('电影选优：标题不带年份的资源不被误杀', () => {
   assert.equal(picked.best.item.id, 1);
 });
 
-test('剧集选优：只接受整季包，零散单集明确拒绝（不猜集号）', () => {
+test('搜寻偏好：最大文件大小限制可保存并用于选优', async () => {
+  await h.api('/api/settings', { method: 'PUT', body: { values: { 'preference.maxSizeGb': 15 } } });
+  const { readQualityPreference } = await import('../src/utils/qualityPreference.js');
+  assert.equal(readQualityPreference().maxSizeGb, 15);
+
+  const items = [
+    resource({ id: 1, title: '4K 大体积版', resolution: '2160p', matchScore: 1, sizeBytes: 20 * 1024 ** 3 }),
+    resource({ id: 2, title: '1080p 小体积版', resolution: '1080p', matchScore: 0.7, sizeBytes: 10 * 1024 ** 3 }),
+  ];
+  const picked = pickResource(items, { type: 'movie', minResolution: '1080p' });
+  assert.equal(picked.best.item.id, 2, '超过 15GB 的资源应被排除');
+  assert.equal(picked.total, 1);
+
+  const allOversized = pickResource([items[0]], { type: 'movie', minResolution: '1080p' });
+  assert.equal(allOversized.best, null);
+  assert.match(allOversized.reason, /大小上限/);
+
+  await h.api('/api/settings', { method: 'PUT', body: { values: { 'preference.maxSizeGb': 0 } } });
+});
+
+test('剧集选优：有整季包优先整季包；无整季包时放宽为待分享校验候选', () => {
   const singles = [
     resource({ id: 1, title: 'S01E01', resolution: '2160p', isSeasonPack: false }),
     resource({ id: 2, title: 'S01E02', resolution: '2160p', isSeasonPack: false }),
   ];
-  const rejected = pickResource(singles, { type: 'series', minResolution: '1080p' });
-  assert.equal(rejected.best, null);
-  assert.match(rejected.reason, /整季/);
+  const relaxed = pickResource(singles, { type: 'series', minResolution: '1080p' });
+  assert.ok(relaxed.best, '没有整季包时不再直接拒绝，交给分享内文件清单校验');
+  assert.equal(relaxed.needsShareCheck, true);
+  assert.equal(relaxed.best.item.id, 1, '放宽候选取评分最高');
+  assert.equal(relaxed.total, 2);
 
   const withPack = [
     ...singles,
     resource({ id: 3, title: 'S01 全 12 集', resolution: '1080p', isSeasonPack: true }),
   ];
   const picked = pickResource(withPack, { type: 'series', minResolution: '1080p' });
-  assert.equal(picked.best.item.id, 3, '应选中整季包');
+  assert.equal(picked.best.item.id, 3, '有整季包时应优先整季包');
+  assert.equal(picked.needsShareCheck, false);
+  assert.ok(picked.alternatives.some((entry) => entry.item.id === 1), '放宽候选作为整季包的回退备选');
 });
 
 test('剧集选优：整季包低于分辨率下限时不选', () => {
@@ -195,6 +220,8 @@ test('整理电影：最大视频命名为主文件，字幕跟随改名，其�
   assert.equal(sub.targetDir, '沙丘 (2021)');
 
   assert.ok(result.skipped.some((file) => file.name === 'poster.jpg'), '非视频非字幕应跳过');
+  assert.equal(result.plan.filter((entry) => /\.(mkv|mp4)$/.test(entry.newName)).length, 1, '电影只入库一个正片');
+  assert.ok(result.skipped.some((file) => file.name === 'featurette.mp4'), '花絮/其它视频应跳过，避免下载多份');
 });
 
 test('整理剧集：按 SxxEyy 命名并分季目录，无法解析集号的文件不猜', async () => {

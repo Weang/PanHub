@@ -4,7 +4,13 @@
       <img v-if="item.posterUrl && !failed" :src="item.posterUrl" :alt="item.title" loading="lazy" @error="failed = true" />
       <div v-else class="poster-fallback">{{ initials }}</div>
       <span class="poster-badge">{{ item.type === 'movie' ? '电影' : '剧集' }}</span>
-      <span v-if="item.serverCount > 1" class="poster-badge right">{{ item.serverCount }} 台</span>
+      <span v-if="item.serverCount > 1 && !item.displayStatus" class="poster-badge right">{{ item.serverCount }} 台</span>
+      <!-- 入库/下载状态：下载中 / 已转存待媒体库刷新，直接体现在海报上 -->
+      <span v-if="item.displayStatus === 'downloading'" class="poster-badge status downloading">下载中</span>
+      <span v-else-if="item.displayStatus === 'ingest_pending'" class="poster-badge status pending">已转存待刷新</span>
+      <span v-if="item.type === 'series' && item.pendingEpisodeCount" class="poster-badge pending-count">
+        待刷新 {{ item.pendingEpisodeCount }} 集
+      </span>
       <span v-if="item.type === 'series' && item.missingEpisodeCount" class="poster-badge missing">
         缺 {{ item.missingEpisodeCount }} 集
       </span>
@@ -17,10 +23,10 @@
       </div>
       <div class="poster-caption">
         <div class="poster-title" :title="item.title">{{ item.title }}</div>
-        <div class="poster-sub">
+        <div v-if="!hideSub" class="poster-sub">
           <span>{{ item.year || '年份未知' }}</span>
-          <span v-if="item.type === 'series'">· {{ item.seasonCount || 0 }} 季 {{ item.episodeCount || 0 }} 集</span>
-          <span v-else-if="item.fileCount">· {{ item.fileCount }} 个文件</span>
+          <span v-if="item.type === 'series' && !hideSeasonInfo">· {{ item.seasonCount || 0 }} 季 {{ item.episodeCount || 0 }} 集</span>
+          <span v-else-if="item.fileCount && !hideSeasonInfo">· {{ item.fileCount }} 个文件</span>
         </div>
       </div>
     </div>
@@ -32,6 +38,10 @@ import { computed, ref, watch } from 'vue';
 
 const props = defineProps({
   item: { type: Object, required: true },
+  // 隐藏「X 季 Y 集 / N 个文件」副信息，只保留标题与年份/上映时间（预定影视等场景）
+  hideSeasonInfo: { type: Boolean, default: false },
+  // 隐藏整行副信息（年份与季集），只保留标题（自动追更卡片等场景）
+  hideSub: { type: Boolean, default: false },
 });
 defineEmits(['click']);
 
@@ -119,6 +129,19 @@ const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.i
   bottom: auto;
   bottom: 58px;
   background: rgba(190, 42, 42, 0.9);
+}
+.poster-badge.status {
+  left: auto;
+  right: 8px;
+  top: 34px;
+}
+.poster-badge.status.downloading { background: rgba(26, 120, 200, 0.92); }
+.poster-badge.status.pending { background: rgba(150, 110, 20, 0.92); }
+.poster-badge.pending-count {
+  left: auto;
+  right: 8px;
+  bottom: 8px;
+  background: rgba(150, 110, 20, 0.92);
 }
 /* hover 浮层：类型 + 简介 */
 .poster-hover {

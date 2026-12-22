@@ -14,7 +14,6 @@ export const SETTING_DEFS = [
   { key: 'tmdb.language', group: 'metadata', type: 'string', default: 'zh-CN', label: 'TMDB 语言', description: '如 zh-CN / en-US' },
   { key: 'tmdb.baseUrl', group: 'metadata', type: 'string', default: 'https://api.themoviedb.org', label: 'TMDB API 地址', description: '国内可填反向代理地址，默认官方地址' },
   { key: 'tmdb.imageBaseUrl', group: 'metadata', type: 'string', default: 'https://image.tmdb.org/t/p', label: 'TMDB 图片地址', description: '图片 CDN 可单独走反代' },
-  { key: 'missing.autoAfterSync', group: 'metadata', type: 'boolean', default: false, label: '媒体库同步后自动检测缺失', description: '需要先配置 TMDB' },
   { key: 'missing.includeSpecials', group: 'metadata', type: 'boolean', default: false, label: '特别篇（第 0 季）计入缺失', description: '关闭后第 0 季的特别篇不参与缺失集统计与完整度计算；改动后需重新检测一次缺失' },
   // 搜索渠道：PanHub 统一只用 PanSou，在「搜索设置」分组配置
   { key: 'pansou.baseUrl', group: 'search', type: 'string', default: 'https://so.252035.xyz', label: 'PanSou 服务地址', description: '资源搜索服务地址，默认用公开实例；可填自建地址' },
@@ -31,7 +30,6 @@ export const SETTING_DEFS = [
   { key: 'p123.cookie', group: 'cloud', type: 'secret', default: '', label: '123 网盘 Cookie', description: '从浏览器登录 123pan.com 后复制完整 Cookie（接口尚未接入）' },
   { key: 'guangya.cookie', group: 'cloud', type: 'secret', default: '', label: '光鸭云盘 Cookie', description: '从光鸭云盘网页端复制完整 Cookie（接口尚未接入）' },
   { key: 'tianyi.cookie', group: 'cloud', type: 'secret', default: '', label: '天翼云盘 Cookie', description: '从浏览器登录 cloud.189.cn 后复制完整 Cookie（接口尚未接入）' },
-  { key: 'follow.enabled', group: 'follow', type: 'boolean', default: false, label: '启用自动追更', description: '开启后调度器会按下方设置的检查频率与时间点自动补集' },
   {
     key: 'follow.checkFrequency',
     group: 'follow',
@@ -54,15 +52,8 @@ export const SETTING_DEFS = [
     label: '每天检查时间点',
     description: '在上述日期的这些整点触发检查，可多选（0–23 点），例如 8 点、12 点、18 点',
   },
-  // 内部规则级最小间隔：同一规则两次被真正执行的间隔下限，避免一轮检查内重复触发；前端不展示。
-  { key: 'follow.checkIntervalMinutes', group: 'follow', type: 'number', default: 360, min: 30, max: 10080, label: '追更检查间隔（分钟）', description: '每条规则距上次检查超过该间隔才会执行' },
   { key: 'follow.maxTransfersPerRun', group: 'follow', type: 'number', default: 3, min: 1, max: 20, label: '每次补集最多转存资源数', description: '防止一次搜索把网盘塞满' },
-  { key: 'follow.confirmSync', group: 'follow', type: 'boolean', default: true, label: '转存后重新同步媒体库确认入库', description: '关闭后只转存，不做入库确认；不会伪造成功' },
-  { key: 'follow.minResolution', group: 'follow', type: 'select', options: ['', '720p', '1080p', '2160p'], default: '1080p', label: '追更选片最低分辨率', description: '新建追更规则默认采用；低于该分辨率的资源不会被选中' },
-  { key: 'follow.preferredCodec', group: 'follow', type: 'select', options: ['', 'H265', 'H264'], default: '', label: '追更编码偏好', description: '新建追更规则默认采用；仅作加分，不是硬限制' },
-  { key: 'follow.allowCollection', group: 'follow', type: 'boolean', default: false, label: '追更允许整季合集资源', description: '新建追更规则默认采用；关闭后整季打包资源不会被自动采用' },
   { key: 'follow.autoTransfer', group: 'follow', type: 'boolean', default: true, label: '追更自动转存', description: '新建追更规则默认采用；关闭后只记录候选资源' },
-  { key: 'follow.autoScan', group: 'follow', type: 'boolean', default: true, label: '追更转存后重新同步确认', description: '新建追更规则默认采用；关闭后转存完不重新同步媒体库' },
   { key: 'local.movieDir', group: 'download', type: 'string', default: '', label: '本地电影目录', description: '勾选「下载到本地」时，电影下载到该目录；也可在入库弹窗临时填写' },
   { key: 'local.tvDir', group: 'download', type: 'string', default: '', label: '本地电视剧目录', description: '勾选「下载到本地」时，剧集下载到该目录；也可在入库弹窗临时填写' },
   { key: 'ingest.targetPath', group: 'ingest', type: 'string', default: '', label: '整理后的正式目录', description: '留空则使用夸克的默认转存目录（/PanHub）' },
@@ -78,6 +69,7 @@ export const SETTING_DEFS = [
   { key: 'preference.highFps', group: 'preference', type: 'boolean', default: false, label: '偏好高帧率', description: '标题含 60fps / 120fps 的资源优先' },
   { key: 'preference.highBitrate', group: 'preference', type: 'boolean', default: false, label: '偏好高码率', description: '标题含高码率/Remux/Bluray，或体积 ≥8GB 的资源优先' },
   { key: 'preference.blockCamVersion', group: 'preference', type: 'boolean', default: false, label: '屏蔽 TC / 枪版', description: '搜索资源时过滤 TC、TS、CAM、枪版等影院偷拍资源；在电影入库弹窗勾选' },
+  { key: 'preference.maxSizeGb', group: 'preference', type: 'number', default: 0, min: 0, max: 10000, label: '最大体积限制（GB）', description: '超过该大小的资源不会被自动选中；0 表示不限制（如 15 表示不超过 15GB）' },
 ];
 
 const DEF_MAP = new Map(SETTING_DEFS.map((def) => [def.key, def]));

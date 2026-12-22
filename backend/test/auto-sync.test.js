@@ -44,7 +44,7 @@ after(async () => {
 });
 
 function syncTasks() {
-  // 任务中心已强制隐藏 library.sync，测试直接读库验证入队结果
+  // 直接读库验证 library.sync 入队结果
   return getDb().prepare("SELECT id, type, payload FROM task WHERE type = 'library.sync' ORDER BY created_at DESC")
     .all()
     .map((row) => ({ ...row, payload: JSON.parse(row.payload || '{}') }));

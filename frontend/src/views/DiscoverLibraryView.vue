@@ -63,7 +63,7 @@
 
         <section v-for="section in sections" :key="section.key" class="rail-section">
           <div class="section-head">
-            <h2 class="section-title">
+            <h2 class="section-title is-clickable" @click="openList(section)">
               <span class="section-bar" :class="section.source" />
               {{ section.title }}
             </h2>
@@ -262,8 +262,7 @@ onMounted(async () => {
 .section-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   margin-bottom: 12px;
 }
 .section-title {
@@ -275,6 +274,8 @@ onMounted(async () => {
   margin: 0;
   line-height: 1.2;
 }
+.section-title.is-clickable { cursor: pointer; transition: color 0.15s ease; }
+.section-title.is-clickable:hover { color: var(--ph-accent); }
 .section-count { font-size: 14.5px; font-weight: 400; color: var(--ph-text-3); }
 .section-bar {
   display: inline-block;

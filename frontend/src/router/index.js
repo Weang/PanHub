@@ -109,13 +109,19 @@ const routes = [
         path: 'reservations',
         name: 'reservations',
         component: () => import('../views/ReservationsView.vue'),
-        meta: { title: '预定影视', crumb: ['管理', '预定影视'] },
+        meta: { title: '预定影视', crumb: ['媒体管理', '预定影视'] },
       },
       {
         path: 'tasks',
         name: 'tasks',
         component: () => import('../views/TasksView.vue'),
         meta: { title: '任务中心', crumb: ['任务中心'] },
+      },
+      {
+        path: 'downloads',
+        name: 'downloads',
+        component: () => import('../views/DownloadsView.vue'),
+        meta: { title: '下载管理', crumb: ['下载管理'] },
       },
       {
         path: 'settings',

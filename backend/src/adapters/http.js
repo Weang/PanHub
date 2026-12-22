@@ -31,6 +31,17 @@ function safeUrl(url) {
  * 统一 HTTP 请求：超时 + 有限重试 + 错误归一化
  * @returns {Promise<{status:number, headers:Headers, text:string, url:string}>}
  */
+/**
+ * 网关/反代偶发把 HTTPS 请求按明文 HTTP 打到 443 端口，会返回 nginx 风格的 400 HTML。
+ * 这类响应属于链路瞬时故障，应按 5xx 一样重试，且重试过程静默、不写日志。
+ */
+function isGatewayBadRequest(status, headers, text) {
+  if (status !== 400) return false;
+  const contentType = String(headers?.get?.('content-type') || '').toLowerCase();
+  if (!contentType.includes('text/html')) return false;
+  return /The plain HTTP request was sent to HTTPS port|400 Bad Request|openresty|nginx/i.test(text || '');
+}
+
 export async function request(url, options = {}) {
   const {
     method = 'GET',
@@ -73,7 +84,8 @@ export async function request(url, options = {}) {
       const isRedirect = redirect === 'manual' && response.status >= 300 && response.status < 400;
 
       if (!response.ok && !isRedirect) {
-        const retryable = response.status >= 500 || response.status === 429;
+        const gatewayBadRequest = isGatewayBadRequest(response.status, response.headers, text);
+        const retryable = response.status >= 500 || response.status === 429 || gatewayBadRequest;
         const detail = text.length > 500 ? `${text.slice(0, 500)}…` : text;
         const error = new UpstreamError(`上游接口返回 ${response.status}`, {
           status: response.status,
@@ -83,11 +95,14 @@ export async function request(url, options = {}) {
         });
         if (retryable && attempt < retries) {
           attempt += 1;
-          logger.warn('上游接口失败，准备重试', {
-            url: safeUrl(url),
-            status: response.status,
-            attempt,
-          });
+          // 网关伪装的 400 是链路瞬时故障，静默重试，不写日志也不让用户感知
+          if (!gatewayBadRequest) {
+            logger.warn('上游接口失败，准备重试', {
+              url: safeUrl(url),
+              status: response.status,
+              attempt,
+            });
+          }
           await sleep(300 * 2 ** (attempt - 1));
           continue;
         }

@@ -17,7 +17,7 @@ import { Errors } from '../../utils/errors.js';
 const DEFAULT_TIMEOUT = 45000;
 
 export class PansouAdapter {
-  constructor({ baseUrl, logger = rootLogger, timeout = DEFAULT_TIMEOUT, retries = 1 } = {}) {
+  constructor({ baseUrl, logger = rootLogger, timeout = DEFAULT_TIMEOUT, retries = 3 } = {}) {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.logger = logger;
     this.timeout = timeout;

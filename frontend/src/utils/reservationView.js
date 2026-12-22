@@ -30,7 +30,8 @@ export function reservationStatus(status) {
     case 'running': return { label: '入库中', tone: 'accent' };
     case 'done': return { label: '已完成', tone: 'success' };
     case 'failed': return { label: '失败', tone: 'danger' };
-    default: return { label: '等待上映', tone: '' };
+    // 仅 pending/未知状态不显示状态标签，上映日期已由封面副标题承载
+    default: return { label: '', tone: '' };
   }
 }
 
@@ -40,14 +41,15 @@ export function reservationTagType(status) {
   return tone === 'accent' ? 'warning' : tone === 'danger' ? 'danger' : tone === 'success' ? 'success' : 'info';
 }
 
-/** 预定条目 → MediaPoster 所需结构；预定无 year，从上映日期取年份，风格与追更/缺失页一致 */
+/** 预定条目 → MediaPoster 所需结构；封面副标题显示上映日期，不显示「X 季 Y 集」 */
 export function reservationPoster(item = {}) {
   const releaseDate = String(item.releaseDate || '');
   return {
     id: item.id,
     type: item.type === 'series' ? 'series' : 'movie',
     title: item.title || `TMDB ${item.tmdbId}`,
-    year: releaseDate ? releaseDate.slice(0, 4) : '',
+    // 封面副标题直接显示上映时间（完整日期），无日期时显示「上映待定」
+    year: releaseDate ? `上映 ${releaseDate}` : '上映待定',
     posterUrl: item.posterUrl,
   };
 }

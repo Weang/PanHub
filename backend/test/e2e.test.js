@@ -363,13 +363,13 @@ test('系统设置可读写并持久化', async () => {
 
   const updated = await api('/api/settings', {
     method: 'PUT',
-    body: { values: { 'follow.checkIntervalMinutes': 180, 'ingest.minResolution': '720p' } },
+    body: { values: { 'follow.maxTransfersPerRun': 5, 'ingest.minResolution': '720p' } },
   });
   assert.equal(updated.status, 200);
 
   const again = await api('/api/settings');
-  const interval = again.body.data.find((item) => item.key === 'follow.checkIntervalMinutes');
-  assert.equal(interval.value, 180);
+  const maxTransfers = again.body.data.find((item) => item.key === 'follow.maxTransfersPerRun');
+  assert.equal(maxTransfers.value, 5);
 
   const invalid = await api('/api/settings', { method: 'PUT', body: { values: { 'unknown.key': 1 } } });
   assert.equal(invalid.status, 422);

@@ -30,20 +30,20 @@ test('预定分栏：URL type 非法回退全部，剧集/电影各自过滤', (
   assert.deepEqual(filterReservations(null, 'all'), []);
 });
 
-test('预定状态文案：等待上映/入库中/已完成/失败', () => {
-  assert.deepEqual(reservationStatus('pending'), { label: '等待上映', tone: '' });
+test('预定状态文案：等待上映不显示标签，入库中/已完成/失败正常显示', () => {
+  assert.deepEqual(reservationStatus('pending'), { label: '', tone: '' });
   assert.equal(reservationStatus('running').label, '入库中');
   assert.equal(reservationStatus('done').tone, 'success');
   assert.equal(reservationStatus('failed').tone, 'danger');
 });
 
-test('预定海报墙：海报结构从上映日期取年份、类型与标题正确，状态映射到 el-tag', () => {
+test('预定海报墙：封面副标题显示完整上映时间（无日期为上映待定），类型与标题正确，状态映射到 el-tag', () => {
   assert.deepEqual(
     reservationPoster({ id: 7, type: 'series', title: '剧集 D', tmdbId: 123, releaseDate: '2025-08-09', posterUrl: 'https://img.example.com/d.jpg' }),
-    { id: 7, type: 'series', title: '剧集 D', year: '2025', posterUrl: 'https://img.example.com/d.jpg' },
+    { id: 7, type: 'series', title: '剧集 D', year: '上映 2025-08-09', posterUrl: 'https://img.example.com/d.jpg' },
   );
   assert.equal(reservationPoster({ id: 8, type: 'movie', tmdbId: 456 }).title, 'TMDB 456');
-  assert.equal(reservationPoster({ id: 8, type: 'movie', tmdbId: 456 }).year, '');
+  assert.equal(reservationPoster({ id: 8, type: 'movie', tmdbId: 456 }).year, '上映待定');
   assert.equal(reservationPoster({ id: 8, type: 'movie', tmdbId: 456 }).type, 'movie');
   assert.equal(reservationTagType('pending'), 'info');
   assert.equal(reservationTagType('running'), 'warning');

@@ -10,7 +10,7 @@ router.get('/', (req, res) => {
 
 router.post('/', (req, res) => {
   const result = service.createServer(req.body || {});
-  created(res, { ...result.server, probeTaskId: result.probeTaskId });
+  created(res, { ...result.server, probeTaskId: result.probeTaskId, syncTaskId: result.syncTaskId });
 });
 
 // 进入影视库/缺失剧集/自动追更页面时触发：同步所有开启自动同步的服务器

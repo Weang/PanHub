@@ -60,7 +60,7 @@
         <section class="ph-card" style="margin-top: 0">
           <div class="ph-card-head">
             <span class="ph-card-title"><el-icon><List /></el-icon>待补剧集</span>
-            <span class="ph-muted" style="font-size: 14px">共 {{ total }} 部 · 只统计已播出且无文件的集</span>
+            <span class="ph-muted" style="font-size: 14px">共 {{ total }} 部 · 只统计已播出且无文件的集；已转存待刷新的集不计入缺失</span>
           </div>
           <div class="ph-card-body">
             <div v-if="loading" class="ph-muted" style="padding: 12px 0">加载中…</div>
@@ -115,7 +115,10 @@
               </div>
               <div class="collection-missing-meta">
                 <div class="collection-missing-title" :title="collection.name">{{ collection.name }}</div>
-                <div class="collection-missing-sub">{{ collection.ownedCount ?? 0 }} / {{ collection.itemCount }} 部已入库</div>
+                <div class="collection-missing-sub">
+                  {{ collection.ownedCount ?? 0 }} / {{ collection.itemCount }} 部已入库
+                  <template v-if="collection.pendingCount"> · 待刷新 {{ collection.pendingCount }} 部</template>
+                </div>
               </div>
             </div>
           </div>
@@ -137,28 +140,47 @@
     <el-drawer v-model="drawerVisible" :title="activeItem ? `${activeItem.title} · 缺失明细` : '缺失明细'" size="min(560px, 92vw)">
       <template v-if="activeItem">
         <div class="ph-row wrap" style="gap: 6px">
-          <span class="ph-chip danger">缺失 {{ activeItem.missingEpisodes }} 集</span>
+          <span v-if="activeItem.missingEpisodes" class="ph-chip danger">缺失 {{ activeItem.missingEpisodes }} 集</span>
+          <span v-if="(detail && detail.pendingEpisodes) || activeItem.pendingEpisodes" class="ph-chip warn">
+            待刷新 {{ (detail && detail.pendingEpisodes) || activeItem.pendingEpisodes }} 集
+          </span>
           <span class="ph-chip">完整度 {{ Math.round((activeItem.completeness || 0) * 100) }}%</span>
           <span v-if="activeItem.tmdbId" class="ph-chip">TMDB {{ activeItem.tmdbId }}</span>
         </div>
 
         <div v-if="detailLoading" class="ph-muted" style="padding: 16px 0">加载中…</div>
         <div v-else-if="detail">
-          <div v-for="season in detail.seasons.filter((s) => s.missingEpisodeCount > 0)" :key="season.seasonNumber" class="season-block">
+          <div
+            v-for="season in detail.seasons.filter((s) => s.missingEpisodeCount > 0 || s.pendingEpisodeCount > 0)"
+            :key="season.seasonNumber"
+            class="season-block"
+          >
             <div class="season-head">
               <strong>{{ season.seasonNumber === 0 ? '特别篇' : `第 ${season.seasonNumber} 季` }}</strong>
-              <span class="ph-chip warn">缺 {{ season.missingEpisodeCount }} / {{ season.airedEpisodeCount }} 集</span>
+              <span v-if="season.missingEpisodeCount" class="ph-chip warn">缺 {{ season.missingEpisodeCount }} / {{ season.airedEpisodeCount }} 集</span>
+              <span v-if="season.pendingEpisodeCount" class="ph-chip">待刷新 {{ season.pendingEpisodeCount }} 集</span>
             </div>
-            <div class="missing-episodes">
-              <div v-for="episode in season.missing" :key="episode.episodeNumber" class="missing-episode">
+            <div v-if="season.missing.length" class="missing-episodes">
+              <div v-for="episode in season.missing" :key="`m-${episode.episodeNumber}`" class="missing-episode">
                 <span class="code">{{ episodeCode(season.seasonNumber, episode.episodeNumber) }}</span>
                 <span class="name">{{ episode.title || '未命名' }}</span>
-                <span v-if="episode.transferPending" class="ph-chip warn">已转存 · 待媒体库更新</span>
+                <span class="date">{{ episode.airDate || '播出日期未知' }}</span>
+              </div>
+            </div>
+            <div v-if="season.pending.length" class="missing-episodes pending-list">
+              <div v-for="episode in season.pending" :key="`p-${episode.episodeNumber}`" class="missing-episode pending-item">
+                <span class="code">{{ episodeCode(season.seasonNumber, episode.episodeNumber) }}</span>
+                <span class="name">{{ episode.title || '未命名' }}</span>
+                <span class="ph-chip warn">已转存 · 待媒体库刷新</span>
                 <span class="date">{{ episode.airDate || '播出日期未知' }}</span>
               </div>
             </div>
           </div>
-          <EmptyState v-if="!detail.missingEpisodes" title="没有缺失" description="该剧已播出的集都已入库。" />
+          <EmptyState
+            v-if="!detail.missingEpisodes && !detail.pendingEpisodes"
+            title="没有缺失"
+            description="该剧已播出的集都已入库。"
+          />
         </div>
 
         <div class="ph-row wrap" style="margin-top: 16px; gap: 8px">
@@ -258,34 +280,48 @@ function posterOf(item) {
     year: item.year,
     type: 'series',
     posterUrl: item.posterUrl,
+    overview: item.overview || '',
+    genres: item.genres || [],
     seasonCount: item.seasonCount,
     episodeCount: item.availableEpisodes,
     missingEpisodeCount: item.missingEpisodes,
+    pendingEpisodeCount: item.pendingEpisodes || 0,
   };
 }
 
-async function loadCollections({ append = false } = {}) {
+// 列表内容摘要：静默刷新时内容没变就不替换数组，避免封面/卡片整片重渲染闪烁
+let collectionDigest = '';
+function setCollectionsIfChanged(next) {
+  const digest = JSON.stringify(next);
+  if (digest === collectionDigest) return;
+  collectionDigest = digest;
+  collectionItems.value = next;
+}
+
+async function loadCollections({ append = false, silent = false } = {}) {
   if (append) collectionLoadingMore.value = true;
-  else collectionLoading.value = true;
+  else if (!silent) collectionLoading.value = true;
   try {
     const result = await api.movieCollections.list({
       onlyMissing: 'true',
       q: filters.q || undefined,
       sort: filters.sort === 'completeness' ? 'missing' : filters.sort,
-      page: collectionPage.value,
-      pageSize: collectionPageSize.value,
+      page: silent ? 1 : collectionPage.value,
+      pageSize: silent ? Math.min(100, Math.max(collectionPageSize.value, collectionItems.value.length)) : collectionPageSize.value,
     });
     if (append) {
       const seen = new Set(collectionItems.value.map((item) => item.id));
-      for (const item of result.items || []) if (!seen.has(item.id)) collectionItems.value.push(item);
+      const merged = collectionItems.value.slice();
+      for (const item of result.items || []) if (!seen.has(item.id)) merged.push(item);
+      setCollectionsIfChanged(merged);
     } else {
-      collectionItems.value = result.items || [];
+      setCollectionsIfChanged(result.items || []);
     }
     collectionTotal.value = result.total || 0;
   } catch (error) {
-    ElMessage.error(error.message);
-    if (!append) {
-      collectionItems.value = [];
+    if (!silent) ElMessage.error(error.message);
+    if (!append && !silent) {
+      setCollectionsIfChanged([]);
       collectionTotal.value = 0;
     }
   } finally {
@@ -349,33 +385,47 @@ function onSearch() {
   }, 320);
 }
 
-async function load({ append = false } = {}) {
+// 列表内容摘要：静默刷新时内容没变就不替换数组，避免封面/卡片整片重渲染闪烁
+let itemsDigest = '';
+function setItemsIfChanged(next) {
+  const digest = JSON.stringify(next);
+  if (digest === itemsDigest) return;
+  itemsDigest = digest;
+  items.value = next;
+}
+
+async function load({ append = false, silent = false } = {}) {
   if (append) loadingMore.value = true;
-  else loading.value = true;
+  else if (!silent) loading.value = true;
   try {
     const meta = await api.metadata.status();
     configured.value = meta.configured;
     if (!meta.configured) {
-      items.value = [];
+      setItemsIfChanged([]);
       total.value = 0;
       return;
     }
+    const page = silent ? 1 : filters.page;
+    const pageSize = silent
+      ? Math.min(100, Math.max(filters.pageSize, items.value.length))
+      : filters.pageSize;
     const [ov, list] = await Promise.all([
       append ? Promise.resolve(overview) : api.missing.overview(),
-      api.missing.list({ q: filters.q || undefined, sort: filters.sort, page: filters.page, pageSize: filters.pageSize }),
+      api.missing.list({ q: filters.q || undefined, sort: filters.sort, page, pageSize }),
     ]);
     if (!append) Object.assign(overview, ov);
     if (append) {
       const seen = new Set(items.value.map((item) => item.id));
-      for (const item of list.items) if (!seen.has(item.id)) items.value.push(item);
+      const merged = items.value.slice();
+      for (const item of list.items) if (!seen.has(item.id)) merged.push(item);
+      setItemsIfChanged(merged);
     } else {
-      items.value = list.items;
+      setItemsIfChanged(list.items || []);
     }
     total.value = list.total;
     scannedOnce.value = Boolean(overview.lastScannedAt);
   } catch (error) {
-    if (!append) ElMessage.error(error.message);
-    else ElMessage.error(error.message);
+    if (!silent) ElMessage.error(error.message);
   } finally {
     loading.value = false;
     loadingMore.value = false;
@@ -472,13 +522,21 @@ watch(
 
 let unsubscribe = null;
 let timer = null;
-function scheduleRefresh() {
+/** 后台事件触发的刷新：静默进行，不显示「加载中」占位、不重渲染未变化的卡片 */
+function scheduleRefresh(delay = 1200) {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
-    load();
-  }, 800);
+    if (tab.value === 'series') load({ silent: true });
+    else loadCollections({ silent: true });
+  }, delay);
 }
+
+// 可能影响缺失/合集数据的任务类型；其他任务（如纯转存、搜索）的进度更新不触发刷新
+const RELATIVE_TASK_TYPES = new Set([
+  'missing.scan', 'metadata.scan', 'library.sync', 'ingest.run', 'organize.run', 'follow.supplement', 'download.run',
+]);
+const ACTIVE_TASK_STATUS = new Set(['pending', 'running', 'syncing', 'organizing']);
 
 onMounted(() => {
   load();
@@ -487,11 +545,17 @@ onMounted(() => {
     autoSyncCollections();
   }
   triggerAutoSync();
-  unsubscribe = onServerEvent((type) => {
-    if (type === 'task.updated' || type === 'library.synced') {
-      scheduleRefresh();
-      if (tab.value === 'collection') loadCollections();
+  unsubscribe = onServerEvent((type, data) => {
+    if (type === 'library.synced') {
+      scheduleRefresh(500);
+      return;
     }
+    if (type !== 'task.updated') return;
+    const taskType = data?.type;
+    if (taskType && !RELATIVE_TASK_TYPES.has(taskType)) return;
+    const active = ACTIVE_TASK_STATUS.has(data?.status);
+    // 运行中的进度更新只做低频静默刷新；任务结束（完成/失败/取消）时尽快静默刷新一次
+    scheduleRefresh(active ? 3000 : 300);
   });
 });
 

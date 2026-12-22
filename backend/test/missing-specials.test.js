@@ -145,3 +145,28 @@ test('缺失统计排除已从服务器移除的孤立条目', async () => {
   const listTitles = list.body.data.items.map((item) => item.title);
   assert.ok(!listTitles.includes('孤立剧集'), '孤立条目不应出现在影视列表');
 });
+
+test('缺失列表返回简介与类型标签，供卡片 hover 展示', async () => {
+  const db = getDb();
+  const id = Number(
+    db
+      .prepare(
+        `INSERT INTO media_item
+           (type, title, year, match_key, metadata_state, tmdb_id, aired_episode_count, available_aired_episode_count,
+            missing_episode_count, completeness, overview, genres)
+         VALUES ('series', '简介测试剧', 2024, 'series|简介测试剧', 'matched', '990003', 10, 8, 2, 0.8, ?, ?)`,
+      )
+      .run('这是一段用于 hover 展示的剧情简介。', JSON.stringify(['剧情', '悬疑'])).lastInsertRowid,
+  );
+  db.prepare(
+    `INSERT INTO media_item_source (media_item_id, server_id, external_id, item_type)
+     VALUES (?, ?, 'ext-ov', 'series')`,
+  ).run(id, serverId);
+
+  const res = await h.api('/api/missing?q=' + encodeURIComponent('简介测试剧'));
+  assert.equal(res.status, 200);
+  const item = res.body.data.items.find((row) => row.id === id);
+  assert.ok(item, '应返回该缺失剧集');
+  assert.equal(item.overview, '这是一段用于 hover 展示的剧情简介。');
+  assert.deepEqual(item.genres, ['剧情', '悬疑']);
+});

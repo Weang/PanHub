@@ -3,6 +3,7 @@ import { getTmdbSettings } from '../settings/settings.service.js';
 import { getDb } from '../../database/client.js';
 import { Errors } from '../../utils/errors.js';
 import { createLogger } from '../../utils/logger.js';
+import { setTmdbCache, tmdbCacheKeys } from '../../utils/tmdbCache.js';
 
 const logger = createLogger({ module: 'discover' });
 
@@ -268,6 +269,9 @@ function relatedFeatures(detail) {
   };
 }
 
+/** 相关推荐单层超时：只影响推荐/类似兜底层，超时按空层处理，不能拖慢整个详情页 */
+const RELATED_LAYER_TIMEOUT_MS = 6000;
+
 /** 拉一页热门 discover；任一筛选层失败不影响其它层，避免整组推荐为空 */
 async function fetchRelatedLayer(adapter, type, params, voteMin) {
   try {
@@ -278,7 +282,7 @@ async function fetchRelatedLayer(adapter, type, params, voteMin) {
       page: 1,
       'vote_count.gte': voteMin,
       ...params,
-    });
+    }, { retries: 0, timeout: RELATED_LAYER_TIMEOUT_MS });
     return (data?.results || []).filter((raw) => raw && raw.id);
   } catch (error) {
     logger.warn('拉取热门相关条目失败', { type, params, error: error.message });
@@ -291,6 +295,7 @@ async function fetchRelatedLayer(adapter, type, params, voteMin) {
  * - 推荐：同国家+同类型 → 同国家 → 同类型 → TMDB 原始关联兜底
  * - 类似：同制作公司 → 同演员（仅电影，剧集 discover 不支持 with_cast）→ 同类型 → TMDB 原始关联兜底
  * 每层都带投票数下限，保证优先展示热门而非冷门片。
+ * 各层独立且互不依赖，统一去重后并行发起，避免串行等待把详情页拖到数秒。
  */
 async function popularRelated(adapter, detail, isTv) {
   const type = isTv ? 'tv' : 'movie';
@@ -299,30 +304,41 @@ async function popularRelated(adapter, detail, isTv) {
   const { genreIds, countryCodes, companyIds, castIds } = relatedFeatures(detail);
   // 多个同类型用 |（OR），避免 AND 把候选缩到空
   const genreParam = genreIds.join('|');
+  const country = countryCodes[0];
 
-  // 同类型热门是两组共用的兜底层，只拉一次
-  const byGenre = genreIds.length
-    ? await fetchRelatedLayer(adapter, type, { with_genres: genreParam }, voteMin)
-    : [];
+  const layerSpecs = new Map();
+  const registerLayer = (params) => {
+    if (!params) return null;
+    const key = JSON.stringify(params);
+    if (!layerSpecs.has(key)) layerSpecs.set(key, params);
+    return key;
+  };
+  const byGenreKey = registerLayer(genreIds.length ? { with_genres: genreParam } : null);
+  const countryGenreKey = registerLayer(country && genreIds.length
+    ? { with_origin_country: country, with_genres: genreParam }
+    : null);
+  const countryKey = registerLayer(country ? { with_origin_country: country } : null);
+  const companyKey = registerLayer(companyIds.length ? { with_companies: companyIds.join('|') } : null);
+  // credits 来自 append_to_response，仅电影用 with_cast（剧集 discover 不支持该参数）
+  const castKey = registerLayer(!isTv && castIds.length ? { with_cast: castIds.join('|') } : null);
+
+  const layerResults = await Promise.all(
+    [...layerSpecs.entries()].map(async ([key, params]) => [
+      key,
+      await fetchRelatedLayer(adapter, type, params, voteMin),
+    ]),
+  );
+  const layerByKey = new Map(layerResults);
+  const byGenre = byGenreKey ? (layerByKey.get(byGenreKey) || []) : [];
 
   const recommendLayers = [];
-  if (countryCodes.length && genreIds.length) {
-    recommendLayers.push(await fetchRelatedLayer(adapter, type, {
-      with_origin_country: countryCodes[0], with_genres: genreParam,
-    }, voteMin));
-  }
-  if (countryCodes.length) {
-    recommendLayers.push(await fetchRelatedLayer(adapter, type, { with_origin_country: countryCodes[0] }, voteMin));
-  }
+  if (countryGenreKey) recommendLayers.push(layerByKey.get(countryGenreKey) || []);
+  if (countryKey) recommendLayers.push(layerByKey.get(countryKey) || []);
   recommendLayers.push(byGenre);
 
   const similarLayers = [];
-  if (companyIds.length) {
-    similarLayers.push(await fetchRelatedLayer(adapter, type, { with_companies: companyIds.join('|') }, voteMin));
-  }
-  if (!isTv && castIds.length) {
-    similarLayers.push(await fetchRelatedLayer(adapter, type, { with_cast: castIds.join('|') }, voteMin));
-  }
+  if (companyKey) similarLayers.push(layerByKey.get(companyKey) || []);
+  if (castKey) similarLayers.push(layerByKey.get(castKey) || []);
   similarLayers.push(byGenre);
 
   // 按层优先级拼接后去重（保留先出现的层），层内先按热度排
@@ -682,7 +698,7 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
   const recommendedIds = new Set(recommended.map((item) => item.tmdbId));
   const similar = related.similar.filter((item) => !recommendedIds.has(item.tmdbId)).slice(0, 12);
 
-  return {
+  const result = {
     source: 'tmdb',
     tmdbId: String(detail.id),
     imdbId: detail.imdb_id || detail.external_ids?.imdb_id || null,
@@ -692,6 +708,8 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
     tagline: detail.tagline || null,
     overview: detail.overview || null,
     status: detail.status || null,
+    // 剧集是否连载改由「下一集播出日期」决定，TMDB 的 status 对长寿综艺常驻 In Production
+    nextEpisodeAirDate: isTv ? (detail.next_episode_to_air?.air_date || null) : null,
     releaseDate: (isTv ? detail.first_air_date : detail.release_date) || null,
     digitalReleaseDate: digital,
     physicalReleaseDate: physical,
@@ -726,6 +744,8 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
     recommendations: recommended,
     similar,
   };
+  setTmdbCache(tmdbCacheKeys.detail(isTv ? 'tv' : 'movie', id), result);
+  return result;
 }
 
 /** 豆瓣封面兜底：subject_suggest 返回 pic，统一走站内图片代理避免防盗链 */
@@ -773,7 +793,9 @@ export async function tmdbSeasonEpisodes({ tmdbId, seasonNumber } = {}) {
     stillUrl: IMAGE(adapter, episode.still_path, 'w300'),
     voteAverage: Number(episode.vote_average || 0) || null,
   }));
-  return { tmdbId: id, seasonNumber: season, episodes };
+  const result = { tmdbId: id, seasonNumber: season, episodes };
+  setTmdbCache(tmdbCacheKeys.season(id, season), result);
+  return result;
 }
 
 /** 从 release_dates 里挑某个 release type 的最早日期 */

@@ -28,6 +28,7 @@
               <span class="hero-chip solid">电影合集</span>
               <span class="hero-chip">{{ items.length }} 部</span>
               <span class="hero-chip ok">已入库 {{ ownedCount }}</span>
+              <span v-if="pendingCount" class="hero-chip warn">待刷新 {{ pendingCount }} 部</span>
               <span v-if="missingCount" class="hero-chip danger">缺 {{ missingCount }} 部</span>
               <a
                 class="hero-chip link-chip"
@@ -45,6 +46,7 @@
             <div class="hero-meta">
               <span>收集进度 {{ completeness }}%</span>
               <span class="dot-item">{{ ownedCount }} / {{ dueCount }} 部已入库</span>
+              <span v-if="pendingCount" class="dot-item">{{ pendingCount }} 部已转存待媒体库刷新</span>
               <span v-if="upcomingCount" class="dot-item">{{ upcomingCount }} 部未上映（不计缺失）</span>
               <span v-if="collection.itemCount" class="dot-item">TMDB 收录 {{ collection.itemCount }} 部</span>
             </div>
@@ -57,7 +59,7 @@
                 type="primary"
                 size="large"
                 :loading="ingesting"
-                @click="ingestMissing"
+                @click="ingestMissing()"
               >
                 <el-icon><Plus /></el-icon>
                 <span>一键入库所有电影</span>
@@ -68,10 +70,20 @@
                 plain
                 size="large"
                 :loading="ingesting"
-                @click="ingestMissing"
+                @click="ingestMissing()"
               >
                 <el-icon><Plus /></el-icon>
                 <span>一键补齐</span>
+              </el-button>
+              <el-button
+                v-if="pendingCount && ownedCount > 0"
+                plain
+                size="large"
+                :loading="ingesting"
+                @click="ingestMissing(true)"
+              >
+                <el-icon><Refresh /></el-icon>
+                <span>重新入库待刷新（{{ pendingCount }}）</span>
               </el-button>
             </div>
 
@@ -92,6 +104,7 @@
             <el-radio-group v-model="filter" size="small">
               <el-radio-button value="all">全部</el-radio-button>
               <el-radio-button value="missing">缺失</el-radio-button>
+              <el-radio-button value="pending">待刷新</el-radio-button>
               <el-radio-button value="owned">已入库</el-radio-button>
             </el-radio-group>
           </div>
@@ -106,7 +119,7 @@
               v-for="item in visibleItems"
               :key="item.id"
               class="member-card"
-              :class="{ missing: !item.owned }"
+              :class="{ missing: !item.owned && !item.pendingRefresh, pending: !item.owned && item.pendingRefresh }"
               @click="openItem(item)"
             >
               <div class="member-cover">
@@ -118,8 +131,11 @@
                   loading="lazy"
                   @error="$event.target.style.display = 'none'"
                 />
-                <span class="member-badge" :class="item.owned ? 'ok' : (item.released ? 'miss' : 'upcoming')">
-                  {{ item.owned ? '已入库' : (item.released ? '缺失' : '未上映') }}
+                <span
+                  class="member-badge"
+                  :class="item.owned ? 'ok' : (item.pendingRefresh ? 'pending' : (item.released ? 'miss' : 'upcoming'))"
+                >
+                  {{ item.owned ? '已入库' : (item.pendingRefresh ? '待刷新' : (item.released ? '缺失' : '未上映')) }}
                 </span>
               </div>
               <div class="member-meta">
@@ -140,7 +156,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Back, Plus } from '@element-plus/icons-vue';
+import { Back, Plus, Refresh } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { openInNewTab } from '../utils/discoverOpen.js';
@@ -152,24 +168,34 @@ const ingesting = ref(false);
 const detail = ref(null);
 const posterFailed = ref(false);
 const filter = ref('all');
+let loadSeq = 0;
 
 const collection = computed(() => detail.value?.collection || { name: '' });
 const items = computed(() => detail.value?.items || []);
 const ownedCount = computed(() => items.value.filter((item) => item.owned).length);
+// 已转存待媒体库刷新：只标记状态，不算缺失
+const pendingCount = computed(() => items.value.filter((item) => !item.owned && item.pendingRefresh).length);
 // 未上映（released=false）不计缺失，与后端统计口径一致
-const missingCount = computed(() => items.value.filter((item) => !item.owned && item.released !== false).length);
+const missingCount = computed(
+  () => items.value.filter((item) => !item.owned && !item.pendingRefresh && item.released !== false).length,
+);
 // 一部都没入库时显示「一键入库所有电影」，部分入库且有缺失时显示「一键补齐」
-const showIngestAll = computed(() => items.value.length > 0 && ownedCount.value === 0 && missingCount.value > 0);
-const upcomingCount = computed(() => items.value.filter((item) => !item.owned && item.released === false).length);
+const showIngestAll = computed(
+  () => items.value.length > 0 && ownedCount.value === 0 && missingCount.value + pendingCount.value > 0,
+);
+const upcomingCount = computed(
+  () => items.value.filter((item) => !item.owned && !item.pendingRefresh && item.released === false).length,
+);
 // 应入库总数只算已上映（未上映不计缺失）
-const dueCount = computed(() => items.value.filter((item) => item.owned || item.released !== false).length);
+const dueCount = computed(() => items.value.filter((item) => item.owned || item.pendingRefresh || item.released !== false).length);
 const completeness = computed(() => {
   if (!dueCount.value) return 0;
-  return Math.round((ownedCount.value / dueCount.value) * 100);
+  return Math.round(((ownedCount.value + pendingCount.value) / dueCount.value) * 100);
 });
 const initials = computed(() => String(collection.value.name || '?').replace(/\s+/g, '').slice(0, 4));
 const visibleItems = computed(() => {
-  if (filter.value === 'missing') return items.value.filter((item) => !item.owned && item.released !== false);
+  if (filter.value === 'missing') return items.value.filter((item) => !item.owned && !item.pendingRefresh && item.released !== false);
+  if (filter.value === 'pending') return items.value.filter((item) => !item.owned && item.pendingRefresh);
   if (filter.value === 'owned') return items.value.filter((item) => item.owned);
   return items.value;
 });
@@ -193,26 +219,42 @@ function openItem(item) {
 }
 
 async function load() {
-  loading.value = true;
+  const seq = ++loadSeq;
+  const id = String(route.params.id || '');
   posterFailed.value = false;
+  loading.value = true;
   try {
-    detail.value = await api.movieCollections.detail(route.params.id);
+    // 合集信息与成员已缓存在本地数据库（collection / collection_item 表），直接读取即可快速填充
+    const fresh = await api.movieCollections.detail(id);
+    if (seq !== loadSeq) return;
+    detail.value = fresh;
   } catch (error) {
+    if (seq !== loadSeq) return;
     ElMessage.error(error.message);
     detail.value = null;
+    return;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
+  if (seq !== loadSeq) return;
+  if (!detail.value?.collection?.tmdbCollectionId) return;
+  // 静默调用 TMDB 刷新合集数据，结果由后端写回本地数据库并静默更新页面（失败不影响已有内容）
+  api.movieCollections.refreshOne(id)
+    .then((fresh) => {
+      if (seq !== loadSeq || !fresh) return;
+      detail.value = fresh;
+    })
+    .catch(() => {});
 }
 
-async function ingestMissing() {
-  if (!missingCount.value) {
-    ElMessage.info('没有已上映的缺失电影');
+async function ingestMissing(onlyPending = false) {
+  if (onlyPending ? !pendingCount.value : !missingCount.value && !pendingCount.value) {
+    ElMessage.info(onlyPending ? '没有待刷新的电影' : '没有可补齐的电影');
     return;
   }
   ingesting.value = true;
   try {
-    const result = await api.movieCollections.ingestMissing(route.params.id);
+    const result = await api.movieCollections.ingestMissing(route.params.id, { onlyPending });
     const skippedNote = result.skipped ? `，跳过 ${result.skipped} 部（可能已有添加任务或无 TMDB ID）` : '';
     ElMessage.success(`已创建 ${result.created} 个添加任务${skippedNote}，可在任务中心查看`);
   } catch (error) {
@@ -474,6 +516,17 @@ watch(() => route.params.id, load);
 }
 .member-badge.miss {
   background: var(--ph-danger);
+}
+.member-badge.pending {
+  background: var(--ph-warn, #b8860b);
+}
+.member-card.pending {
+  border-color: var(--ph-warn, #b8860b);
+}
+.hero-chip.warn {
+  background: rgba(184, 134, 11, 0.16);
+  color: var(--ph-warn, #b8860b);
+  border-color: transparent;
 }
 .member-badge.upcoming {
   background: var(--ph-text-3);

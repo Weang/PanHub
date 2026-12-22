@@ -3,8 +3,8 @@
  * 只保留非默认值，保证分享链接短小；前进/后退时用同一套解析恢复状态。
  */
 export const TASK_STATUS_KEYS = ['all', 'active', 'pending', 'completed', 'failed', 'cancelled'];
-/** 任务中心已彻底移除的类型：即使旧分享链接带着也不恢复 */
-export const REMOVED_TASK_TYPES = ['library.sync'];
+/** 任务中心已彻底移除的类型：即使旧分享链接带着也不恢复（当前无） */
+export const REMOVED_TASK_TYPES = [];
 
 export function parseTaskQuery(query = {}) {
   const status = TASK_STATUS_KEYS.includes(query.status) ? query.status : 'all';

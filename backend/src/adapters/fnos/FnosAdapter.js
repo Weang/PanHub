@@ -34,6 +34,13 @@ const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest
 
 /** 进程内会话缓存，避免图片代理每次都登录一次 */
 const sessionCache = new Map();
+/**
+ * 同一服务器在进程内的共享登录队列。
+ * 添加服务器后「连接测试」与「媒体库同步」会同时启动两个适配器实例并各自登录，
+ * 飞牛在并发登录时会偶发返回业务码 -15（Password Incorrect）；
+ * 这里按服务器合并成一次登录，后到者等待并复用同一份会话。
+ */
+const loginInFlight = new Map();
 
 export function clearFnosSession(serverId) {
   if (serverId === null || serverId === undefined) return;
@@ -374,16 +381,26 @@ export class FnosAdapter extends MediaServerAdapter {
     await this.verifyAccessCode(host);
 
     const data = { username: this.username, password: sha256(this.password), app_name: 'trimemedia-web' };
+    const loginRequest = () => this.callApi('/user/loginByPassword', {
+      method: 'post',
+      basePath: API_V2,
+      data,
+      host,
+      token: null,
+      retryAuth: false,
+    });
     let payload = null;
     try {
-      payload = await this.callApi('/user/loginByPassword', {
-        method: 'post',
-        basePath: API_V2,
-        data,
-        host,
-        token: null,
-        retryAuth: false,
-      });
+      try {
+        payload = await loginRequest();
+      } catch (error) {
+        // 飞牛在并发/瞬时状态下会返回 -15（Password Incorrect），稍等重试一次即可恢复；
+        // 真正的密码错误重试后仍会失败并照常报错。
+        if (error.upstreamCode !== -15) throw error;
+        this.logger.debug('飞牛影视登录返回 -15，稍后自动重试一次');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        payload = await loginRequest();
+      }
       this._loginProtocol = 'v2';
     } catch (error) {
       const notSupported =
@@ -422,30 +439,55 @@ export class FnosAdapter extends MediaServerAdapter {
     return token;
   }
 
+  /** 采用缓存/共享登录得到的会话 */
+  applySession(cached) {
+    this.token = cached.token;
+    this._fnHost = cached.host;
+    this.cookieJar = new Map(cached.cookies || []);
+  }
+
   async ensureSession() {
     if (this.token) return this.token;
-    if (this.id) {
-      const cached = sessionCache.get(String(this.id));
+    const key = this.id !== null && this.id !== undefined ? String(this.id) : null;
+    if (key) {
+      const cached = sessionCache.get(key);
       if (cached && Date.now() - cached.at < TOKEN_TTL_MS) {
-        this.token = cached.token;
-        this._fnHost = cached.host;
-        this.cookieJar = new Map(cached.cookies || []);
+        this.applySession(cached);
         return this.token;
+      }
+      // 同服务器已有登录在进行：等待并复用它的结果，避免并发登录触发 -15
+      const pending = loginInFlight.get(key);
+      if (pending) {
+        await pending;
+        const fresh = sessionCache.get(key);
+        if (fresh && Date.now() - fresh.at < TOKEN_TTL_MS) {
+          this.applySession(fresh);
+          return this.token;
+        }
       }
     }
     if (!this._loginPromise) {
-      this._loginPromise = this.login().finally(() => {
-        this._loginPromise = null;
+      const task = this.login().finally(() => {
+        if (this._loginPromise === task) this._loginPromise = null;
+        if (key && loginInFlight.get(key) === task) loginInFlight.delete(key);
       });
+      this._loginPromise = task;
+      if (key) loginInFlight.set(key, task);
     }
     return this._loginPromise;
   }
 
   async relogin() {
     this.logger.debug('飞牛影视会话失效，重新登录');
+    const oldToken = this.token;
     this.token = null;
     this.userInfo = null;
-    if (this.id) sessionCache.delete(String(this.id));
+    if (this.id !== null && this.id !== undefined) {
+      const key = String(this.id);
+      const cached = sessionCache.get(key);
+      // 只有缓存还是旧的失效会话时才清掉；如果别的实例已刷新过，直接复用新会话
+      if (cached && (!oldToken || cached.token === oldToken)) sessionCache.delete(key);
+    }
     return this.ensureSession();
   }
 
@@ -564,7 +606,7 @@ export class FnosAdapter extends MediaServerAdapter {
       .filter(Boolean);
   }
 
-  async fetchEpisodes(seasonExternalId, seasonNumber) {
+  async fetchEpisodes(seasonExternalId, seasonNumber, { seriesTitle = '' } = {}) {
     const list = (await this.callApi(`/episode/list/${encodeURIComponent(seasonExternalId)}`)) || [];
     // 从飞牛 8005 Jellyfin 接口补真实路径（TrimMedia 接口不返回）
     await this.jellyfinPaths.ensureLoaded();
@@ -574,7 +616,10 @@ export class FnosAdapter extends MediaServerAdapter {
         if (episodeNumber === null) return null;
         const duration = toNumber(raw.duration);
         if (!raw.path && !raw.file_path) {
+          // TrimMedia 的 episode/list 对很多集不返回 title（只有前几集有），
+          // 必须同时用剧名 + 季 + 集去匹配 Jellyfin 索引，否则会显示「服务器未返回路径」。
           const path = this.jellyfinPaths.episodePath({
+            seriesTitle,
             episodeTitle: raw.title || '',
             seasonNumber: toNumber(raw.season_number) ?? seasonNumber,
             episodeNumber,

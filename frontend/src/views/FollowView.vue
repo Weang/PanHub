@@ -19,7 +19,7 @@
         <template v-else-if="rules.length || pendingRules.length">
           <div class="follow-grid">
             <div v-for="pending in pendingRules" :key="pending.id" class="follow-card">
-              <MediaPoster :item="posterOfPending(pending)" @click="openPendingDetail(pending)" />
+              <MediaPoster :item="posterOfPending(pending)" hide-sub @click="openPendingDetail(pending)" />
               <div class="follow-status">
                 <el-tag type="warning" size="small" effect="dark">待同步</el-tag>
                 <span class="ph-muted">{{ pending.movedFiles ? '文件已整理' : '入库处理中' }}</span>
@@ -39,7 +39,7 @@
               </div>
             </div>
             <div v-for="rule in rules" :key="rule.id" class="follow-card">
-              <MediaPoster :item="posterOf(rule)" @click="openLocal(rule)" />
+              <MediaPoster :item="posterOf(rule)" hide-sub @click="openLocal(rule)" />
               <div class="follow-status">
                 <el-tag :type="rule.enabled ? 'success' : 'info'" size="small" effect="dark">
                   {{ rule.enabled ? '已启用' : '已停用' }}
@@ -47,14 +47,10 @@
                 <span class="ph-muted">缺 {{ rule.mediaItem?.missingEpisodes || 0 }} 集</span>
               </div>
               <div class="follow-meta">
-                {{ rule.minResolution ? `最低 ${rule.minResolution}` : '分辨率不限' }} ·
                 上次检查：{{ rule.lastCheckedAt ? fromNow(rule.lastCheckedAt) : '从未' }}
               </div>
               <div class="follow-actions">
-                <el-button size="small" @click="openPreview(rule)">预览</el-button>
-                <el-button size="small" @click="openHistory(rule)">记录</el-button>
-                <el-button size="small" @click="openEdit(rule)">编辑</el-button>
-                <el-button size="small" type="primary" plain :loading="runningId === rule.id" @click="runRule(rule)">运行</el-button>
+                <el-button size="small" type="primary" plain :loading="runningId === rule.id" @click="runRule(rule)">立即检查</el-button>
                 <el-button size="small" type="danger" plain @click="removeRule(rule)">取消追更</el-button>
               </div>
             </div>
@@ -79,94 +75,128 @@
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="editing ? '编辑追更' : '新建追更'" width="min(720px, 94vw)">
-      <el-form :model="form" label-width="100px">
-        <el-form-item label="剧集" required>
-          <el-input
-            v-model="searchInput"
-            clearable
-            :disabled="Boolean(editing)"
-            placeholder="搜索剧名或年份，例如 怪奇物语 / 2024 / 怪奇物语 2016"
-            @input="onSearchInput"
-            @clear="onSearchInput('')"
-          />
-          <div class="picker-head">
-            <el-checkbox
-              v-if="!editing"
-              :model-value="pickerSelection.all"
-              :indeterminate="pickerSelection.indeterminate"
-              :disabled="!pickerSeries.length"
-              @change="toggleAllSeries"
-            >全选当前结果</el-checkbox>
-            <span class="ph-muted" style="font-size: 14px">
-              已选 {{ form.mediaItemIds.length }} 部 · 当前结果 {{ pickerSeries.length }} 部
-            </span>
+    <el-dialog v-model="dialogVisible" width="min(760px, 94vw)" class="follow-dialog">
+      <template #header>
+        <div class="dialog-heading">
+          <div class="dialog-title">{{ editing ? '编辑追更' : '新建追更' }}</div>
+          <div class="dialog-desc">
+            {{ editing ? '可调整该剧的追更开关与搜索关键词。' : '选择要自动追更的连载剧集，创建后会定时检查并补齐已播出的缺失集。' }}
           </div>
-          <div v-if="seriesLoading" class="ph-muted" style="padding: 12px 0">搜索中…</div>
-          <div v-else-if="seriesError" class="ph-muted" style="padding: 12px 0">
-            {{ seriesError }} <el-button link type="primary" @click="loadSeries()">重试</el-button>
+        </div>
+      </template>
+
+      <el-form :model="form" label-position="top" class="follow-form" @submit.prevent>
+        <el-form-item label="剧集" required class="series-form-item">
+          <div class="series-field">
+            <el-input
+              v-model="searchInput"
+              size="large"
+              clearable
+              :disabled="Boolean(editing)"
+              placeholder="搜索剧名或年份"
+              @input="onSearchInput"
+              @clear="onSearchInput('')"
+            >
+              <template #prefix><el-icon><Search /></el-icon></template>
+            </el-input>
+
+            <div v-if="!editing" class="picker-bar">
+              <el-checkbox
+                :model-value="pickerSelection.all"
+                :indeterminate="pickerSelection.indeterminate"
+                :disabled="!pickerSeries.length"
+                @change="toggleAllSeries"
+              >全选当前结果</el-checkbox>
+            </div>
+
+            <div v-if="seriesLoading" class="picker-state">搜索中…</div>
+            <div v-else-if="seriesError" class="picker-state error">
+              {{ seriesError }} <el-button link type="primary" @click="loadSeries()">重试</el-button>
+            </div>
+            <template v-else>
+              <div v-if="pickerSeries.length" class="series-picker">
+                <div
+                  v-for="item in pickerSeries"
+                  :key="item.id"
+                  class="series-pick"
+                  :class="{ selected: form.mediaItemIds.includes(item.id), locked: Boolean(editing) }"
+                  role="checkbox"
+                  :aria-checked="form.mediaItemIds.includes(item.id)"
+                  :tabindex="editing ? -1 : 0"
+                  @click="togglePick(item)"
+                  @keydown.space.prevent="togglePick(item)"
+                  @keydown.enter.prevent="togglePick(item)"
+                >
+                  <div class="series-pick-cover">
+                    <img
+                      v-if="item.posterUrl && !item.posterFailed"
+                      :src="item.posterUrl"
+                      :alt="item.title"
+                      loading="lazy"
+                      @error="item.posterFailed = true"
+                    />
+                    <div v-else class="series-pick-fallback">{{ item.title.slice(0, 4) }}</div>
+                    <span class="series-pick-check" :class="{ on: form.mediaItemIds.includes(item.id) }">
+                      <el-icon v-if="form.mediaItemIds.includes(item.id)"><Check /></el-icon>
+                    </span>
+                  </div>
+                  <div class="series-pick-info">
+                    <div class="series-pick-name" :title="item.title">{{ item.title }}</div>
+                    <div class="series-pick-year">{{ item.year || '年份未知' }}</div>
+                  </div>
+                </div>
+              </div>
+              <div v-if="!pickerSeries.length" class="picker-state">
+                {{ editing ? '当前剧集' : (seriesQuery ? '没有匹配的连载剧集，换个剧名或年份试试' : '没有可追更的连载剧集') }}
+              </div>
+              <div class="list-foot">
+                <el-button
+                  v-if="seriesHasMore && !editing"
+                  size="small"
+                  :loading="seriesLoadingMore"
+                  @click="loadSeries({ append: true })"
+                >加载更多剧集（已加载 {{ seriesOptions.length }}/{{ seriesTotal }} 条匹配）</el-button>
+                <span v-else-if="seriesOptions.length && !editing" class="ph-muted">
+                  {{ seriesQuery ? '已加载全部匹配剧集' : '已加载全部剧集' }}
+                </span>
+              </div>
+            </template>
           </div>
-          <template v-else>
-            <div class="series-picker">
-              <label
-                v-for="item in pickerSeries"
-                :key="item.id"
-                class="series-pick"
-                :class="{ selected: form.mediaItemIds.includes(item.id), locked: Boolean(editing) }"
-              >
-                <el-checkbox
-                  class="series-pick-check"
-                  :model-value="form.mediaItemIds.includes(item.id)"
-                  :disabled="Boolean(editing)"
-                  @update:model-value="toggleSeries(item.id, $event)"
-                />
-                <div class="series-pick-cover">
-                  <img
-                    v-if="item.posterUrl && !item.posterFailed"
-                    :src="item.posterUrl"
-                    :alt="item.title"
-                    loading="lazy"
-                    @error="item.posterFailed = true"
-                  />
-                  <div v-else class="series-pick-fallback">{{ item.title.slice(0, 4) }}</div>
-                </div>
-                <div class="series-pick-name" :title="item.title + (item.year ? ` (${item.year})` : '')">
-                  {{ item.title }}<span v-if="item.year" class="check-year"> ({{ item.year }})</span>
-                </div>
-              </label>
+        </el-form-item>
+
+        <div v-if="editing" class="option-panel">
+          <div class="option-row">
+            <div class="option-text">
+              <div class="option-title">启用</div>
+              <div class="option-desc">关闭后仍保留规则，但定时任务不会检查该剧</div>
             </div>
-            <div v-if="!pickerSeries.length" class="ph-muted" style="font-size: 14.5px; padding: 12px 0">
-              {{ editing ? '当前剧集' : (seriesQuery ? '没有匹配的连载剧集，换个剧名或年份试试' : '没有可追更的连载剧集') }}
+            <el-switch v-model="form.enabled" />
+          </div>
+          <div class="option-field">
+            <div class="option-title">搜索关键词</div>
+            <el-input v-model="form.keyword" placeholder="留空则自动使用剧名" maxlength="200" />
+          </div>
+        </div>
+
+        <div v-else class="option-panel">
+          <div class="option-row">
+            <div class="option-text">
+              <div class="option-title">立即检查</div>
+              <div class="option-desc">创建后立即入队检查所选剧集的缺失集</div>
             </div>
-            <div class="list-foot">
-              <el-button
-                v-if="seriesHasMore && !editing"
-                size="small"
-                :loading="seriesLoadingMore"
-                @click="loadSeries({ append: true })"
-              >加载更多剧集（已加载 {{ seriesOptions.length }}/{{ seriesTotal }} 条匹配）</el-button>
-              <span v-else-if="seriesOptions.length && !editing" class="ph-muted">
-                {{ seriesQuery ? '已加载全部匹配剧集' : '已加载全部剧集' }}
-              </span>
-            </div>
-          </template>
-        </el-form-item>
-        <el-form-item v-if="editing" label="启用">
-          <el-switch v-model="form.enabled" />
-        </el-form-item>
-        <el-form-item v-if="editing" label="搜索关键词">
-          <el-input v-model="form.keyword" placeholder="留空则自动使用剧名" maxlength="200" />
-        </el-form-item>
-        <el-form-item v-if="!editing" label="立即检查">
-          <el-switch v-model="form.checkNow" />
-          <span class="ph-muted" style="margin-left: 10px; font-size: 14px">创建后立即入队检查所选剧集的缺失集</span>
-        </el-form-item>
+            <el-switch v-model="form.checkNow" />
+          </div>
+        </div>
+
+        <div class="pref-block">
+          <div class="block-label">搜寻偏好</div>
+          <div class="pref-panel">
+            <SearchPreference v-model="searchPref" />
+            <div class="pref-hint">勾选的画质偏好会记住，新建追更时自动采用。</div>
+          </div>
+        </div>
       </el-form>
-      <div class="section-label" style="margin: 4px 0 8px">搜寻偏好</div>
-      <SearchPreference v-model="searchPref" />
-      <div class="ph-muted" style="font-size: 14px; margin-top: 8px">
-        勾选的画质偏好会记住，新建追更时自动采用。
-      </div>
+
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" :disabled="!form.mediaItemIds.length" @click="saveRule">
@@ -243,6 +273,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
+  Check,
   Clock,
   List,
   Plus,
@@ -339,7 +370,10 @@ function posterOf(rule) {
     posterUrl: mi.posterUrl,
     seasonCount: mi.seasonCount || 0,
     episodeCount: mi.episodeCount || 0,
+    overview: mi.overview || '',
+    genres: Array.isArray(mi.genres) ? mi.genres : [],
     missingEpisodeCount: mi.missingEpisodes || 0,
+    pendingEpisodeCount: mi.pendingEpisodes || 0,
   };
 }
 function openLocal(rule) {
@@ -354,6 +388,8 @@ function posterOfPending(pending) {
     title: pending.title,
     year: pending.year,
     posterUrl: pending.posterUrl,
+    overview: pending.overview || '',
+    genres: Array.isArray(pending.genres) ? pending.genres : [],
   };
 }
 function openPendingDetail(pending) {
@@ -447,24 +483,26 @@ async function loadSeries({ append = false, merge = false } = {}) {
   }
 }
 
-async function load({ refresh = false } = {}) {
-  loading.value = true;
+async function load({ refresh = false, silent = false } = {}) {
+  // 静默刷新（点击按钮后、SSE 推送、自动同步完成）不切换整页 loading，
+  // 避免列表短暂被「加载中」替换造成页面闪烁
+  if (!silent) loading.value = true;
   try {
     const [rulesOk, seriesOk] = await Promise.all([
       loadRules({ merge: refresh }),
       loadSeries({ merge: refresh }),
     ]);
     await loadPending();
-    if (!refresh && (!rulesOk || !seriesOk)) {
+    if (!refresh && !silent && (!rulesOk || !seriesOk)) {
       ElMessage.error([!rulesOk && rulesError.value, !seriesOk && seriesError.value].filter(Boolean).join('；'));
     }
   } finally {
-    loading.value = false;
+    if (!silent) loading.value = false;
   }
 }
 
 // 进入页面自动同步；完成后刷新规则与剧集列表（保留已加载分页）
-const { trigger: triggerAutoSync, syncing: autoSyncing } = useAutoSync(() => load({ refresh: true }));
+const { trigger: triggerAutoSync, syncing: autoSyncing } = useAutoSync(() => load({ refresh: true, silent: true }));
 
 let searchTimer = null;
 function onSearchInput(value) {
@@ -482,6 +520,11 @@ function toggleSeries(id, checked) {
   if (checked) ids.add(id);
   else ids.delete(id);
   form.mediaItemIds = [...ids];
+}
+
+function togglePick(item) {
+  if (editing.value) return;
+  toggleSeries(item.id, !form.mediaItemIds.includes(item.id));
 }
 
 function toggleAllSeries(checked) {
@@ -583,7 +626,7 @@ async function runRule(rule) {
   try {
     const result = await api.follow.runRule(rule.id, { force: true });
     ElMessage.success(result.deduplicated ? '已有补集任务在执行' : '补集任务已入队');
-    await load();
+    await load({ refresh: true, silent: true });
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
@@ -641,7 +684,7 @@ function scheduleRefresh() {
   timer = setTimeout(() => {
     timer = null;
     // 实时刷新保留已加载的分页和搜索条件，不把用户正在浏览的位置重置掉
-    load({ refresh: true });
+    load({ refresh: true, silent: true });
   }, 1000);
 }
 
@@ -809,57 +852,108 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 /* 新建追更：多选剧集封面卡片 */
-.picker-head {
+.follow-dialog .el-dialog__body,
+.follow-form {
+  display: block;
+}
+:deep(.follow-dialog .el-dialog__body) {
+  padding-top: 4px;
+}
+.dialog-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 24px;
+}
+.dialog-title {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--ph-text);
+}
+.dialog-desc {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ph-text-3);
+}
+.follow-form :deep(.el-form-item) {
+  margin-bottom: 16px;
+}
+.follow-form :deep(.el-form-item__label) {
+  margin-bottom: 6px;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ph-text-2);
+}
+.follow-form :deep(.el-form-item__content) {
+  display: block;
+}
+.series-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.picker-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin: 8px 0 10px;
-}
-.list-foot {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
   flex-wrap: wrap;
-  padding: 10px 0 2px;
+  min-height: 28px;
+}
+.picker-state {
+  padding: 18px 0;
+  text-align: center;
   font-size: 14px;
+  color: var(--ph-text-3);
+}
+.picker-state.error {
+  color: var(--ph-danger, #e5484d);
 }
 .series-picker {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-  max-height: 46vh;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 12px;
+  width: 100%;
+  max-height: 336px;
   overflow-y: auto;
-  padding: 2px;
+  padding: 2px 4px 4px 2px;
 }
-@media (max-width: 700px) { .series-picker { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .series-pick {
   position: relative;
   display: flex;
   flex-direction: column;
   border: 2px solid var(--ph-border);
-  border-radius: 9px;
+  border-radius: 12px;
   overflow: hidden;
   cursor: pointer;
   background: var(--ph-panel);
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 .series-pick:hover {
   transform: translateY(-2px);
+  border-color: var(--ph-border-strong);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+}
+.series-pick:focus-visible {
+  border-color: var(--ph-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ph-accent) 22%, transparent);
 }
 .series-pick.selected {
-  border-color: var(--ph-accent, #5b8def);
+  border-color: var(--ph-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ph-accent) 35%, transparent);
 }
 .series-pick.locked {
   cursor: default;
 }
-.series-pick-check {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  z-index: 2;
-  margin: 0;
+.series-pick.locked:hover {
+  transform: none;
+  box-shadow: none;
+  border-color: var(--ph-accent);
 }
 .series-pick-cover {
   position: relative;
@@ -887,15 +981,126 @@ onBeforeUnmount(() => {
   color: var(--ph-text-2);
   line-height: 1.35;
 }
+.series-pick-check {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  background: rgba(20, 22, 30, 0.42);
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.series-pick-check.on {
+  border-color: var(--ph-accent);
+  background: var(--ph-accent);
+}
+.series-pick-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 9px 9px;
+  min-width: 0;
+}
 .series-pick-name {
   font-size: 14px;
-  padding: 7px 8px;
-  line-height: 1.3;
-  white-space: nowrap;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ph-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
 }
-.check-year {
+.series-pick-year {
+  font-size: 12.5px;
+  line-height: 1.3;
   color: var(--ph-text-3);
+}
+.list-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 2px 0 0;
+  font-size: 14px;
+}
+.list-foot:empty {
+  display: none;
+}
+.option-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--ph-border);
+  border-radius: 12px;
+  background: var(--ph-panel-2);
+}
+.option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.option-text {
+  min-width: 0;
+}
+.option-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ph-text);
+}
+.option-desc {
+  margin-top: 2px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ph-text-3);
+}
+.option-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pref-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.block-label {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ph-text-2);
+}
+.pref-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--ph-border);
+  border-radius: 12px;
+  background: var(--ph-panel-2);
+}
+.pref-panel :deep(.pref-row) {
+  gap: 10px 18px;
+}
+.pref-hint {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ph-text-3);
+}
+@media (max-width: 640px) {
+  .series-picker { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 }
 </style>

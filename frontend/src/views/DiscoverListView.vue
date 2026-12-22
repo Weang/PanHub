@@ -37,19 +37,6 @@
           </div>
         </div>
 
-        <div v-if="source === 'tmdb' && filters.type === 'tv'" class="tag-row">
-          <span class="tag-label">状态</span>
-          <div class="tag-items">
-            <button type="button" class="tag-chip" :class="{ 'is-active': !filters.status }" @click="filters.status = ''; reload()">全部</button>
-            <button v-for="s in tvStatusOptions" :key="s.value" type="button" class="tag-chip"
-              :class="{ 'is-active': filters.status === s.value }" @click="filters.status = s.value; reload()">{{ s.label }}</button>
-          </div>
-        </div>
-        <div v-else-if="source === 'douban' && filters.type === 'tv'" class="tag-row">
-          <span class="tag-label">状态</span>
-          <span class="ph-muted" style="font-size: 15px; padding-top: 6px">豆瓣源不提供播出状态，无法按状态筛选</span>
-        </div>
-
         <template v-if="source === 'tmdb'">
           <div class="tag-row">
             <span class="tag-label">风格</span>
@@ -150,20 +137,8 @@ const filters = reactive({
   genre: String(route.query.genre || ''),
   region: String(route.query.region || ''),
   decade: String(route.query.decade || ''),
-  // 剧集播出状态：ended=已完结 / ongoing=连载中 / upcoming=未播出
-  status: String(route.query.status || ''),
   page: Math.max(Number(route.query.page) || 1, 1),
 });
-
-// 正常从 /discover/options 取；接口失败时用同一组 slug 兜底，至少筛选按钮还在
-const FALLBACK_TV_STATUSES = [
-  { value: 'ended', label: '已完结' },
-  { value: 'ongoing', label: '连载中' },
-  { value: 'upcoming', label: '未播出' },
-];
-const tvStatusOptions = computed(() =>
-  options.value.tvStatuses?.length ? options.value.tvStatuses : FALLBACK_TV_STATUSES,
-);
 
 /** 把当前筛选与页码同步到 URL，保证进详情再返回时状态不丢 */
 function syncQuery() {
@@ -176,7 +151,6 @@ function syncQuery() {
   if (fixedType.value) query.fixedType = '1';
   if (source.value === 'tmdb') {
     if (filters.sort) query.sort = filters.sort;
-    if (filters.type === 'tv' && filters.status) query.status = filters.status;
     if (filters.genre) query.genre = filters.genre;
     if (filters.region) query.region = filters.region;
     if (filters.decade) query.decade = filters.decade;
@@ -205,7 +179,6 @@ function feedParams() {
   const params = { source: source.value, type: filters.type, page: filters.page, pageSize: 20 };
   if (source.value === 'tmdb') {
     if (filters.sort) params.sort = filters.sort;
-    if (filters.type === 'tv' && filters.status) params.status = filters.status;
     if (filters.genre) params.genre = filters.genre;
     if (filters.region) params.region = filters.region;
     if (filters.decade) params.decade = filters.decade;
@@ -260,8 +233,6 @@ function switchType(value) {
   filters.type = value;
   // 风格(genre)的 ID 与类型绑定，换类型后旧 ID 不适用需清空；排序/标签保留用户选择
   filters.genre = '';
-  // 状态只对剧集有效，切到电影时清掉，避免隐藏的旧筛选影响下一次进入剧集
-  if (value !== 'tv') filters.status = '';
   reload();
 }
 function pickSort(value) { filters.sort = value; reload(); }
@@ -272,7 +243,6 @@ function resetFilters() {
   filters.genre = '';
   filters.region = '';
   filters.decade = '';
-  filters.status = '';
   reload();
 }
 function openItem(item) { openDiscoverItem(item, router, opening); }
@@ -298,8 +268,7 @@ onActivated(async () => {
     String(q.page || 1) !== String(filters.page) ||
     (source.value === 'tmdb' && (
       String(q.sort || 'trending') !== filters.sort ||
-      String(q.genre || '') !== filters.genre ||
-      String(q.status || '') !== filters.status
+      String(q.genre || '') !== filters.genre
     )) ||
     (source.value === 'douban' && String(q.tag || '热门') !== filters.tag);
   if (queryChanged) {
@@ -308,9 +277,6 @@ onActivated(async () => {
     filters.type = String(q.type || 'movie');
     filters.sort = String(q.sort || 'trending');
     filters.genre = String(q.genre || '');
-    filters.status = String(q.source || 'tmdb') === 'tmdb' && String(q.type || 'movie') === 'tv'
-      ? String(q.status || '')
-      : '';
     filters.page = Math.max(Number(q.page) || 1, 1);
     savedScrollY = 0;
     await load();

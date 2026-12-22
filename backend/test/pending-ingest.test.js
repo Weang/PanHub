@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { startHarness } from './harness.js';
 
 const h = await startHarness();
+await h.api('/api/settings', { method: 'PUT', body: { 'quark.cookie': 'test-cookie' } });
 // 停掉队列，让入库记录稳定停留在 pending，便于验证「点击入库后立即可见」
 const { taskQueue } = await import('../src/modules/task/task.queue.js');
 const { getDb } = await import('../src/database/client.js');
@@ -95,4 +96,30 @@ test('媒体库出现剧集后补建正式追更规则，重复调用不重复�
   assert.equal(second.created, 0);
   const after = await h.api('/api/follow/rules');
   assert.equal(after.body.data.total, rules.body.data.total);
+});
+
+test('已入库待同步条目并入媒体库主列表，用 displayStatus 区分；下载中显示 downloading', async () => {
+  const movie = await startRun(82010, 'movie', { title: '主列表待同步电影' });
+  const series = await startRun(82011, 'series', { title: '主列表下载中剧集' });
+
+  // 给剧集造一条 running 的 download_run，模拟「下载中」
+  getDb()
+    .prepare(`INSERT INTO download_run (ingest_run_id, tmdb_id, title, type, status, total_files, downloaded_files, created_at)
+              VALUES (?, ?, ?, 'series', 'running', 3, 1, ?)`)
+    .run(series.id, '82011', '主列表下载中剧集', new Date().toISOString());
+
+  const { body } = await h.api('/api/media?type=movie&pageSize=100');
+  const movieRow = body.data.items.find((item) => item.tmdbId === '82010');
+  assert.ok(movieRow, '待同步电影应出现在主列表');
+  assert.equal(movieRow.displayStatus, 'ingest_pending');
+
+  const seriesRes = await h.api('/api/media?type=series&pageSize=100');
+  const seriesRow = seriesRes.body.data.items.find((item) => item.tmdbId === '82011');
+  assert.ok(seriesRow, '待同步剧集应出现在主列表');
+  assert.equal(seriesRow.displayStatus, 'downloading');
+
+  // 下载中的条目 ingestPending 也带下载进度
+  assert.equal(seriesRow.ingestPending.downloading, true);
+  assert.equal(seriesRow.ingestPending.downloadedFiles, 1);
+  assert.equal(seriesRow.ingestPending.totalFiles, 3);
 });

@@ -8,7 +8,7 @@ import {
   facets,
   checkValidity,
 } from './resource.service.js';
-import { findLocalByTmdbId, getTmdbTitle, resolveTargetPath, searchTmdbTitles } from './tmdbSearch.service.js';
+import { findLocalByTmdbId, getCachedTmdbTitle, getTmdbTitle, resolveTargetPath, searchTmdbTitles } from './tmdbSearch.service.js';
 import { PansouAdapter } from '../../adapters/pansou/PansouAdapter.js';
 import { getSetting } from '../settings/settings.service.js';
 import { ok } from '../../utils/respond.js';
@@ -43,9 +43,15 @@ router.get('/tmdb-search', async (req, res) => {
   );
 });
 
-/** 单条 TMDB 详情 + 本地是否已有 */
+/** 单条 TMDB 详情 + 本地是否已有；cached=1 只读本地数据库缓存，不请求 TMDB */
 router.get('/tmdb-title', async (req, res) => {
-  ok(res, await getTmdbTitle({ tmdbId: req.query.tmdbId, type: req.query.type || 'movie' }));
+  const params = { tmdbId: req.query.tmdbId, type: req.query.type || 'movie' };
+  const cacheOnly = String(req.query.cached) === '1' || String(req.query.cached) === 'true';
+  if (cacheOnly) {
+    ok(res, getCachedTmdbTitle(params));
+    return;
+  }
+  ok(res, await getTmdbTitle(params));
 });
 
 /** 本地存在性检查：一律按 tmdb_id，不用标题猜 */

@@ -371,7 +371,7 @@ async function syncTv({ adapter, library, libraryCtx, ctx, rangeStart, rangeSize
 
     for (const season of seasons) {
       try {
-        const episodes = await adapter.fetchEpisodes(season.externalId, season.seasonNumber);
+        const episodes = await adapter.fetchEpisodes(season.externalId, season.seasonNumber, { seriesTitle: ref.title });
         const persisted = persistEpisodeItems(episodes, libraryCtx, resolveSelf(ref), season.seasonNumber);
         stat.episodes += persisted.items;
         stat.files += persisted.files;

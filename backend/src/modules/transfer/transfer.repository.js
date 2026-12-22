@@ -1,5 +1,5 @@
 import { getDb } from '../../database/client.js';
-import { randomTempDir } from '../../utils/randomDir.js';
+import { TEMP_STAGING_PATH } from '../../utils/tempDir.js';
 
 function now() {
   return new Date().toISOString();
@@ -80,8 +80,8 @@ export function resetTransferForRetry(id) {
   const db = getDb();
   const numericId = Number(id);
   db.prepare('DELETE FROM transfer_file WHERE transfer_id = ?').run(numericId);
-  // 旧暂存目录可能已被清理，重试时换新的根目录随机文件夹
-  const stagingPath = randomTempDir();
+  // 固定暂存目录整理后会被清空，重试时沿用同一个 /PanHub临时转存（不存在会重建）
+  const stagingPath = TEMP_STAGING_PATH;
   return db
     .prepare("UPDATE transfer SET status = 'pending', error = NULL, task_id = NULL, file_count = NULL, total_bytes = NULL, started_at = NULL, finished_at = NULL, saved_names = NULL, staging_path = ?, updated_at = ? WHERE id = ?")
     .run(stagingPath, now(), numericId).changes;

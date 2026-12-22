@@ -4,7 +4,21 @@ import * as libraryRepo from '../library/library.repository.js';
 import { collectionOfMovie } from '../collection/collection.service.js';
 import { getIngestPending, listPendingForDisplay } from '../ingest/ingest.service.js';
 import { tmdbSeasonEpisodes } from '../discover/discover.service.js';
+import * as downloadRepo from '../download/download.repository.js';
 import { Errors } from '../../utils/errors.js';
+
+/**
+ * 影视条目的展示状态（媒体库列表统一用此字段区分，不再单独渲染「已入库待同步」区块）：
+ * - synced：媒体服务器已同步到文件
+ * - downloading：入库时勾选了下载，下载任务进行中
+ * - ingest_pending：文件已整理到媒体目录，等待媒体服务器同步
+ */
+function pendingDisplayStatus(tmdbId, type, fileCount) {
+  if (Number(fileCount) > 0) return 'synced';
+  const download = downloadRepo.getLatestByTmdb(tmdbId, type);
+  if (download && ['pending', 'running'].includes(download.status)) return 'downloading';
+  return 'ingest_pending';
+}
 
 /**
  * 媒体服务器网页版条目页 URL（供详情页「播放」按钮跳转）。
@@ -57,7 +71,10 @@ function mediaDto(row) {
     availableAiredEpisodeCount: row.available_aired_episode_count ?? 0,
     /** 只有拿到 TMDB 预期剧集后才有意义；没有元数据时为 null，避免把「未知」当成「完整」 */
     missingEpisodeCount: row.aired_episode_count > 0 ? row.missing_episode_count ?? 0 : null,
+    /** 已转存待媒体库刷新的已播出集数（不计入缺失） */
+    pendingEpisodeCount: row.pending_episode_count ?? 0,
     completeness: row.completeness ?? null,
+    displayStatus: pendingDisplayStatus(row.tmdb_id, row.type, row.file_count ?? 0),
   };
 }
 
@@ -101,8 +118,24 @@ export function listMedia(query = {}) {
     completeness: query.completeness ? String(query.completeness) : null,
     metadata: query.metadata ? String(query.metadata) : null,
   });
+  const items = result.items.map(mediaDto);
+  // 需求：不再单独渲染「已入库待同步」区块，把虚拟 pending 条目并入主列表第一页，
+  // 用 displayStatus 区分状态。第二页起不再重复插入，避免分页错位。
+  if (page === 1) {
+    const pending = listPendingMedia(query);
+    // 已同步进主列表的 TMDB 条目不再重复展示
+    const syncedKeys = new Set(items.map((item) => `${item.type}:${item.tmdbId}`));
+    const pendingDtos = pending
+      .filter((item) => !syncedKeys.has(`${item.type}:${item.tmdbId}`))
+      .map((item) => ({
+        ...item,
+        displayStatus: item.ingestPending?.downloading ? 'downloading' : 'ingest_pending',
+      }));
+    items.unshift(...pendingDtos);
+    result.total += pendingDtos.length;
+  }
   return {
-    items: result.items.map(mediaDto),
+    items,
     total: result.total,
     page: result.page,
     pageSize: result.pageSize,
@@ -120,25 +153,41 @@ export function listPendingMedia(query = {}) {
     type,
     q: query.q ? String(query.q).trim() : null,
     year: query.year ? Number(query.year) : null,
-  }).map((row) => ({
-    id: `ingest-${row.id}`,
-    runId: row.id,
-    tmdbId: row.tmdbId,
-    type: row.type,
-    title: row.title || `TMDB ${row.tmdbId}`,
-    year: row.year || null,
-    posterUrl: row.posterUrl || null,
-    fileCount: 0,
-    serverCount: 0,
-    genres: [],
-    overview: null,
-    ingestPending: {
+  }).map((row) => {
+    const download = downloadRepo.getLatestByIngestRun(row.id);
+    const downloading = Boolean(download && ['pending', 'running'].includes(download.status));
+    return {
+      id: `ingest-${row.id}`,
       runId: row.id,
-      status: row.status,
-      movedFiles: row.movedFiles || 0,
-      finishedAt: row.finishedAt || null,
-    },
-  }));
+      tmdbId: row.tmdbId,
+      type: row.type,
+      title: row.title || `TMDB ${row.tmdbId}`,
+      year: row.year || null,
+      posterUrl: row.posterUrl || null,
+      fileCount: 0,
+      serverCount: 0,
+      genres: [],
+      overview: null,
+      ingestPending: {
+        runId: row.id,
+        status: row.status,
+        movedFiles: row.movedFiles || 0,
+        finishedAt: row.finishedAt || null,
+        downloading,
+        downloadRunId: download?.id || null,
+        downloadedFiles: download?.downloadedFiles || 0,
+        totalFiles: download?.totalFiles || 0,
+      },
+    };
+  });
+}
+
+/** 刷新所有 TMDB 分集的播出状态并重算受影响剧集统计（调度器跨天调用） */
+export function refreshAiredStatus() {
+  const db = getDb();
+  const ids = repo.refreshAiredEpisodes(db);
+  for (const id of ids) repo.recomputeSeriesStats(db, id);
+  return ids.length;
 }
 
 export function getMediaDetail(id) {
@@ -194,13 +243,16 @@ export function getMediaDetail(id) {
       airedEpisodeCount: season.aired_episode_count,
       availableEpisodeCount: season.available_episode_count,
       missingEpisodeCount: season.missing_episode_count,
+      pendingEpisodeCount: season.pending_episode_count || 0,
       airDate: season.air_date,
       posterUrl: season.poster_url,
     })),
+    pendingEpisodeCount: (seasons || []).reduce((sum, season) => sum + Number(season.pending_episode_count || 0), 0),
     missing: {
       airedEpisodes: item.aired_episode_count || 0,
       availableEpisodes: item.available_aired_episode_count || 0,
       missingEpisodes: item.missing_episode_count || 0,
+      pendingEpisodes: (seasons || []).reduce((sum, season) => sum + Number(season.pending_episode_count || 0), 0),
       completeness: item.completeness ?? null,
       metadataState: item.metadata_state || 'unmatched',
     },
@@ -291,6 +343,7 @@ export async function getEpisodes(id, seasonNumber = null) {
       airedEpisodeCount: season.aired_episode_count,
       availableEpisodeCount: season.available_episode_count,
       missingEpisodeCount: season.missing_episode_count,
+      pendingEpisodeCount: season.pending_episode_count || 0,
     })),
     episodes,
     total: episodes.length,

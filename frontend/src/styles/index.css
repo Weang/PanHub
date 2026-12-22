@@ -1008,3 +1008,35 @@ a {
   z-index: 29;
   backdrop-filter: blur(2px);
 }
+
+/* ============ 日志中的站内搜索按钮（浅蓝胶囊 + 右箭头，v-html 需要全局样式） ============ */
+.log-link-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  padding: 1px 8px 1px 10px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.13);
+  color: #2f74d8;
+  font-family: inherit;
+  font-weight: 500;
+  line-height: 1.55;
+  text-decoration: none;
+  vertical-align: baseline;
+  transition: background 0.15s ease;
+}
+.log-link-action:hover {
+  background: rgba(59, 130, 246, 0.22);
+}
+.log-link-arrow {
+  flex: none;
+  margin-left: 1px;
+}
+html.dark .log-link-action {
+  background: rgba(96, 165, 250, 0.18);
+  color: #8fc1ff;
+}
+html.dark .log-link-action:hover {
+  background: rgba(96, 165, 250, 0.3);
+}

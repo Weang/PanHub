@@ -83,6 +83,7 @@ export function createMockFnosServer(options = {}) {
     data = FNOS_DATA,
     requireAuth = true,
     imageMode = 'png',
+    transientLoginFailures = 0,
   } = options;
 
   const titleByGuid = new Map([
@@ -119,6 +120,7 @@ export function createMockFnosServer(options = {}) {
   const issuedToken = 'mock-fnos-token';
   const requests = [];
   const cookies = new Map();
+  let loginAttempts = 0;
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -188,6 +190,11 @@ export function createMockFnosServer(options = {}) {
         }
         if (body.username !== username || body.password !== sha256(password)) {
           fail(10001, '用户名或密码错误');
+          return;
+        }
+        loginAttempts += 1;
+        if (loginAttempts <= transientLoginFailures) {
+          fail(-15, 'Password Incorrect');
           return;
         }
         ok({ token: issuedToken });

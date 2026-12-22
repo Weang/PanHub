@@ -11,6 +11,17 @@ function parseJson(value, fallback) {
   }
 }
 
+function parseGenres(value) {
+  if (!value) return [];
+  if (Array.isArray(value)) return value;
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function hydrateRule(row) {
   if (!row) return null;
   return {
@@ -41,8 +52,11 @@ function hydrateRule(row) {
           originalTitle: row.original_title,
           year: row.year,
           posterUrl: row.poster_url,
+          overview: row.overview || '',
+          genres: parseGenres(row.genres),
           completeness: row.completeness,
           missingEpisodes: row.missing_episode_count,
+          pendingEpisodes: row.pending_episode_count || 0,
         }
       : null,
   };
@@ -74,7 +88,10 @@ function hydrateRun(row) {
 
 const RULE_SELECT = `
   SELECT r.*, mi.title AS series_title, mi.original_title, mi.year, mi.poster_url,
-         mi.completeness, mi.missing_episode_count
+         mi.overview, mi.genres, mi.completeness, mi.missing_episode_count,
+         (SELECT COUNT(*) FROM episode e WHERE e.media_item_id = mi.id
+            AND e.aired = 1 AND e.transfer_pending_at IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id)) AS pending_episode_count
   FROM follow_rule r
   LEFT JOIN media_item mi ON mi.id = r.media_item_id
 `;
@@ -210,17 +227,15 @@ export function touchRule(id, patch = {}) {
   return getRule(id);
 }
 
-/** 到期待检查的规则：从未检查过，或距上次检查超过间隔（分钟）。 */
-export function listDueRules({ intervalMinutes = 360, limit = 50 } = {}) {
-  const minutes = Math.min(Math.max(Number(intervalMinutes) || 360, 1), 10080);
-  const cutoff = new Date(Date.now() - minutes * 60000).toISOString();
+/** 启用的追更规则列表。检查节奏由调度器的「检查频率 + 时间点」控制，这里不再按间隔过滤。 */
+export function listDueRules({ limit = 50 } = {}) {
   return getDb()
     .prepare(
       `${RULE_SELECT}
-       WHERE r.enabled = 1 AND (r.last_checked_at IS NULL OR r.last_checked_at < @cutoff)
+       WHERE r.enabled = 1
        ORDER BY r.last_checked_at ASC LIMIT @limit`,
     )
-    .all({ cutoff, limit: Math.min(Math.max(Number(limit) || 50, 1), 200) })
+    .all({ limit: Math.min(Math.max(Number(limit) || 50, 1), 200) })
     .map(hydrateRule);
 }
 

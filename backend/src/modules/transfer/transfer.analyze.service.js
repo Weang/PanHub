@@ -123,34 +123,44 @@ export async function identifyMedia({ titles = [], typeHint = 'series', preferre
 }
 
 /**
- * 识别失败时清理本次转存落地的缓存（暂存目录里的文件 + 目录本身），
- * 让后续候选资源能在干净的目录里重试，不留下无法识别的垃圾文件。
- * 删除走网盘回收站，失败只 warn 不影响主流程。
+ * 识别失败时清理本次转存落地的缓存，让后续候选资源能重试。
+ *
+ * 暂存目录是共享的固定目录，只能删本次 transfer_file 记录的文件和本次带入的顶层文件夹；
+ * 绝对不能像独占随机目录那样把目录里所有条目都删掉，否则会误删其它转存。
+ * 目录清空后再删空壳，下次转存会自动重建。删除失败只 warn。
  */
 async function discardStagingFiles(adapter, transfer, transferId, ctx) {
   const fid = transfer.targetFid;
   if (!fid) return 0;
   try {
-    // 优先用本次 transfer_file 记录的确切 fid（递归子文件），
-    // 再补充暂存目录顶层条目，去重后一起删，避免分页/时序遗漏。
-    const recorded = repo.listTransferFiles(transferId).map((file) => file.fid).filter(Boolean);
-    let topLevel = [];
+    const files = repo.listTransferFiles(transferId);
+    const recorded = new Set(files.map((file) => String(file.fid)).filter(Boolean));
+    const topNames = new Set();
+    for (const file of files) {
+      const parts = String(file.path || '').split('/').filter(Boolean);
+      if (parts.length > 2) topNames.add(parts[1]);
+    }
+
+    let scoped = [];
     try {
       const listing = await adapter.listDir({ pdirFid: fid, pageSize: 200 });
-      topLevel = (listing.items || []).map((item) => item.fid).filter(Boolean);
+      scoped = (listing.items || [])
+        .filter((item) => item.fid && (recorded.has(String(item.fid)) || (item.isDir && topNames.has(String(item.name)))))
+        .map((item) => item.fid);
     } catch {
       // 列目录失败时仍可删已记录的文件
     }
-    const fids = [...new Set([...recorded, ...topLevel])];
+    const fids = [...new Set([...recorded, ...scoped])];
     let removed = 0;
     if (fids.length) {
       await adapter.remove({ fids });
       removed = fids.length;
     }
     try {
-      await adapter.remove({ fids: [fid] });
+      const after = await adapter.listDir({ pdirFid: fid, pageSize: 200 });
+      if (!(after.items || []).length) await adapter.remove({ fids: [fid] });
     } catch {
-      // 删空目录失败（部分网盘不允许删非空/根目录）不影响文件清理
+      // 目录非空或删除失败都不影响文件清理
     }
     ctx?.log?.('info', `已清理未识别转存的暂存缓存：${removed} 个文件`, { targetFid: fid });
     return removed;
@@ -165,9 +175,9 @@ async function discardStagingFiles(adapter, transfer, transferId, ctx) {
  * preferredMedia：调用方已确定目标影视时直接传入（补缺/追更绑定了 mediaItemId），
  * 用于跳过标题反查；识别失败时按失败转存处理并清理暂存缓存。
  */
-export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onlyEpisodes = null, preferredMedia = null } = {}) {
+export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onlyEpisodes = null, preferredMedia = null, stayInStaging = false, targetRootOverride = null } = {}) {
   const transfer = repo.getTransfer(transferId);
-  if (!transfer || !transfer.finalPath) return { skipped: true, reason: 'no_final_path' };
+  if (!transfer || (!transfer.finalPath && !targetRootOverride)) return { skipped: true, reason: 'no_final_path' };
 
   const files = repo.listTransferFiles(transferId);
   if (!files.length) return { skipped: true, reason: 'no_files' };
@@ -245,10 +255,11 @@ export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onl
     title: identified.title,
     year: identified.year,
     type: identified.type,
-    targetRoot: transfer.finalPath,
+    targetRoot: targetRootOverride || transfer.finalPath,
     episodes,
     onlyEpisodes,
     organizeOptions,
+    stayInStaging,
   });
 
   const failedNames = new Set((organized.failures || []).map((failure) => failure.name));
@@ -257,7 +268,10 @@ export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onl
     const parsed = identified.type === 'series' ? parseEpisodeFromFileName(entry.newName) : null;
     repo.updateTransferFile(entry.file.id, {
       name: entry.newName,
-      path: `${transfer.finalPath}/${entry.targetDir}/${entry.newName}`,
+      // stayInStaging（本地下载链路）：文件留在暂存目录，不写网盘正式目录路径。
+      path: stayInStaging
+        ? `/PanHub临时转存/${entry.newName}`
+        : `${transfer.finalPath}/${entry.targetDir}/${entry.newName}`,
       seasonNumber: parsed?.seasonNumber ?? null,
       episodeNumber: parsed?.episodeNumber ?? null,
     });
@@ -275,6 +289,10 @@ export async function analyzeAndOrganizeTransfer(ctx, transferId, adapter, { onl
     moved: organized.moved,
     skipped: organized.skipped,
     reason: organized.reason || null,
+    // stayInStaging 时供追更链路入队 download.run 使用
+    plan: organized.plan || [],
+    details: organized.details || [],
+    tempFid: organized.tempFid || transfer.targetFid,
   };
   ctx.log('info', `识别整理完成：${identified.title}`, result);
   return result;

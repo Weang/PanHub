@@ -198,6 +198,7 @@ import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../api/index.js';
 import { formatBytes, formatDateTime } from '../utils/format.js';
+import { openUrlInNewTab } from '../utils/discoverOpen.js';
 
 const router = useRouter();
 const route = useRoute();
@@ -436,7 +437,7 @@ function openShareLink(item) {
     ElMessage.warning('该资源没有分享链接');
     return;
   }
-  window.open(item.shareUrl, '_blank', 'noopener,noreferrer');
+  openUrlInNewTab(item.shareUrl);
 }
 /** 不支持有效性检测的网盘（如非夸克）不再显示「未检测」标签 */
 function showValidity(item) {

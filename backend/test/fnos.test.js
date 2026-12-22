@@ -189,3 +189,48 @@ test('飞牛影视：同步任务复用同一套任务/日志机制（任务中�
   assert.ok(detail.body.data.logs.length > 0);
   assert.ok(detail.body.data.logs.some((log) => log.message.includes('同步')));
 });
+
+test('飞牛影视：并发登录共享同一会话，只登录一次', async () => {
+  const { FnosAdapter, clearFnosSession } = await import('../src/adapters/fnos/FnosAdapter.js');
+  const serverId = 99001;
+  clearFnosSession(serverId);
+  const loginCount = () => mock.requests.filter((item) => item.path === '/v/api/v2/user/loginByPassword').length;
+  const before = loginCount();
+  const make = () => new FnosAdapter({
+    id: serverId,
+    name: '飞牛并发测试',
+    baseUrl: mock.url,
+    username: 'fnos',
+    password: 'fnos-pass',
+  });
+  const first = make();
+  const second = make();
+  const [infoA, infoB] = await Promise.all([
+    first.testConnection({ includeLibraries: false }),
+    second.testConnection({ includeLibraries: true }),
+  ]);
+  assert.ok(infoA);
+  assert.ok(infoB.libraries.length >= 2);
+  assert.equal(loginCount() - before, 1, '两个适配器实例并发登录应合并为一次');
+  clearFnosSession(serverId);
+});
+
+test('飞牛影视：登录返回 -15 瞬时错误时自动重试一次', async () => {
+  const flaky = await createMockFnosServer({
+    username: 'fnos',
+    password: 'fnos-pass',
+    transientLoginFailures: 1,
+  });
+  try {
+    const { status, body } = await h.api('/api/libraries/test-config', {
+      method: 'POST',
+      body: { type: 'fnos', baseUrl: flaky.url, username: 'fnos', password: 'fnos-pass' },
+    });
+    assert.equal(status, 200, body?.error?.message);
+    assert.equal(body.data.compatibility.loginProtocol, 'v2');
+    const attempts = flaky.requests.filter((item) => item.path === '/v/api/v2/user/loginByPassword').length;
+    assert.equal(attempts, 2, '首次 -15 后应自动重试一次');
+  } finally {
+    await flaky.close();
+  }
+});
