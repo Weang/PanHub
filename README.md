@@ -50,6 +50,44 @@ flowchart LR
 
 ## 快速开始
 
+### Docker Compose 部署 · 镜像标签：`v1.0.2`
+
+```yaml
+services:
+  panhub:
+    image: ghcr.io/weang/panhub:1.0.2
+    container_name: panhub
+    restart: unless-stopped
+    init: true
+    ports:
+      - "18080:3000"
+    environment:
+      TZ: Asia/Shanghai
+      PANHUB_DATA_DIR: /app/data
+      PANHUB_LOG_LEVEL: info
+      # 固定密钥后，迁移到新机器也能解密已保存的 API Key / Cookie
+      # PANHUB_SECRET: "请替换为随机长字符串"
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # 宿主机数据目录出现权限问题时，可指定与 NAS 用户一致的 UID/GID
+    # user: "1000:1000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+```
+
+保存为 `docker-compose.yml` 后执行 `docker compose up -d`，打开 `http://你的IP:18080`。
+
+> GHCR 镜像包当前为私有，拉取前需在 GitHub 生成含 `read:packages` 权限的 Token 并 `docker login ghcr.io -u Weang`（或在 GitHub 包设置中将 `panhub` 改为 Public）；也可直接 `docker compose up -d --build` 从源码本地构建，无需登录。
+
 **桌面常驻（macOS / Windows）**
 
 从 [最新 Release](https://github.com/Weang/PanHub/releases/latest) 下载 `.dmg` / `.exe`。启动后后台常驻托盘，自动用默认浏览器打开 `http://127.0.0.1:3000`；默认监听 `0.0.0.0`，同一局域网设备可直接访问，右键托盘可「访问 PanHub / 复制局域网地址 / 开机自启 / 退出」。
