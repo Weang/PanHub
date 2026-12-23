@@ -1,6 +1,6 @@
 {
   "name": "panhub",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "PanHub - NAS 媒体库智能管理系统",
   "scripts": {

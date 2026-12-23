@@ -1,6 +1,6 @@
 # PanHub
 
-NAS 媒体库智能管理系统。一个 Docker 容器、一个 Web 后台，统一管理多台 Emby / Jellyfin / 飞牛影视，把电影、电视剧、季、集与「每台服务器上的实际入库情况」收进同一个数据库；再从 TMDB 补全元数据、检测缺失剧集，串起「搜索 → 转存 → 整理入库 → 自动追更」的完整链路。当前版本 1.0.0，定位为内网单用户自用工具。
+NAS 媒体库智能管理系统。一个 Docker 容器、一个 Web 后台，统一管理多台 Emby / Jellyfin / 飞牛影视，把电影、电视剧、季、集与「每台服务器上的实际入库情况」收进同一个数据库；再从 TMDB 补全元数据、检测缺失剧集，串起「搜索 → 转存 → 整理入库 → 自动追更」的完整链路。当前版本 1.0.1，定位为内网单用户自用工具。
 
 ---
 
@@ -31,9 +31,11 @@ docker compose up -d --build
 
 ### 桌面安装包（macOS / Windows）
 
-GitHub Release 提供 macOS `.dmg`（arm64 / x64）与 Windows `.exe`（NSIS，x64）安装包，内置 Node 运行时与后端，数据存在系统用户目录（macOS `~/Library/Application Support/PanHub/data`、Windows `%APPDATA%\PanHub\data`），启动后自动打开本机随机端口，与 Docker 部署互不冲突。
+GitHub Release 提供 macOS `.dmg`（arm64 / x64）与 Windows `.exe`（NSIS，x64）安装包，内置 Node 运行时与后端，数据存在系统用户目录（macOS `~/Library/Application Support/PanHub/data`、Windows `%APPDATA%\PanHub\data`）。
 
-> 当前安装包未做代码签名：macOS 首次打开需「右键 → 打开」，Windows 可能弹出 SmartScreen 提示，选择「仍要运行」即可。
+启动后 PanHub 在后台常驻（macOS 菜单栏 / Windows 任务栏托盘，无应用窗口），自动用系统默认浏览器打开 `http://127.0.0.1:3000`（端口被占用时顺延至 3019，再冲突则随机分配），与 Docker 部署互不冲突。服务默认监听 `0.0.0.0`，同一局域网的其他设备可直接访问 `http://<本机局域网IP>:3000`（悬停托盘图标可看地址，或右键「复制局域网地址」）。首次启动若系统弹出「允许传入网络连接 / 防火墙」提示，请选择允许（仅专用网络）。右击图标可「访问 PanHub」「复制局域网地址」「开机自启」「退出 PanHub」。
+
+> 当前安装包未做 Apple / Microsoft 代码签名：macOS 首次打开需「右键 → 打开」，Windows 可能弹出 SmartScreen 提示，选择「仍要运行」即可。PanHub 无登录认证，请仅在可信内网中使用。
 
 ### 首次配置
 

@@ -1,6 +1,6 @@
 {
   "name": "panhub-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "PanHub 桌面壳（Electron）",
   "main": "main.js",
@@ -30,6 +30,10 @@
       {
         "from": "release-bundle/node",
         "to": "node"
+      },
+      {
+        "from": "assets",
+        "to": "assets"
       }
     ],
     "mac": {
@@ -38,7 +42,10 @@
       ],
       "identity": "-",
       "hardenedRuntime": false,
-      "gatekeeperAssess": false
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "LSUIElement": true
+      }
     },
     "win": {
       "target": [
