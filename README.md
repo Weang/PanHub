@@ -50,12 +50,12 @@ flowchart LR
 
 ## 快速开始
 
-### Docker Compose 部署 · 镜像标签：`v1.0.2`
+### Docker Compose 部署 · 镜像标签：`latest`
 
 ```yaml
 services:
   panhub:
-    image: ghcr.io/weang/panhub:1.0.2
+    image: ghcr.io/weang/panhub:latest
     container_name: panhub
     restart: unless-stopped
     init: true

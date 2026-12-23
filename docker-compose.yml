@@ -1,18 +1,14 @@
 # PanHub —— NAS 媒体库智能管理系统
 # 用法：
-#   1) 修改下面的 image 为你自己的 GHCR 地址，或直接 build
-#   2) docker compose up -d
-#   3) 浏览器访问 http://NAS_IP:18080
+#   1) docker compose up -d（从源码构建用 docker compose up -d --build）
+#   2) 浏览器访问 http://NAS_IP:18080
 #
 # 数据全部在 ./data 目录：panhub.db / secrets.json / logs / backups
 # 升级镜像时只需 docker compose pull && docker compose up -d，数据不会丢失。
 
 services:
   panhub:
-    image: ghcr.io/your-github-name/panhub:latest
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/weang/panhub:latest
     container_name: panhub
     restart: unless-stopped
     init: true
