@@ -55,6 +55,18 @@ jobs:
         working-directory: desktop
         run: npx electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
 
+      - name: Verify DMG integrity
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          for dmg in desktop/dist/*.dmg; do
+            echo "Verifying $dmg"
+            hdiutil verify "$dmg"
+            volume=$(hdiutil attach -readonly -nobrowse "$dmg" | tail -1 | awk -F'\t' '{print $NF}')
+            test -d "$volume/PanHub.app" || { echo "PanHub.app missing in $dmg"; exit 1; }
+            hdiutil detach "$volume"
+          done
+
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
