@@ -70,6 +70,10 @@ export const SETTING_DEFS = [
   { key: 'preference.highBitrate', group: 'preference', type: 'boolean', default: false, label: '偏好高码率', description: '标题含高码率/Remux/Bluray，或体积 ≥8GB 的资源优先' },
   { key: 'preference.blockCamVersion', group: 'preference', type: 'boolean', default: false, label: '屏蔽 TC / 枪版', description: '搜索资源时过滤 TC、TS、CAM、枪版等影院偷拍资源；在电影入库弹窗勾选' },
   { key: 'preference.maxSizeGb', group: 'preference', type: 'number', default: 0, min: 0, max: 10000, label: '最大体积限制（GB）', description: '超过该大小的资源不会被自动选中；0 表示不限制（如 15 表示不超过 15GB）' },
+  { key: 'webhook.enabled', group: 'webhook', type: 'boolean', default: false, label: '启用入库成功通知', description: '入库整理成功（有文件移动）后向指定地址发送 POST 通知' },
+  { key: 'webhook.url', group: 'webhook', type: 'string', default: '', label: 'Webhook 地址', description: '支持 http/https，可填飞书/钉钉/企业微信机器人、n8n、Home Assistant 等接收地址' },
+  { key: 'webhook.secret', group: 'webhook', type: 'secret', default: '', label: '签名密钥（可选）', description: '填写后请求头附带 X-PanHub-Signature: sha256=<HMAC-SHA256(body)>，供接收端校验来源' },
+  { key: 'webhook.headers', group: 'webhook', type: 'secret', default: '', label: '自定义请求头（可选，JSON）', description: '例如 {"Authorization":"Bearer lpk_api_xxx"}，对接 LitePan 等需要 API Key 的服务；加密保存，修改需重新填写完整 JSON' },
 ];
 
 const DEF_MAP = new Map(SETTING_DEFS.map((def) => [def.key, def]));

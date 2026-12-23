@@ -30,6 +30,17 @@
               >
                 测试 TMDB
               </el-button>
+              <el-button
+                v-if="group.key === 'webhook'"
+                size="small"
+                type="primary"
+                plain
+                :loading="webhookTesting"
+                title="发送 ingest.completed 示例事件，会触发下游自动化（如 LitePan 刷新 STRM）"
+                @click="testWebhook"
+              >
+                测试入库通知
+              </el-button>
             </div>
           </div>
           <div class="ph-card-body">
@@ -167,6 +178,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
+  Bell,
   Collection,
   Download,
   Files,
@@ -215,11 +227,16 @@ const GROUP_META = {
     icon: Timer,
     description: '控制自动追更的检查节奏：选择检查频率（剧集更新当天 / 每天 / 每周 / 每月）与每天的检查时间点。',
   },
+  webhook: {
+    label: 'Webhook 通知',
+    icon: Bell,
+    description: '入库整理成功（有文件移动）后自动向指定地址发送 POST 通知，可对接 LitePan 自动刷新 STRM，或飞书、钉钉、企业微信机器人、n8n 等自动化流程。「测试入库通知」会发送 ingest.completed 示例事件，可能触发下游联动。',
+  },
 };
 
-// 展示顺序：元数据 → 搜索 → 下载 → 追更。
+// 展示顺序：元数据 → 搜索 → 下载 → 追更 → Webhook 通知。
 // 添加入库、同步设置、搜寻偏好、网盘、资源等分组不在设置页展示（相关项在各自业务页配置）。
-const GROUP_ORDER = ['metadata', 'search', 'download', 'follow'];
+const GROUP_ORDER = ['metadata', 'search', 'download', 'follow', 'webhook'];
 const HIDDEN_GROUPS = new Set(['resource', 'cloud', 'preference', 'ingest', 'sync']);
 
 const groups = computed(() => {
@@ -268,6 +285,35 @@ async function testTmdb() {
     ElMessage.error(error.message);
   } finally {
     tmdbTesting.value = false;
+  }
+}
+
+const webhookTesting = ref(false);
+
+async function testWebhook() {
+  webhookTesting.value = true;
+  try {
+    // 草稿值优先；secret / headers 留空时不传，让后端沿用已保存配置（敏感字段不回显）
+    const payload = {};
+    if (draft['webhook.url']) payload.url = draft['webhook.url'];
+    if (draft['webhook.secret']) payload.secret = draft['webhook.secret'];
+    if (draft['webhook.headers']) payload.headers = draft['webhook.headers'];
+    const result = await api.settings.testWebhook(payload);
+    let detail = `HTTP ${result.status}`;
+    try {
+      const resp = JSON.parse(result.responseBody || '{}');
+      if (typeof resp.matched === 'number') {
+        const names = Array.isArray(resp.triggered) ? resp.triggered.map((item) => item.name).filter(Boolean) : [];
+        detail += `，命中 ${resp.matched} 条联动${names.length ? `（${names.join('、')}）` : '，请检查接收端事件名'}`;
+      }
+    } catch {
+      // 响应体不是 JSON 或已截断时只展示 HTTP 状态
+    }
+    ElMessage.success(`测试成功：已发送入库示例事件（${detail}）`);
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    webhookTesting.value = false;
   }
 }
 

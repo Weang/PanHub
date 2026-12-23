@@ -1,139 +1,74 @@
-# PanHub
+<p align="center">
+  <img src="https://img.shields.io/badge/PanHub-v1.0.2-6366f1?style=for-the-badge&logo=docker&logoColor=white" alt="PanHub">
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Docker-0ea5e9?style=for-the-badge" alt="Platforms">
+  <img src="https://img.shields.io/badge/Vue%203%20%C2%B7%20Node%2022%20%C2%B7%20SQLite-10b981?style=for-the-badge" alt="Stack">
+  <img src="https://img.shields.io/github/stars/Weang/PanHub?style=for-the-badge&color=f59e0b" alt="Stars">
+</p>
 
-NAS 媒体库智能管理系统。一个 Docker 容器、一个 Web 后台，统一管理多台 Emby / Jellyfin / 飞牛影视，把电影、电视剧、季、集与「每台服务器上的实际入库情况」收进同一个数据库；再从 TMDB 补全元数据、检测缺失剧集，串起「搜索 → 转存 → 整理入库 → 自动追更」的完整链路。当前版本 1.0.1，定位为内网单用户自用工具。
+<h1 align="center">PanHub</h1>
+
+<p align="center"><strong>NAS 媒体库智能中枢</strong> —— 聚合 Emby / Jellyfin / 飞牛影视，打通 TMDB 缺失检测、网盘搜转存、规则整理入库与自动追更。</p>
+
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="https://github.com/Weang/PanHub/releases/latest">下载安装包</a> ·
+  <a href="#链路一览">链路一览</a>
+</p>
 
 ---
 
-## 1. 现在的 PanHub 能做什么
+## 链路一览
 
-- **媒体服务器**：统一管理 Emby / Jellyfin / 飞牛影视，跨服务器共享元数据，逐台记录入库情况；连接测试、手动同步，以及进入影视库/缺失剧集/自动追更页面时自动同步。
-- **元数据与缺失检测**：TMDB 补全海报/评分/季集/播出日期，对比已播出集计算缺失与完整度（特别篇可开关）。
-- **影视浏览**：统一海报墙、影视库与在线榜单（TMDB + 豆瓣）、搜索筛选、沉浸式详情。
-- **资源与网盘**：PanSou 搜索 + 夸克 / UC / 115 / 123 / 光鸭 / 天翼六种网盘真实转存，目录浏览、同名去重、多账号与分类型路径。
-- **添加入库**：搜索 → 自动选优 → 暂存 → 纯规则整理重命名 → 正式目录 → 通知媒体库扫描；可选下载到 NAS。
-- **自动补集 / 追更**：缺失集驱动，选优转存后重新同步，以缺失下降确认入库；每部剧一条规则，定时检查。
-- **电影合集与任务**：按 TMDB 归类合集与缺失清单；持久化任务队列、实时进度、重试与重启恢复。
+```mermaid
+flowchart LR
+    A["Emby / Jellyfin<br/>飞牛影视"] --> B["PanHub<br/>统一媒体库"]
+    C["TMDB"] --> B
+    B --> D["缺失剧集<br/>自动追更"]
+    B --> E["PanSou 搜盘"]
+    E --> F["夸克转存"]
+    F --> G["纯规则整理<br/>入库命名"]
+    G --> H["通知媒体库扫描"]
+    H --> I["Webhook 联动<br/>刷新 STRM"]
+    I -.-> A
+```
 
----
+## 核心能力
 
-## 2. 快速开始（Docker）
+| 模块 | 说明 |
+| --- | --- |
+| **多服务器聚合** | Emby / Jellyfin / 飞牛影视统一入库视图，逐台记录实际文件，支持 FN Connect 远程访问 |
+| **缺失检测** | TMDB 补全海报、评分与季集，按「已播出」精准计算缺失与完整度，不猜测 |
+| **一键添加入库** | PanSou 搜盘 → 自动选优 → 夸克转存 → 纯规则重命名 → 移入正式目录 → 通知扫描 |
+| **自动补集与追更** | 缺失驱动，以「缺失数下降」确认入库；同剧同资源只用一次 |
+| **电影合集与榜单** | 按 TMDB 归类合集与缺失清单，内置 TMDB / 豆瓣在线榜单 |
+| **Webhook 通知** | 入库成功后推送署名事件（HMAC-SHA256），可直接联动 LitePan 刷新 STRM，支持一键测试 |
+| **持久化任务队列** | 异步执行、实时进度、失败重试与重启恢复；凭据加密落盘 |
+
+## 快速开始
+
+**方式一：Docker（推荐 NAS）**
 
 ```bash
-git clone https://github.com/<you>/PanHub.git && cd PanHub
-# 可选：改成自己的镜像地址
-sed -i 's#ghcr.io/your-github-name/panhub:latest#panhub:local#' docker-compose.yml
 docker compose up -d --build
+# 打开 http://NAS_IP:18080
 ```
 
-浏览器打开 `http://NAS_IP:18080`（容器 3000 → 宿主 18080，数据在 `./data` / 容器 `/app/data`）。
+**方式二：桌面常驻（macOS / Windows）**
 
-飞牛 OS 也可以：Docker → Compose → 新建项目 → 粘贴 `docker-compose.yml` → 端口 `18080`、目录映射 `./data`。
+从 [最新 Release](https://github.com/Weang/PanHub/releases/latest) 下载 `.dmg` / `.exe`。启动后后台常驻托盘，自动用默认浏览器打开 `http://127.0.0.1:3000`；默认监听 `0.0.0.0`，同一局域网设备可直接访问，右键托盘可「访问 PanHub / 复制局域网地址 / 开机自启 / 退出」。
 
-### 桌面安装包（macOS / Windows）
+> 安装包未做 Apple / Microsoft 代码签名：macOS 首次打开请右键 → 打开，Windows 出现 SmartScreen 时选「仍要运行」。PanHub 无登录认证，仅限可信内网使用。
 
-GitHub Release 提供 macOS `.dmg`（arm64 / x64）与 Windows `.exe`（NSIS，x64）安装包，内置 Node 运行时与后端，数据存在系统用户目录（macOS `~/Library/Application Support/PanHub/data`、Windows `%APPDATA%\PanHub\data`）。
+<details>
+<summary>首次配置要点 & 本地开发</summary>
 
-启动后 PanHub 在后台常驻（macOS 菜单栏 / Windows 任务栏托盘，无应用窗口），自动用系统默认浏览器打开 `http://127.0.0.1:3000`（端口被占用时顺延至 3019，再冲突则随机分配），与 Docker 部署互不冲突。服务默认监听 `0.0.0.0`，同一局域网的其他设备可直接访问 `http://<本机局域网IP>:3000`（悬停托盘图标可看地址，或右键「复制局域网地址」）。首次启动若系统弹出「允许传入网络连接 / 防火墙」提示，请选择允许（仅专用网络）。右击图标可「访问 PanHub」「复制局域网地址」「开机自启」「退出 PanHub」。
+- **媒体服务器**：Emby / Jellyfin 填 API Key；飞牛影视选「飞牛影视」，填影视应用账号密码（非 NAS 系统账号），地址如 `http://IP:5666`。容器内不要填 `127.0.0.1`。
+- **TMDB**：在 [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) 申请 v3 Key 或 v4 Token，填入「系统设置 → 元数据」。
+- **Webhook**：「系统设置 → Webhook 通知」填写目标地址（可选密钥与自定义请求头），点「测试入库通知」验证联动规则。
+- **本地开发**：`npm run install:all && npm run build && npm start`，访问 `http://127.0.0.1:3000`；开发模式 `npm run dev:backend` + `npm run dev:frontend`（5173）。
 
-> 当前安装包未做 Apple / Microsoft 代码签名：macOS 首次打开需「右键 → 打开」，Windows 可能弹出 SmartScreen 提示，选择「仍要运行」即可。PanHub 无登录认证，请仅在可信内网中使用。
-
-### 首次配置
-
-**Emby / Jellyfin**
-
-1. Emby：后台 → 高级 → API 密钥 → 新建并复制；Jellyfin：控制台 → API 密钥 → 新建。
-2. 填地址 `http://192.168.1.10:8096`（Emby 带不带 `/emby` 都能自动探测）。
-
-**飞牛影视（fnOS）**
-
-1. 类型选「飞牛影视」，地址填影视应用地址如 `http://192.168.1.10:5666`（带不带 `/v` 都行）。
-2. 账号密码填**飞牛影视的登录账号**，不是飞牛 OS 设备账号。
-3. 开启「设备访问码」时才需填访问码；外网播放地址可留空。
-
-> 通用：**容器内不要填 127.0.0.1**，那是容器自己。点「测试连接」看到服务器名、版本和媒体库列表再保存，随后点「立即同步」。
-
-### 飞牛影视协议说明
-
-飞牛影视**不是** Emby 兼容服务，用自有 TriMeMedia 协议（参考 MoviePilot v3 的 `app/modules/trimemedia`）：服务根 `http://IP:5666`，业务接口在 `/v/api/v1`，登录在 `/v/api/v2`；登录密码传 SHA-256 十六进制摘要；每个请求带 `Authorization: <token>` 与 `authx` 签名；飞牛没有按库批量拉季/集的接口，因此同步是逐部剧查询（任务日志里可见）。相关源码 `backend/src/adapters/fnos/FnosAdapter.js`。
-
-### TMDB 与缺失剧集
-
-1. 到 [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) 申请 API Key（v3 Key 或 v4 Read Access Token 都支持）。
-2. 系统设置 → 元数据（TMDB）填入，点「测试 TMDB」确认连通。
-3. 「缺失剧集」页点「扫描并检测」，或媒体库同步后自动触发。
-
-判定口径（不猜测）：
-
-| 状态       | 含义                          |
-| -------- | --------------------------- |
-| 已入库      | 已播出且至少一台服务器有该集文件            |
-| 已播出 · 缺失 | 已播出但所有服务器都没有该集              |
-| 尚未播出     | 播出日期晚于今天，不计入缺失              |
-| 特别篇      | 第 0 季，默认不计入统计（可打开）          |
-| 未匹配      | 没匹配到 TMDB，缺失数为 `null` 而不是 0 |
-
-完整度 = 已入库已播出集 / 已播出集。
+</details>
 
 ---
 
-## 3. 本地开发
-
-```bash
-# 原生一体化（Node22 + Express5，数据写 backend/data）
-npm run install:all
-npm run build      # 前端构建到 frontend/dist
-npm start          # 打开 http://127.0.0.1:3000
-
-# 开发模式：后端 3000 + 前端 5173（/api 代理到 127.0.0.1:3000）
-npm run dev:backend
-npm run dev:frontend
-PANHUB_API=http://127.0.0.1:3111 npm run dev:frontend  # 前端指向别的后端端口
-```
-
-> Windows 上 better-sqlite3 预编译失败时需安装 VS C++ 构建工具。
-
-
-
----
-
-## 4. 核心使用流程
-
-### 添加入库（全自动）
-
-从影视库或榜单打开条目 → 选网盘 → 后端自动执行：
-
-1. **搜索**：用条目名去 PanSou 找资源。
-2. **自动选优**：只选支持转存的网盘；分辨率 ≥ 1080p；年份差电影 ±1 / 剧集 ±8；电影拒绝整包合集，剧集只接受整季包。
-3. **转存到暂存目录**，该目录必须在媒体库监视范围外。
-4. **整理重命名（纯规则，不猜）**：电影为 `标题 (年份).ext`；剧集为 `标题 (年份)/Season 01/标题 - S01E01.ext`；综艺支持「第N期上/下」按 TMDB 集名定位、同日上下集消歧、文件夹名推断季号。解析不出集号的文件保持原名并跳过，绝不编造集号。
-5. **移动到正式目录**，可选下载到本地并清理网盘暂存。
-6. **通知媒体库扫描**，入库结果以媒体库同步为准。
-
-### 自动补集 / 追更
-
-1. 「缺失剧集」页做一次扫描，确保 TMDB 预期集已落库。
-2. 「自动追更」页新建追更（只需选剧，偏好继承全局设置），可只读预览候选与覆盖率。
-3. 执行链：`搜索 → 选优 → 转存 → 通知媒体库扫描 → 重新同步 → 重算缺失`；只有缺失集数量下降才标记「已确认」。
-4. 硬规则：解析不出季集的资源不采用；同剧同资源成功用过一次不再用；已有未完成运行不会重复发起。
-
-### 网盘能力声明
-
-| 网盘            | 列目录 |     分享解析    |  转存 |   本地下载   |
-| ------------- | :-: | :---------: | :-: | :------: |
-| 夸克 / UC       |  ✓  |      ✓      |  ✓  | ✓（受权益限制） |
-| 115           |  ✓  | — 不提供分享文件列表 |  ✓  |     —    |
-| 123 / 光鸭 / 天翼 |  ✓  |      ✓      |  ✓  |     —    |
-
-凭据加密存储；未接入的能力明确拒绝，不伪造成功。删除账号只删本地凭据与配置，不动网盘文件。
-
----
-
-## 5. 数据备份与迁移
-
-```bash
-docker compose stop panhub
-tar czf panhub-backup-$(date +%F).tar.gz ./data
-docker compose start panhub
-```
-
-迁移到新机器时整份 `data` 一起带走，**务必带上 `secrets.json`**，否则已保存的 API Key / Cookie 无法解密（重新填一遍也可以）。
+<p align="center"><sub>Built for self-hosted media hoarders · 内网单用户自用工具</sub></p>

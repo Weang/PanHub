@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getSettingsPublic, updateSettings } from './settings.service.js';
+import { testWebhook } from '../webhook/webhook.service.js';
 import { getDb } from '../../database/client.js';
 import * as mediaRepo from '../media/media.repository.js';
 import { ok } from '../../utils/respond.js';
@@ -34,6 +35,12 @@ router.post('/', (req, res) => {
   const result = updateSettings(req.body || {});
   const recompute = recomputeAfterSettings(result.updated);
   ok(res, recompute ? { ...result, recompute } : result);
+});
+
+/** 测试 Webhook：默认发送 ingest.completed 示例事件；可传未保存的 url/secret/headers/event 草稿；失败返回明确错误，不影响已保存配置 */
+router.post('/webhook/test', async (req, res) => {
+  const result = await testWebhook(req.body || {});
+  ok(res, result);
 });
 
 export default router;

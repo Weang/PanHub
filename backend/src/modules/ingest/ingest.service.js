@@ -26,6 +26,7 @@ import { TEMP_STAGING_PATH } from '../../utils/tempDir.js';
 import * as mediaRepo from '../media/media.repository.js';
 import { startDownload } from '../download/download.service.js';
 import * as downloadRepo from '../download/download.repository.js';
+import { triggerIngestWebhook } from '../webhook/webhook.service.js';
 
 /**
  * 「添加入库」：从一个 TMDB 条目出发，全自动完成
@@ -1235,6 +1236,28 @@ export async function runIngest(ctx, {
       failures: organized.failures,
       scanTaskIds,
     });
+
+    // 入库成功（确有文件整理/移动）后触发 Webhook；发送失败只记警告，不影响任务结果
+    if (organized.moved > 0) {
+      try {
+        await triggerIngestWebhook({
+          runId,
+          tmdbId,
+          type: normalizedType,
+          title: detail.title,
+          year: detail.year,
+          movedFiles: organized.moved,
+          skippedFiles: organized.skipped || 0,
+          targetPath: `${targetRoot}/${organized.folder}`,
+          message,
+          scanTaskIds,
+          downloadRunId,
+          downloadTaskId,
+        }, { log: (level, text, meta) => ctx.log(level, text, meta) });
+      } catch (webhookError) {
+        ctx.log('warn', `入库成功 Webhook 触发异常：${webhookError.message}`);
+      }
+    }
 
     return {
       status: organized.moved > 0 ? 'completed' : 'skipped',

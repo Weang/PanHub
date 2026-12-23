@@ -181,6 +181,7 @@ export const api = {
   settings: {
     list: () => http.get('/settings'),
     update: (values) => http.put('/settings', { values }),
+    testWebhook: (payload = {}) => http.post('/settings/webhook/test', payload),
   },
 };
 
