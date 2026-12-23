@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/PanHub-v1.0.2-6366f1?style=for-the-badge&logo=docker&logoColor=white" alt="PanHub">
-  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Docker-0ea5e9?style=for-the-badge" alt="Platforms">
+  <img src="https://img.shields.io/badge/PanHub-v1.0.2-6366f1?style=for-the-badge" alt="PanHub">
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows-0ea5e9?style=for-the-badge" alt="Platforms">
   <img src="https://img.shields.io/badge/Vue%203%20%C2%B7%20Node%2022%20%C2%B7%20SQLite-10b981?style=for-the-badge" alt="Stack">
   <img src="https://img.shields.io/github/stars/Weang/PanHub?style=for-the-badge&color=f59e0b" alt="Stars">
 </p>
@@ -50,14 +50,7 @@ flowchart LR
 
 ## 快速开始
 
-**方式一：Docker（推荐 NAS）**
-
-```bash
-docker compose up -d --build
-# 打开 http://NAS_IP:18080
-```
-
-**方式二：桌面常驻（macOS / Windows）**
+**桌面常驻（macOS / Windows）**
 
 从 [最新 Release](https://github.com/Weang/PanHub/releases/latest) 下载 `.dmg` / `.exe`。启动后后台常驻托盘，自动用默认浏览器打开 `http://127.0.0.1:3000`；默认监听 `0.0.0.0`，同一局域网设备可直接访问，右键托盘可「访问 PanHub / 复制局域网地址 / 开机自启 / 退出」。
 
@@ -66,7 +59,7 @@ docker compose up -d --build
 <details>
 <summary>首次配置要点 & 本地开发</summary>
 
-- **媒体服务器**：Emby / Jellyfin 填 API Key；飞牛影视选「飞牛影视」，填影视应用账号密码（非 NAS 系统账号），地址如 `http://IP:5666`。容器内不要填 `127.0.0.1`。
+- **媒体服务器**：Emby / Jellyfin 填 API Key；飞牛影视选「飞牛影视」，填影视应用账号密码（非 NAS 系统账号），地址如 `http://IP:5666`。
 - **TMDB**：在 [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) 申请 v3 Key 或 v4 Token，填入「系统设置 → 元数据」。
 - **Webhook**：「系统设置 → Webhook 通知」填写目标地址（可选密钥与自定义请求头），点「测试入库通知」验证联动规则。
 - **本地开发**：`npm run install:all && npm run build && npm start`，访问 `http://127.0.0.1:3000`；开发模式 `npm run dev:backend` + `npm run dev:frontend`（5173）。
