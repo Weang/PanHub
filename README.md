@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="docs/panhub-banner.png" alt="PanHub — NAS 媒体库智能中枢" width="1280" />
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/PanHub-v1.0.2-6366f1?style=for-the-badge&logo=docker&logoColor=white" alt="PanHub">
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Docker-0ea5e9?style=for-the-badge" alt="Platforms">
   <img src="https://img.shields.io/badge/Vue%203%20%C2%B7%20Node%2022%20%C2%B7%20SQLite-10b981?style=for-the-badge" alt="Stack">
