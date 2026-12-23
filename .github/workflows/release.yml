@@ -64,6 +64,7 @@ jobs:
             hdiutil verify "$dmg"
             volume=$(hdiutil attach -readonly -nobrowse "$dmg" | tail -1 | awk -F'\t' '{print $NF}')
             test -d "$volume/PanHub.app" || { echo "PanHub.app missing in $dmg"; exit 1; }
+            codesign --verify --deep --strict "$volume/PanHub.app"
             hdiutil detach "$volume"
           done
 

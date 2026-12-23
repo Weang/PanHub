@@ -36,7 +36,7 @@
       "target": [
         { "target": "dmg" }
       ],
-      "identity": null,
+      "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false
     },
