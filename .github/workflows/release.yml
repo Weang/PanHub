@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, platform: mac, arch: arm64, label: 'macOS arm64 (dmg)' }
+          - { os: macos-15-intel, platform: mac, arch: arm64, label: 'macOS arm64 (dmg)' }
           - { os: macos-15-intel, platform: mac, arch: x64, label: 'macOS x64 (dmg)' }
           - { os: windows-latest, platform: win, arch: x64, label: 'Windows x64 (nsis)' }
     runs-on: ${{ matrix.os }}
@@ -35,6 +35,21 @@ jobs:
         working-directory: desktop
         run: npm ci --no-audit --no-fund
 
+      # GitHub 的 macOS arm64 (M1) runner 经常排队超时，这里在 Intel runner 上交叉构建 arm64 包：
+      # 换成官方 darwin-arm64 Node 与 better-sqlite3 预编译模块，electron-builder 按 --arm64 拉 arm64 Electron。
+      - name: Prepare arm64 Node and native module
+        if: matrix.platform == 'mac' && matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          node_ver=$(node -p "process.versions.node")
+          curl -fsSL "https://nodejs.org/dist/v${node_ver}/node-v${node_ver}-darwin-arm64.tar.gz" -o /tmp/node-arm64.tar.gz
+          tar -xzf /tmp/node-arm64.tar.gz -C /tmp
+          node_bin="/tmp/node-v${node_ver}-darwin-arm64/bin/node"
+          echo "PANHUB_NODE_BIN=$node_bin" >> "$GITHUB_ENV"
+          (cd backend/node_modules/better-sqlite3 && npm_config_arch=arm64 ../../node_modules/.bin/prebuild-install --arch=arm64 --force)
+          file "$node_bin"
+          file backend/node_modules/better-sqlite3/build/Release/better_sqlite3.node
+
       - name: Bundle app and Node runtime
         shell: bash
         run: |
@@ -49,7 +64,7 @@ jobs:
           fs.rmSync("desktop/release-bundle/app/backend/node_modules/.bin", { recursive: true, force: true });
           cp("frontend/dist", "desktop/release-bundle/app/frontend/dist");
           fs.mkdirSync("desktop/release-bundle/node", { recursive: true });
-          cp(process.execPath, "desktop/release-bundle/node/" + (process.platform === "win32" ? "node.exe" : "node"));
+          cp(process.env.PANHUB_NODE_BIN || process.execPath, "desktop/release-bundle/node/" + (process.platform === "win32" ? "node.exe" : "node"));
           '
 
       - name: Build unsigned installer
@@ -66,6 +81,11 @@ jobs:
             volume=$(hdiutil attach -readonly -nobrowse "$dmg" | tail -1 | awk -F'\t' '{print $NF}')
             test -d "$volume/PanHub.app" || { echo "PanHub.app missing in $dmg"; exit 1; }
             codesign --verify --deep --strict "$volume/PanHub.app"
+            if [ "${{ matrix.arch }}" = "arm64" ]; then
+              file "$volume/PanHub.app/Contents/MacOS/PanHub" | grep -q arm64
+              file "$volume/PanHub.app/Contents/Resources/node/node" | grep -q arm64
+              file "$volume/PanHub.app/Contents/Resources/app/backend/node_modules/better-sqlite3/build/Release/better_sqlite3.node" | grep -q arm64
+            fi
             hdiutil detach "$volume"
           done
 
