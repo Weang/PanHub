@@ -474,7 +474,7 @@ export class QuarkAdapter extends CloudStorageAdapter {
         if (shouldAbort()) controller.abort();
       }, 300)
       : null;
-    abortTimer?.unref?.();
+    // 不 unref：取消轮询本身需要保活事件循环，否则无 socket 句柄的挂起请求下定时器不会触发
 
     try {
       // 探测：请求 0-0 的定长 Range。
