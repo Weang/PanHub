@@ -46,6 +46,7 @@ jobs:
           cp("backend/src", "desktop/release-bundle/app/backend/src");
           cp("backend/package.json", "desktop/release-bundle/app/backend/package.json");
           cp("backend/node_modules", "desktop/release-bundle/app/backend/node_modules");
+          fs.rmSync("desktop/release-bundle/app/backend/node_modules/.bin", { recursive: true, force: true });
           cp("frontend/dist", "desktop/release-bundle/app/frontend/dist");
           fs.mkdirSync("desktop/release-bundle/node", { recursive: true });
           cp(process.execPath, "desktop/release-bundle/node/" + (process.platform === "win32" ? "node.exe" : "node"));
