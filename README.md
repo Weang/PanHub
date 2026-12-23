@@ -86,8 +86,6 @@ services:
 
 保存为 `docker-compose.yml` 后执行 `docker compose up -d`，打开 `http://你的IP:18080`。
 
-> GHCR 镜像包当前为私有，拉取前需在 GitHub 生成含 `read:packages` 权限的 Token 并 `docker login ghcr.io -u Weang`（或在 GitHub 包设置中将 `panhub` 改为 Public）；也可直接 `docker compose up -d --build` 从源码本地构建，无需登录。
-
 **桌面常驻（macOS / Windows）**
 
 从 [最新 Release](https://github.com/Weang/PanHub/releases/latest) 下载 `.dmg` / `.exe`。启动后后台常驻托盘，自动用默认浏览器打开 `http://127.0.0.1:3000`；默认监听 `0.0.0.0`，同一局域网设备可直接访问，右键托盘可「访问 PanHub / 复制局域网地址 / 开机自启 / 退出」。
