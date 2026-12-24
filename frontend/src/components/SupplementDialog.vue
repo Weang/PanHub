@@ -145,7 +145,9 @@ async function load() {
 
 watch(
   () => [props.modelValue, props.mediaItemId],
-  ([visible], [prevVisible]) => {
+  ([visible], previous) => {
+    // immediate 首次执行时 previous 为 undefined，不能直接解构
+    const prevVisible = Array.isArray(previous) ? previous[0] : false;
     if (visible && !prevVisible) load();
   },
   { immediate: true },
