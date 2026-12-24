@@ -51,7 +51,13 @@
               （一体化镜像版：<a href="https://github.com/fish2018/pansou-web" target="_blank" rel="noopener">https://github.com/fish2018/pansou-web</a>）
             </div>
 
-            <div v-for="item in group.items" :key="item.key" class="setting-row">
+            <SearchPreference
+              v-if="group.key === 'preference'"
+              v-model="draft"
+              key-prefix="preference."
+              show-block-cam
+            />
+            <div v-for="item in group.key === 'preference' ? [] : group.items" :key="item.key" class="setting-row">
               <div class="setting-label">
                 <div>{{ item.label }}</div>
                 <div v-if="item.description" class="ph-muted">{{ item.description }}</div>
@@ -183,11 +189,13 @@ import {
   Download,
   Files,
   Folder,
+  Operation,
   Search,
   Timer,
 } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import LocalDirPickerDialog from '../components/LocalDirPickerDialog.vue';
+import SearchPreference from '../components/SearchPreference.vue';
 import { api } from '../api/index.js';
 import { useAppStore } from '../stores/app.js';
 import { formatBytes } from '../utils/format.js';
@@ -217,6 +225,11 @@ const GROUP_META = {
     icon: Search,
     description: '配置资源搜索渠道。PanHub 统一使用 PanSou 搜索，默认用公开实例，可改填自建地址。',
   },
+  preference: {
+    label: '搜寻偏好',
+    icon: Operation,
+    description: '添加入库、补缺失集、自动追更统一使用这里的偏好选优，勾选即优先；不勾选杜比视界会直接排除杜比视界资源。',
+  },
   download: {
     label: '下载设置',
     icon: Download,
@@ -234,10 +247,10 @@ const GROUP_META = {
   },
 };
 
-// 展示顺序：元数据 → 搜索 → 下载 → 追更 → Webhook 通知。
-// 添加入库、同步设置、搜寻偏好、网盘、资源等分组不在设置页展示（相关项在各自业务页配置）。
-const GROUP_ORDER = ['metadata', 'search', 'download', 'follow', 'webhook'];
-const HIDDEN_GROUPS = new Set(['resource', 'cloud', 'preference', 'ingest', 'sync']);
+// 展示顺序：元数据 → 搜索 → 搜寻偏好 → 下载 → 追更 → Webhook 通知。
+// 添加入库、同步设置、网盘、资源等分组不在设置页展示（相关项在各自业务页配置）。
+const GROUP_ORDER = ['metadata', 'search', 'preference', 'download', 'follow', 'webhook'];
+const HIDDEN_GROUPS = new Set(['resource', 'cloud', 'ingest', 'sync']);
 
 const groups = computed(() => {
   const map = new Map();

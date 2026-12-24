@@ -1,5 +1,6 @@
 import { getDb, stmt } from '../../database/client.js';
 import { getSetting } from '../settings/settings.service.js';
+import { upcomingEpisodeCountSql, todayParam } from '../../utils/seriesStatus.js';
 
 const now = () => new Date().toISOString();
 
@@ -382,7 +383,8 @@ const LIST_COLUMNS = `mi.id, mi.type, mi.title, mi.original_title, mi.year, mi.p
     (SELECT COUNT(*) FROM media_file mf WHERE mf.media_item_id = mi.id) AS file_count,
     (SELECT COUNT(*) FROM episode e WHERE e.media_item_id = mi.id AND e.aired = 1
        AND e.transfer_pending_at IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id)) AS pending_episode_count`;
+       AND NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.episode_id = e.id)) AS pending_episode_count,
+    ${upcomingEpisodeCountSql()} AS upcoming_episode_count`;
 
 function buildFilters({ type, q, year, serverId, libraryId, ids, completeness, metadata }) {
   // 没有任何服务器来源的条目属于孤立元数据（例如服务器已删除），不在列表中展示，但数据保留
@@ -448,13 +450,15 @@ export function listMedia(options = {}) {
   const total = db.prepare(`SELECT COUNT(*) AS count FROM media_item mi ${clause}`).get(params).count;
   const rows = db
     .prepare(`SELECT ${LIST_COLUMNS} FROM media_item mi ${clause} ${orderBy} LIMIT @limit OFFSET @offset`)
-    .all({ ...params, limit, offset });
+    .all({ ...params, ...todayParam(), limit, offset });
 
   return { items: rows.map(parseGenres), total, page: Number(page) || 1, pageSize: limit };
 }
 
 export function getMediaItem(id) {
-  const row = getDb().prepare(`SELECT ${LIST_COLUMNS}, mi.overview, mi.backdrop_url, mi.local_download, mi.local_dir FROM media_item mi WHERE mi.id = ?`).get(id);
+  const row = getDb()
+    .prepare(`SELECT ${LIST_COLUMNS}, mi.overview, mi.backdrop_url, mi.local_download, mi.local_dir FROM media_item mi WHERE mi.id = @id`)
+    .get({ id, ...todayParam() });
   return parseGenres(row);
 }
 

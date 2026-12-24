@@ -1,6 +1,7 @@
 /**
- * 搜寻偏好：6 个画质项转成资源选优加分；blockCamVersion 是硬过滤开关，
- * 由资源搜索层用它屏蔽 TC / 枪版资源，不参与加分。
+ * 搜寻偏好：6 个画质勾选框，勾选 = 优先选择（加分），不强制过滤；
+ * 唯一例外是杜比视界：未勾选时排除含杜比视界的资源，勾选后改为优先选择。
+ * blockCamVersion 是硬过滤开关，由资源搜索层用它屏蔽 TC / 枪版资源，不在此处处理。
  */
 import { getSetting } from '../modules/settings/settings.service.js';
 
@@ -13,8 +14,25 @@ const RE = {
   highBitrate: /高码率|highbitrate|(?:^|[^a-z0-9])remux(?![a-z0-9])|(?:^|[^a-z0-9])blu-?ray(?![a-z0-9])/i,
 };
 
-const PREF_FIELDS = ['resolution1080p', 'resolution4k', 'dolbyVision', 'hdr', 'highFps', 'highBitrate', 'blockCamVersion'];
-const MAX_SIZE_KEY = 'maxSizeGb';
+export const QUALITY_FIELDS = ['resolution1080p', 'resolution4k', 'dolbyVision', 'hdr', 'highFps', 'highBitrate'];
+const FIELD_LABELS = {
+  resolution1080p: '1080p',
+  resolution4k: '4K',
+  dolbyVision: '杜比视界',
+  hdr: 'HDR',
+  highFps: '高帧率',
+  highBitrate: '高码率',
+};
+const RESOLUTION_VALUE = { resolution1080p: '1080p', resolution4k: '2160p' };
+/** 勾选后的加分权重：4K > 1080p > 其余画质特性，总分上限 0.35 */
+const BONUS_WEIGHT = {
+  resolution4k: 0.18,
+  resolution1080p: 0.12,
+  dolbyVision: 0.1,
+  hdr: 0.06,
+  highFps: 0.06,
+  highBitrate: 0.06,
+};
 
 /**
  * 影院偷拍/枪版标记：TC(TeleCine)、TS(TeleSync)、CAM、枪版、抢先版等。
@@ -26,65 +44,70 @@ export function isCamVersion(text = '') {
   return CAM_VERSION_RE.test(String(text || ''));
 }
 
-function boolSetting(key) {
-  const value = getSetting(key);
-  return value === true || String(value ?? 'false') === 'true';
+export function asBool(value) {
+  return value === true || value === 'true' || value === 1 || value === '1';
 }
 
-/** 读取搜寻偏好配置（每次读取，便于设置改动后立即生效）；含 6 个画质项、屏蔽开关与最大体积限制 */
+function boolSetting(key) {
+  return asBool(getSetting(key));
+}
+
+/** 读取搜寻偏好配置（每次读取，便于设置改动后立即生效） */
 export function readQualityPreference() {
-  const prefs = {};
-  for (const field of PREF_FIELDS) prefs[field] = boolSetting(`preference.${field}`);
-  const rawMax = Number(getSetting('preference.maxSizeGb')) || 0;
-  prefs[MAX_SIZE_KEY] = rawMax > 0 ? rawMax : 0;
+  const prefs = { blockCamVersion: boolSetting('preference.blockCamVersion') };
+  for (const field of QUALITY_FIELDS) prefs[field] = boolSetting(`preference.${field}`);
   return prefs;
 }
 
-/** 归一化调用方传入的偏好（弹窗里临时选的），与系统设置合并 */
+/** 归一化调用方传入的偏好覆盖值，与系统设置合并 */
 export function normalizePreference(input = null) {
   const base = readQualityPreference();
   if (!input || typeof input !== 'object') return base;
-  const pick = (key) => input[key] === undefined ? base[key] : (input[key] === true || input[key] === 'true');
-  const prefs = {};
-  for (const field of PREF_FIELDS) prefs[field] = pick(field);
-  if (input[MAX_SIZE_KEY] === undefined || input[MAX_SIZE_KEY] === null || input[MAX_SIZE_KEY] === '') {
-    prefs[MAX_SIZE_KEY] = base[MAX_SIZE_KEY];
-  } else {
-    const parsed = Number(input[MAX_SIZE_KEY]);
-    prefs[MAX_SIZE_KEY] = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  const prefs = { ...base };
+  for (const field of QUALITY_FIELDS) {
+    if (input[field] !== undefined) prefs[field] = asBool(input[field]);
   }
+  if (input.blockCamVersion !== undefined) prefs.blockCamVersion = asBool(input.blockCamVersion);
   return prefs;
 }
 
-/** 资源体积是否超过搜寻偏好的最大限制（GB）；未知体积不拦截 */
-export function exceedsMaxSize(item = {}, prefs = null) {
-  const p = prefs || readQualityPreference();
-  const maxGb = Number(p?.[MAX_SIZE_KEY]) || 0;
-  if (maxGb <= 0) return false;
-  const size = Number(item?.sizeBytes);
-  if (!Number.isFinite(size) || size <= 0) return false;
-  return size > maxGb * 1024 * 1024 * 1024;
-}
-
-/**
- * 计算某个资源相对用户偏好的加分（0 ~ 0.3）。
- * item 需有 title / tags / resolution / sizeBytes 中的若干字段。
- */
-export function qualityPreferenceBonus(item = {}, prefs = null) {
-  const p = prefs || readQualityPreference();
+/** 资源是否命中某个画质特征（标题/标签文本 + 已解析分辨率 + 高码率体积兜底） */
+export function hasQualityFeature(item = {}, field) {
   const text = String(item.title || '');
   const tags = Array.isArray(item.tags) ? item.tags.join(' ') : '';
   const hay = `${text} ${tags}`;
-  let bonus = 0;
-
-  // 分辨率勾选：命中加分（不强制过滤，硬下限仍由各场景 minResolution 决定）
-  if (p.resolution1080p && (RE['1080p'].test(hay) || item.resolution === '1080p')) bonus += 0.1;
-  if (p.resolution4k && (RE['2160p'].test(hay) || item.resolution === '2160p')) bonus += 0.1;
-  if (p.dolbyVision && RE.dolbyVision.test(hay)) bonus += 0.05;
-  if (p.hdr && RE.hdr.test(hay)) bonus += 0.05;
-  if (p.highFps && RE.highFps.test(hay)) bonus += 0.05;
-  if (p.highBitrate) {
-    if (RE.highBitrate.test(hay) || Number(item.sizeBytes) >= 8 * 1024 * 1024 * 1024) bonus += 0.05;
+  if (RESOLUTION_VALUE[field]) {
+    return RE[RESOLUTION_VALUE[field]].test(hay) || item.resolution === RESOLUTION_VALUE[field];
   }
-  return Math.min(0.3, bonus);
+  if (field === 'highBitrate') {
+    return RE.highBitrate.test(hay) || Number(item.sizeBytes) >= 8 * 1024 * 1024 * 1024;
+  }
+  return Boolean(RE[field] && RE[field].test(hay));
+}
+
+/**
+ * 硬过滤：只有「未勾选杜比视界」才排除含杜比视界的资源。
+ * 其余勾选的画质项都是优先加分，找不到时自动退回其它合适资源，不淘汰。
+ * 返回淘汰原因字符串，通过返回 null。
+ */
+export function preferenceRejectReason(item = {}, prefs = null) {
+  const p = prefs || readQualityPreference();
+  if (!asBool(p.dolbyVision) && hasQualityFeature(item, 'dolbyVision')) {
+    return `未勾选${FIELD_LABELS.dolbyVision}，已排除杜比视界资源`;
+  }
+  return null;
+}
+
+/**
+ * 勾选画质项的优先加分（0 ~ 0.35）。
+ * 在入库/追更选优时叠加到资源总分，命中勾选越多越靠前；
+ * 没有命中任何勾选项的资源依然保留在候选里，只是排序靠后。
+ */
+export function qualityPreferenceBonus(item = {}, prefs = null) {
+  const p = prefs || readQualityPreference();
+  let bonus = 0;
+  for (const field of QUALITY_FIELDS) {
+    if (asBool(p[field]) && hasQualityFeature(item, field)) bonus += BONUS_WEIGHT[field];
+  }
+  return Math.min(0.35, bonus);
 }

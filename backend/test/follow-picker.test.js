@@ -18,6 +18,7 @@ const {
 } = await import('../../frontend/src/utils/followPicker.js');
 
 const TOTAL = 205;
+const FUTURE_AIR_DATE = '2099-06-01';
 let serverId;
 let specialId;
 
@@ -29,21 +30,27 @@ before(() => {
       .run('追更分页测试服务器').lastInsertRowid,
   );
   const insert = db.prepare(
-    `INSERT INTO media_item (type, title, original_title, year, match_key, metadata_state, tmdb_id, in_production)
-     VALUES ('series', ?, ?, ?, ?, 'matched', ?, 1)`,
+    `INSERT INTO media_item (type, title, original_title, year, match_key, metadata_state, tmdb_id, in_production, tmdb_status)
+     VALUES ('series', ?, ?, ?, ?, 'matched', ?, 1, 'Returning Series')`,
   );
   const insertSource = db.prepare(
     `INSERT INTO media_item_source (media_item_id, server_id, external_id, item_type) VALUES (?, ?, ?, 'series')`,
+  );
+  const insertEpisode = db.prepare(
+    `INSERT INTO episode (media_item_id, season_number, episode_number, air_date, source, aired)
+     VALUES (?, 1, 1, ?, 'tmdb', 0)`,
   );
   for (let index = 1; index <= TOTAL; index += 1) {
     const title = `分页测试剧${String(index).padStart(3, '0')}`;
     const id = Number(insert.run(title, title, 2024, `series|${title}`, `tmdb-page-${index}`).lastInsertRowid);
     insertSource.run(id, serverId, `ext-page-${index}`);
+    insertEpisode.run(id, FUTURE_AIR_DATE);
   }
   specialId = Number(
     insert.run('龥末尾剧集', 'Tail Series', 2025, 'series|龥末尾剧集', 'tmdb-tail').lastInsertRowid,
   );
   insertSource.run(specialId, serverId, 'ext-tail');
+  insertEpisode.run(specialId, FUTURE_AIR_DATE);
 });
 
 after(async () => {
@@ -96,18 +103,22 @@ test('分页合并与过滤：超过单页的数据不丢、已追更排除、�
   assert.equal(all.length, TOTAL + 1);
   assert.equal(mergeById(all, second.body.data.items).length, TOTAL + 1, '重复页不能产生重复项');
 
+  assert.ok(all.every((item) => item.upcomingEpisodeCount === 1), '有未播集的剧集应判为连载中');
   const ongoing = filterPickerSeries(all, { trackedIds: [] });
   assert.equal(ongoing.length, TOTAL + 1, '全部为连载中');
   const notTracked = filterPickerSeries(all, { trackedIds: [all[0].id, specialId] });
   assert.equal(notTracked.length, TOTAL - 1);
   assert.ok(!notTracked.some((item) => item.id === specialId));
 
-  const ended = all.find((item) => item.id === specialId);
-  ended.tmdbStatus = 'Ended';
-  ended.inProduction = false;
-  ended.nextEpisodeAirDate = null;
-  assert.equal(filterPickerSeries(all, { trackedIds: [] }).some((item) => item.id === specialId), false);
-  const editing = filterPickerSeries(all, { editingMediaItemId: specialId, trackedIds: [specialId] });
+  // 未播集已播出（aired=1），但 TMDB 状态仍停留在 Returning Series：按新口径应为已完结
+  getDb().prepare('UPDATE episode SET aired = 1 WHERE media_item_id = ?').run(specialId);
+  const after = await h.api(`/api/media?type=series&q=${encodeURIComponent('龥末尾剧集')}`);
+  const ended = after.body.data.items[0];
+  assert.equal(ended.upcomingEpisodeCount, 0);
+  assert.equal(ended.tmdbStatus, 'Returning Series');
+  const updated = all.map((item) => (item.id === specialId ? ended : item));
+  assert.equal(filterPickerSeries(updated, { trackedIds: [] }).some((item) => item.id === specialId), false);
+  const editing = filterPickerSeries(updated, { editingMediaItemId: specialId, trackedIds: [specialId] });
   assert.deepEqual(editing.map((item) => item.id), [specialId], '编辑态即使已完结/已追更也要保留当前剧集');
 });
 

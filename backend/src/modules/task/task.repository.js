@@ -29,7 +29,7 @@ export const TASK_TYPE_LABELS = {
 // 任务中心不展示的类型：底层链路仍在执行，只是无需用户感知
 // - transfer.*：已移除手动转存概念，自动入库在幕后完成
 // - resource.search / organize.*：功能已移除，仅保留占位兼容历史队列
-// - follow.supplement / follow.confirm：旧补集链路已被 oneshot 取代，追更确认在幕后执行
+// - follow.supplement / follow.confirm：补缺/追更统一走单任务链路，follow.confirm 仅兼容历史队列
 // - library.scan / metadata.scan：媒体库扫描与元数据扫描在幕后执行，任务中心不再展示
 //   （元数据刷新已合并进「媒体库同步」任务，不再作为独立类型展示）
 // - library.test：连接测试只在添加/测试服务器时后台执行，任务中心不展示

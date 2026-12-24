@@ -16,7 +16,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { detectSystemProxy, DEFAULT_NO_PROXY } from './utils/systemProxy.js';
+import { detectSystemProxy, DEFAULT_NO_PROXY, mergeNoProxy } from './utils/systemProxy.js';
 
 const explicitProxy = Boolean(
   process.env.HTTPS_PROXY || process.env.https_proxy ||
@@ -28,10 +28,11 @@ let proxyEnv = {};
 if (!explicitProxy) {
   const detected = detectSystemProxy();
   if (detected.HTTP_PROXY || detected.HTTPS_PROXY) {
-    proxyEnv = {
-      ...detected,
-      ...(process.env.NO_PROXY || process.env.no_proxy ? {} : { NO_PROXY: DEFAULT_NO_PROXY }),
-    };
+    proxyEnv = { ...detected };
+    const explicitNoProxy = process.env.NO_PROXY || process.env.no_proxy;
+    if (explicitNoProxy) {
+      proxyEnv.NO_PROXY = mergeNoProxy(explicitNoProxy, detected.NO_PROXY || DEFAULT_NO_PROXY);
+    }
   }
 }
 const hasProxy = explicitProxy || Boolean(proxyEnv.HTTP_PROXY || proxyEnv.HTTPS_PROXY);

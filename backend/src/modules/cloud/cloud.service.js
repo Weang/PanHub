@@ -11,6 +11,7 @@ import {
 } from '../../adapters/cloud/index.js';
 import { Errors } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
+import { listDirAll } from '../../utils/cloudListing.js';
 
 const QUARK_ACCOUNT_NAME = '夸克网盘';
 
@@ -61,7 +62,7 @@ export function requireQuarkAdapter() {
  */
 // moviePath/tvPath 默认 undefined = 本次不修改路径。
 // 不能用 null：refreshAccount 只传 accountId，若默认 null 会在下面 updateAccount 时把已保存路径清空。
-export async function syncQuarkAccount({ cookie, accountId = null, name = null, moviePath = undefined, tvPath = undefined } = {}) {
+export async function syncQuarkAccount({ cookie, accountId = null, name = null, moviePath = undefined, tvPath = undefined, nickname = null } = {}) {
   const existing = accountId ? repo.getAccount(accountId) : null;
   const effectiveCookie =
     cookie !== undefined && cookie !== null && cookie !== ''
@@ -90,9 +91,9 @@ export async function syncQuarkAccount({ cookie, accountId = null, name = null, 
           credentialEnc,
           status: 'online',
           statusMessage: null,
-          nickname: info.nickname || existing.nickname,
-          moviePath: moviePath === undefined ? undefined : moviePath,
-          tvPath: tvPath === undefined ? undefined : tvPath,
+          nickname: info.nickname || nickname || existing.nickname,
+          moviePath: moviePath === undefined ? undefined : normalizePath(moviePath),
+          tvPath: tvPath === undefined ? undefined : normalizePath(tvPath),
           profile,
         })
       : repo.createAccount({
@@ -101,10 +102,10 @@ export async function syncQuarkAccount({ cookie, accountId = null, name = null, 
           credentialEnc,
           status: 'online',
           statusMessage: null,
-          nickname: info.nickname,
+          nickname: info.nickname || nickname || null,
           avatar: info.avatar,
-          moviePath,
-          tvPath,
+          moviePath: normalizePath(moviePath),
+          tvPath: normalizePath(tvPath),
           profile,
           isDefault: isNew && !repo.getAccountByProvider('quark'),
         });
@@ -608,7 +609,7 @@ export async function makeDirWithCookie({ cookie, parentFid = '0', name, account
     adapter = quarkAdapter(value);
   }
   if (!adapter.configured) throw Errors.validation('请填写 Cookie 后再连接');
-  const listing = await adapter.listDir({ pdirFid: String(parentFid || '0'), pageSize: 200 });
+  const listing = await listDirAll(adapter, String(parentFid || '0'));
   const existing = listing.items.find((item) => item.isDir && item.name === clean);
   if (existing) return { fid: existing.fid, name: existing.name, reused: true };
   const created = await adapter.mkdir({ parentFid: String(parentFid || '0'), name: clean });
@@ -675,7 +676,7 @@ export function listProviderTypes() {
   return configuredCloudProviders();
 }
 
-/** 通用账号同步：夸克做真实校验，其余网盘仅登记凭据并标记「接口未接入」 */
+/** 通用账号同步：按 CLOUD_PROVIDERS 能力声明校验凭据并落库账号信息 */
 export async function syncProviderAccount({
   provider,
   credential,
@@ -688,7 +689,13 @@ export async function syncProviderAccount({
   if (!meta) throw Errors.validation(`不支持的网盘类型：${provider}`);
 
   if (meta.value === 'quark') {
-    return syncQuarkAccount({ cookie: credential });
+    return syncQuarkAccount({
+      cookie: credential,
+      name,
+      moviePath: moviePath === null ? undefined : moviePath,
+      tvPath: tvPath === null ? undefined : tvPath,
+      nickname,
+    });
   }
 
   const value = String(credential ?? getSetting(meta.credentialSettingKey) ?? '').trim();

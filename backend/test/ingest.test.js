@@ -83,24 +83,64 @@ test('电影选优：标题不带年份的资源不被误杀', () => {
   assert.equal(picked.best.item.id, 1);
 });
 
-test('搜寻偏好：最大文件大小限制可保存并用于选优', async () => {
-  await h.api('/api/settings', { method: 'PUT', body: { values: { 'preference.maxSizeGb': 15 } } });
-  const { readQualityPreference } = await import('../src/utils/qualityPreference.js');
-  assert.equal(readQualityPreference().maxSizeGb, 15);
-
+test('搜寻偏好：勾选优先加分、未勾选杜比视界排除，找不到对应画质时退回其它资源', async () => {
+  const base = { dolbyVision: true, hdr: false, highFps: false, highBitrate: false };
   const items = [
-    resource({ id: 1, title: '4K 大体积版', resolution: '2160p', matchScore: 1, sizeBytes: 20 * 1024 ** 3 }),
-    resource({ id: 2, title: '1080p 小体积版', resolution: '1080p', matchScore: 0.7, sizeBytes: 10 * 1024 ** 3 }),
+    resource({ id: 1, title: '4K 杜比视界版', resolution: '2160p', matchScore: 0.6, sizeBytes: 40 * 1024 ** 3 }),
+    resource({ id: 2, title: '1080p 标准版', resolution: '1080p', matchScore: 0.9, sizeBytes: 10 * 1024 ** 3 }),
   ];
-  const picked = pickResource(items, { type: 'movie', minResolution: '1080p' });
-  assert.equal(picked.best.item.id, 2, '超过 15GB 的资源应被排除');
-  assert.equal(picked.total, 1);
 
-  const allOversized = pickResource([items[0]], { type: 'movie', minResolution: '1080p' });
-  assert.equal(allOversized.best, null);
-  assert.match(allOversized.reason, /大小上限/);
+  // 勾选 4K：4K 加分后反超匹配分更高的 1080p
+  const picked4k = pickResource(items, {
+    type: 'movie', minResolution: '1080p', qualityPrefs: { ...base, resolution1080p: false, resolution4k: true },
+  });
+  assert.equal(picked4k.best.item.id, 1, '勾选 4K 应优先 4K');
+  assert.equal(picked4k.total, 2, '优先项不淘汰其它资源');
 
-  await h.api('/api/settings', { method: 'PUT', body: { values: { 'preference.maxSizeGb': 0 } } });
+  // 勾选 1080p：1080p 优先
+  const picked1080 = pickResource(items, {
+    type: 'movie', minResolution: '1080p', qualityPrefs: { ...base, resolution1080p: true, resolution4k: false },
+  });
+  assert.equal(picked1080.best.item.id, 2, '勾选 1080p 应优先 1080p');
+
+  // 勾选 4K 但没有 4K 资源：从已找到的资源中选最合适的
+  const only1080 = [items[1]];
+  const fallback = pickResource(only1080, {
+    type: 'movie', minResolution: '1080p', qualityPrefs: { ...base, resolution1080p: false, resolution4k: true },
+  });
+  assert.equal(fallback.best.item.id, 2, '没有 4K 时退回已有资源');
+
+  // 未勾选杜比视界：硬排除杜比视界资源
+  const noDv = { ...base, dolbyVision: false, resolution1080p: false, resolution4k: true };
+  const pickedNoDv = pickResource(items, { type: 'movie', minResolution: '1080p', qualityPrefs: noDv });
+  assert.equal(pickedNoDv.best.item.id, 2, '未勾选杜比视界应排除杜比视界版');
+  assert.equal(pickedNoDv.total, 1);
+
+  // 勾选杜比视界时优先杜比视界，没有杜比视界资源时退回其它资源
+  const yesDv = { ...base, dolbyVision: true, resolution1080p: false, resolution4k: false };
+  const pickedDv = pickResource(items, { type: 'movie', minResolution: '1080p', qualityPrefs: yesDv });
+  assert.equal(pickedDv.best.item.id, 1);
+  const dvFallback = pickResource([items[1]], { type: 'movie', minResolution: '1080p', qualityPrefs: yesDv });
+  assert.equal(dvFallback.best.item.id, 2, '没有杜比视界资源时退回已有资源');
+
+  // 大体积资源不再因大小被拦截（默认不勾选杜比视界，故显式勾选以隔离体积因素）
+  const big = pickResource([items[0]], { type: 'movie', minResolution: '1080p', qualityPrefs: yesDv });
+  assert.equal(big.best.item.id, 1);
+
+  const put = await h.api('/api/settings', {
+    method: 'PUT',
+    body: { values: { 'preference.resolution4k': true, 'preference.dolbyVision': false } },
+  });
+  assert.equal(put.status, 200);
+  const { readQualityPreference } = await import('../src/utils/qualityPreference.js');
+  const prefs = readQualityPreference();
+  assert.equal(prefs.resolution4k, true);
+  assert.equal(prefs.dolbyVision, false);
+  assert.equal(prefs.maxSizeGb, undefined, '最大体积限制配置已移除');
+  await h.api('/api/settings', {
+    method: 'PUT',
+    body: { values: { 'preference.resolution4k': false, 'preference.dolbyVision': false } },
+  });
 });
 
 test('剧集选优：有整季包优先整季包；无整季包时放宽为待分享校验候选', () => {

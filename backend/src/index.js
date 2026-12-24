@@ -1,5 +1,9 @@
 import { config, ensureDirs } from './config.js';
 import { logger } from './utils/logger.js';
+import { installPrivateProxyBypass } from './utils/proxyBypass.js';
+
+// 在业务请求发出前安装私网直连绕过（仅在 Node 环境代理生效时起作用）
+installPrivateProxyBypass();
 import { closeDatabase, initDatabase } from './database/client.js';
 import { createApp } from './app.js';
 import { taskQueue } from './modules/task/task.queue.js';

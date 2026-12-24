@@ -7,11 +7,13 @@ import * as followRepo from '../modules/follow/follow.repository.js';
 import { attachPendingFollowRules } from '../modules/follow/follow.service.js';
 import { refreshAiredStatus } from '../modules/media/media.service.js';
 import { isFollowCheckDue, localDateKey, followSlotKey } from '../utils/followSchedule.js';
+import { pruneTmdbCache } from '../utils/tmdbCache.js';
 
 const logger = createLogger({ module: 'scheduler' });
 let timer = null;
 let lastFollowSlot = null;
 let lastAiredDay = null;
+let lastCachePruneDay = null;
 
 /**
  * P3：按「检查频率 + 每天检查时间点」触发追更规则检查（只入队）。
@@ -59,13 +61,27 @@ function tickAiredRefresh() {
   }
 }
 
-/** 检查到上映时间的预定，入队自动入库任务（每次 tick 检查，队列内按 dedupeKey 去重） */
+/** 检查到上映时间的预定并入队，同时轮询已触发预定的入库结果（不阻塞队列 worker） */
 function tickReservations() {
   try {
     const result = scheduleDueReservations(taskQueue);
     if (result.queued) logger.info('到期预定已入队', { due: result.due, queued: result.queued });
+    if (result.done || result.failed) logger.info('预定入库状态已检查', { done: result.done, failed: result.failed });
   } catch (error) {
     logger.error('预定调度异常', { message: error.message });
+  }
+}
+
+/** 每天清理一次过期的 TMDB 详情缓存 */
+function tickTmdbCachePrune() {
+  try {
+    const day = localDateKey(new Date());
+    if (day === lastCachePruneDay) return;
+    lastCachePruneDay = day;
+    const removed = pruneTmdbCache();
+    if (removed) logger.info('已清理过期 TMDB 缓存', { removed });
+  } catch (error) {
+    logger.error('清理 TMDB 缓存异常', { message: error.message });
   }
 }
 
@@ -76,6 +92,7 @@ export function tick() {
     tickFollow();
     tickReservations();
     tickAiredRefresh();
+    tickTmdbCachePrune();
     // 「入库并追更」的剧集：媒体库真正同步出本地条目后才补建正式规则
     attachPendingFollowRules();
   } catch (error) {
@@ -95,4 +112,8 @@ export function startScheduler() {
 export function stopScheduler() {
   if (timer) clearInterval(timer);
   timer = null;
+}
+
+export function isSchedulerRunning() {
+  return Boolean(timer);
 }

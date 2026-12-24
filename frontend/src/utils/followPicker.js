@@ -3,11 +3,13 @@
  * 不依赖 Vue / Element Plus，便于用 Node 测试覆盖超分页数据。
  */
 
-/** 与详情页 isOngoing 口径一致：TMDB 状态 / 在制 / 下一集日期 */
+import { hasFutureEpisode } from './format.js';
+
+/** 与详情页 isOngoing 口径一致：存在未播且已有确定排期的集（upcomingEpisodeCount > 0） */
 export function isOngoingSeries(item) {
-  const status = String(item?.tmdbStatus || '').toLowerCase();
-  if (['returning series', 'in production', 'planned', 'upcoming'].includes(status)) return true;
-  return Boolean(item?.inProduction || item?.nextEpisodeAirDate);
+  const count = item?.upcomingEpisodeCount;
+  if (count !== undefined && count !== null) return Number(count) > 0;
+  return hasFutureEpisode(item?.nextEpisodeAirDate);
 }
 
 /**

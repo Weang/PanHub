@@ -73,6 +73,8 @@ function mediaDto(row) {
     missingEpisodeCount: row.aired_episode_count > 0 ? row.missing_episode_count ?? 0 : null,
     /** 已转存待媒体库刷新的已播出集数（不计入缺失） */
     pendingEpisodeCount: row.pending_episode_count ?? 0,
+    /** 未播出且已有确定排期的集数（aired=0 且 air_date 在未来），连载中判定依据 */
+    upcomingEpisodeCount: row.upcoming_episode_count ?? 0,
     completeness: row.completeness ?? null,
     displayStatus: pendingDisplayStatus(row.tmdb_id, row.type, row.file_count ?? 0),
   };

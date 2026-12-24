@@ -145,6 +145,28 @@ test('选优：只接受夸克、能确认覆盖缺失集的资源；忽略旧�
   assert.deepEqual(picked[0].best.covered, [5, 6]);
 });
 
+test('选优：搜寻偏好勾选优先加分，未勾选杜比视界排除，无匹配时退回其它资源', () => {
+  const groups = [{ seasonNumber: 2, numbers: [5, 6] }];
+  const items = [
+    { id: 1, cloudType: 'quark', title: '选优偏好 S02E05-E06 4K 杜比视界', seasonNumber: 2, episodeStart: 5, episodeEnd: 6, resolution: '2160p', matchScore: 0.8 },
+    { id: 2, cloudType: 'quark', title: '选优偏好 S02E05-E06 1080p', seasonNumber: 2, episodeStart: 5, episodeEnd: 6, resolution: '1080p', matchScore: 0.9 },
+  ];
+  const prefer4k = followService.selectCandidates({
+    items, groups, mediaItem: { id: 0 }, qualityPrefs: { resolution4k: true, dolbyVision: true },
+  });
+  assert.equal(prefer4k[0].best.item.id, 1, '勾选 4K 与杜比视界时优先');
+
+  const noDv = followService.selectCandidates({
+    items, groups, mediaItem: { id: 0 }, qualityPrefs: { resolution4k: true, dolbyVision: false },
+  });
+  assert.equal(noDv[0].best.item.id, 2, '未勾选杜比视界排除杜比视界资源');
+
+  const preferDvFallback = followService.selectCandidates({
+    items: [items[1]], groups, mediaItem: { id: 0 }, qualityPrefs: { resolution4k: true, dolbyVision: true },
+  });
+  assert.equal(preferDvFallback[0].best.item.id, 2, '找不到 4K / 杜比视界时退回已找到的合适资源');
+});
+
 /* ============================ 规则 CRUD ============================ */
 
 test('追更规则：校验、创建、重复冲突、编辑、删除', async () => {
@@ -293,25 +315,21 @@ test('手动补集：搜索→选优→真实转存，并记录运行历史（�
   assert.equal(task.status, 'completed', JSON.stringify(task.error));
   assert.equal(task.result.mediaItemId, mediaItemId);
   assert.equal(task.result.beforeMissing, 2);
-  assert.equal(task.result.transfers.length, 1);
-  assert.deepEqual(task.result.selectedResources[0].covered, [5, 6]);
-
-  // 转存任务由 follow.supplement 入队，等它真正完成再核对文件清单
-  const transferId = task.result.transfers[0].id;
-  assert.ok(task.result.transferTaskId, '应排队 transfer.run 执行真实转存');
-  assert.ok(task.result.confirmTaskId, '应排队 follow.confirm 做入库确认');
-  if (task.result.transferTaskId) {
-    const transferTask = await h.waitForTask(task.result.transferTaskId, { timeout: 30000 });
-    assert.equal(transferTask.status, 'completed', JSON.stringify(transferTask.error));
-  }
+  assert.equal(task.result.pendingEpisodes, 2, '单任务链路内应把整理成功的集标记为待媒体库更新');
+  assert.ok(task.result.pendingLeft >= 2);
+  assert.equal(task.result.transferTaskId, undefined, '统一链路不再入队 transfer.run 子任务');
+  assert.equal(task.result.confirmTaskId, undefined, '统一链路不再入队 follow.confirm 子任务');
 
   const runs = await h.api(`/api/follow/runs?mediaItemId=${mediaItemId}`);
   assert.equal(runs.body.data.total, 1);
   assert.equal(runs.body.data.items[0].beforeMissing, 2);
   assert.equal(runs.body.data.items[0].transferIds.length, 1);
-  assert.ok(['running', 'confirming'].includes(runs.body.data.items[0].status));
+  assert.ok(['completed', 'skipped'].includes(runs.body.data.items[0].status));
 
-  const transfer = await h.api(`/api/transfers/${transferId}`);
+  const transfers = await h.api('/api/transfers');
+  const row = transfers.body.data.items.find((item) => item.mediaItemId === mediaItemId);
+  assert.ok(row, '应写入真实转存记录');
+  const transfer = await h.api(`/api/transfers/${row.id}`);
   assert.equal(transfer.status, 200);
   assert.ok(transfer.body.data.files.length >= 2, '转存后应写入真实文件清单');
 });

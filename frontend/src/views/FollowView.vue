@@ -50,7 +50,7 @@
                 上次检查：{{ rule.lastCheckedAt ? fromNow(rule.lastCheckedAt) : '从未' }}
               </div>
               <div class="follow-actions">
-                <el-button size="small" type="primary" plain :loading="runningId === rule.id" @click="runRule(rule)">立即检查</el-button>
+                <el-button size="small" type="primary" plain @click="runRule(rule)">立即检查</el-button>
                 <el-button size="small" type="danger" plain @click="removeRule(rule)">取消追更</el-button>
               </div>
             </div>
@@ -188,13 +188,6 @@
           </div>
         </div>
 
-        <div class="pref-block">
-          <div class="block-label">搜寻偏好</div>
-          <div class="pref-panel">
-            <SearchPreference v-model="searchPref" />
-            <div class="pref-hint">勾选的画质偏好会记住，新建追更时自动采用。</div>
-          </div>
-        </div>
       </el-form>
 
       <template #footer>
@@ -246,6 +239,15 @@
       </template>
     </el-drawer>
 
+    <!-- 追更检查与「补缺失集」共用同一季集勾选弹窗与同一条任务链路 -->
+    <SupplementDialog
+      v-model="supplementDialog"
+      :media-item-id="supplementTarget?.mediaItemId"
+      :rule-id="supplementTarget?.ruleId"
+      :title="supplementTarget?.title"
+      @submitted="onSupplementSubmitted"
+    />
+
     <el-drawer v-model="historyVisible" title="运行记录" size="min(680px, 94vw)">
       <div v-if="historyLoading" class="ph-muted" style="padding: 16px 0">加载中…</div>
       <template v-else-if="history.length">
@@ -282,12 +284,11 @@ import {
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import MediaPoster from '../components/MediaPoster.vue';
-import SearchPreference from '../components/SearchPreference.vue';
+import SupplementDialog from '../components/SupplementDialog.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { useAutoSync } from '../composables/useAutoSync.js';
 import { fromNow } from '../utils/format.js';
-import { prefsFromSettings, prefsToValues } from '../utils/preference.js';
 import { openInNewTab } from '../utils/discoverOpen.js';
 import {
   buildSeriesListParams,
@@ -302,7 +303,8 @@ const SERIES_PAGE_SIZE = 200;
 
 const loading = ref(true);
 const saving = ref(false);
-const runningId = ref(null);
+const supplementDialog = ref(false);
+const supplementTarget = ref(null);
 const rules = ref([]);
 const pendingRules = ref([]);
 const cancellingPending = ref(null);
@@ -322,7 +324,6 @@ const searchInput = ref('');
 const dialogVisible = ref(false);
 const editing = ref(null);
 const form = reactive(emptyForm());
-const searchPref = reactive(prefsFromSettings());
 const previewVisible = ref(false);
 const previewLoading = ref(false);
 const preview = ref(null);
@@ -573,7 +574,6 @@ async function saveRule() {
   }
   saving.value = true;
   try {
-    await api.settings.update(prefsToValues(searchPref));
     if (editing.value) {
       await api.follow.updateRule(editing.value.id, {
         keyword: form.keyword || null,
@@ -621,17 +621,18 @@ async function removeRule(rule) {
   }
 }
 
-async function runRule(rule) {
-  runningId.value = rule.id;
-  try {
-    const result = await api.follow.runRule(rule.id, { force: true });
-    ElMessage.success(result.deduplicated ? '已有补集任务在执行' : '补集任务已入队');
-    await load({ refresh: true, silent: true });
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    runningId.value = null;
-  }
+function runRule(rule) {
+  supplementTarget.value = {
+    mediaItemId: rule.mediaItemId,
+    ruleId: rule.id,
+    title: rule.mediaItem?.title || `剧集 #${rule.mediaItemId}`,
+  };
+  supplementDialog.value = true;
+}
+
+async function onSupplementSubmitted(result) {
+  ElMessage.success(result.deduplicated ? '已有补集任务在执行' : '补集任务已入队');
+  await load({ refresh: true, silent: true });
 }
 
 async function openPreview(rule) {
@@ -688,16 +689,8 @@ function scheduleRefresh() {
   }, 1000);
 }
 
-async function loadPrefs() {
-  try {
-    const settings = await api.settings.list();
-    Object.assign(searchPref, prefsFromSettings(settings));
-  } catch { /* 偏好读取失败时用默认值 */ }
-}
-
 onMounted(() => {
   load();
-  loadPrefs();
   triggerAutoSync();
   unsubscribe = onServerEvent((type) => {
     if (type === 'task.updated' || type === 'library.synced') scheduleRefresh();
@@ -1071,34 +1064,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-.pref-block {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.block-label {
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--ph-text-2);
-}
-.pref-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--ph-border);
-  border-radius: 12px;
-  background: var(--ph-panel-2);
-}
-.pref-panel :deep(.pref-row) {
-  gap: 10px 18px;
-}
-.pref-hint {
-  font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--ph-text-3);
 }
 @media (max-width: 640px) {
   .series-picker { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }

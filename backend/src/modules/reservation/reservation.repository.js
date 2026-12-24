@@ -51,6 +51,12 @@ export function listDueReservations(today) {
     .all(today);
 }
 
+export function listRunningReservations() {
+  return getDb()
+    .prepare("SELECT * FROM reservation WHERE status = 'running' ORDER BY updated_at ASC")
+    .all();
+}
+
 export function markRunning(id, taskId) {
   getDb()
     .prepare("UPDATE reservation SET status = 'running', run_task_id = ?, updated_at = ? WHERE id = ?")

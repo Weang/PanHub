@@ -11,7 +11,6 @@ import { searchResources } from '../resource/resource.service.js';
 import {
   attachPendingFollowRules,
   runFollowCheck,
-  runFollowConfirm,
   runFollowRule,
   runSupplement,
   runSupplementOneshot,
@@ -201,14 +200,12 @@ export function registerTaskHandlers(queue = taskQueue) {
     return { total: results.length, ok: okCount, results };
   });
 
-  // P3：自动补集 / 自动追更。所有网络操作在任务队列中执行，
-  // 入库确认采用「转存 → 通知媒体库扫描 → 重新同步 → 缺失集减少」的链路，不生成 STRM。
+  // P3：自动补集 / 自动追更 / 补缺失集。所有入口共用同一条执行链路：
+  // 搜索 → 选优 → 转存+整理 → 标记待更新 → 通知媒体库扫描同步 → 重算缺失。
   queue.register('follow.check', async (ctx) => runFollowCheck(ctx));
   queue.register('follow.run', async (ctx) => runFollowRule(ctx));
   queue.register('follow.supplement', async (ctx) => runSupplement(ctx));
-  // 影视详情「补缺失集」：一条任务内同步完成搜索/转存/整理/标记/媒体库同步
   queue.register('follow.supplement.oneshot', async (ctx) => runSupplementOneshot(ctx));
-  queue.register('follow.confirm', async (ctx) => runFollowConfirm(ctx));
 
   // 电影合集：按 TMDB 重新拉取全部合集成员
   queue.register('collection.refresh', async (ctx) => {
@@ -231,7 +228,7 @@ export function registerTaskHandlers(queue = taskQueue) {
   // 本地下载：入库整理完成后入队，异步下载到本地并清理网盘暂存文件
   queue.register('download.run', async (ctx) => runDownload(ctx, ctx.task.payload || {}));
 
-  // 预定到期：自动搜寻入库，入库完成后为剧集建追更规则
+  // 预定到期：自动搜寻入库并立即返回；入库完成后的追更规则由调度器轮询补建
   queue.register('reservation.run', async (ctx) => runReservation(ctx.task.payload || {}, ctx));
 
   return queue;

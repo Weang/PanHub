@@ -185,11 +185,18 @@
 
         <div class="ph-row wrap" style="margin-top: 16px; gap: 8px">
           <el-button @click="rescan(true)">重新检测该剧</el-button>
-          <el-button :loading="supplementing" @click="supplement(activeItem.id)">自动补集</el-button>
+          <el-button @click="supplementDialog = true">补缺失集</el-button>
           <el-button type="primary" @click="openMediaDetail(activeItem.id)">打开剧集详情</el-button>
         </div>
       </template>
     </el-drawer>
+
+    <SupplementDialog
+      v-model="supplementDialog"
+      :media-item-id="activeItem?.id"
+      :title="activeItem?.title"
+      @submitted="onSupplementSubmitted"
+    />
   </div>
 </template>
 
@@ -207,6 +214,7 @@ import {
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import MediaPoster from '../components/MediaPoster.vue';
+import SupplementDialog from '../components/SupplementDialog.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { episodeCode, fromNow } from '../utils/format.js';
@@ -256,7 +264,7 @@ const drawerVisible = ref(false);
 const activeItem = ref(null);
 const detail = ref(null);
 const detailLoading = ref(false);
-const supplementing = ref(false);
+const supplementDialog = ref(false);
 
 function switchTab(next) {
   tab.value = next;
@@ -483,16 +491,8 @@ async function rescan(force) {
   }
 }
 
-async function supplement(mediaItemId) {
-  supplementing.value = true;
-  try {
-    const result = await api.follow.supplement({ mediaItemId });
-    ElMessage.success(result.deduplicated ? '已有补集任务在执行' : '补集任务已入队，可在任务中心查看进度');
-  } catch (error) {
-    ElMessage.error(error.message);
-  } finally {
-    supplementing.value = false;
-  }
+function onSupplementSubmitted(result) {
+  ElMessage.success(result.deduplicated ? '已有补集任务在执行' : '补集任务已入队，可在任务中心查看进度');
 }
 
 async function openDetail(item) {
@@ -534,7 +534,7 @@ function scheduleRefresh(delay = 1200) {
 
 // 可能影响缺失/合集数据的任务类型；其他任务（如纯转存、搜索）的进度更新不触发刷新
 const RELATIVE_TASK_TYPES = new Set([
-  'missing.scan', 'metadata.scan', 'library.sync', 'ingest.run', 'organize.run', 'follow.supplement', 'download.run',
+  'missing.scan', 'metadata.scan', 'library.sync', 'ingest.run', 'organize.run', 'follow.supplement', 'follow.supplement.oneshot', 'download.run',
 ]);
 const ACTIVE_TASK_STATUS = new Set(['pending', 'running', 'syncing', 'organizing']);
 

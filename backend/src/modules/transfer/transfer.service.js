@@ -12,6 +12,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { taskQueue } from '../task/task.queue.js';
 import { Errors } from '../../utils/errors.js';
 import { TEMP_STAGING_PATH } from '../../utils/tempDir.js';
+import { listDirAll, listShareAll } from '../../utils/cloudListing.js';
 import { logger } from '../../utils/logger.js';
 
 const DEFAULT_TARGET_PATH = '/PanHub';
@@ -227,10 +228,10 @@ async function collectFilesForTopItems(adapter, rootItems, { basePath = '', ctx 
  * 收集目标目录下指定顶层名称对应的全部文件（递归）。
  * 只处理本次新转存的顶层条目，避免全盘扫描。
  */
-async function collectFilesForNames(adapter, rootFid, names, { basePath = '', ctx } = {}) {
+async function collectFilesForNames(adapter, rootFid, names, { basePath = '', ctx, excludeFids = null } = {}) {
   const prefix = String(basePath || '').replace(/\/+$/, '');
   const wanted = new Set(names.map((name) => String(name)));
-  const rootListing = await adapter.listDir({ pdirFid: rootFid, pageSize: 200 });
+  const rootListing = await listDirAll(adapter, rootFid);
   const matched = rootListing.items.filter((item) => wanted.has(item.name));
 
   const files = [];
@@ -247,10 +248,12 @@ async function collectFilesForNames(adapter, rootFid, names, { basePath = '', ct
     }
   }
 
-  // 未在根目录直接匹配到（例如分享内容被转存为新的子目录）时，补充一次根目录差集
+  // 未在根目录直接匹配到（例如分享内容被转存为新的子目录）时，补充一次根目录差集；
+  // 必须排除转存前已存在的 fid，避免把共享暂存目录里其它任务的文件捞进来
   if (!matched.length) {
     for (const item of rootListing.items) {
       if (item.isDir) continue;
+      if (excludeFids && excludeFids.has(item.fid)) continue;
       files.push({ ...item, path: `${prefix}/${item.name}` });
     }
   }
@@ -269,7 +272,7 @@ async function locateShareTarget(adapter, { shareId, stoken, sharePath }) {
   let currentFid = '0';
   let target = null;
   for (const name of segments) {
-    const listing = await adapter.listShare({ shareId, stoken, pdirFid: currentFid, pageSize: 200 });
+    const listing = await listShareAll(adapter, { shareId, stoken, pdirFid: currentFid });
     const found = listing.items.find((item) => item.name === name);
     if (!found) {
       throw Errors.notFound(`分享内未找到路径：/${segments.join('/')}`);
@@ -361,7 +364,7 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
       }
 
       // 记录转存前已有的条目（fid + 名字），用于事后识别本次新落地的条目并对同名者改名保留
-      const beforeListing = await adapter.listDir({ pdirFid: target.fid, pageSize: 200 });
+      const beforeListing = await listDirAll(adapter, target.fid);
       const existingFids = new Set(beforeListing.items.map((item) => item.fid));
       const usedNames = new Set(beforeListing.items.map((item) => item.name));
       const topFiles = shareItems;
@@ -401,7 +404,7 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
       ctx.update({ progress: Math.round(baseProgress + span * 0.7), step: `[${index + 1}/${transferIds.length}] 读取转存结果` });
 
       // 用 fid 差集找出本次真正新落地的顶层条目（同名条目不会被混淆）
-      const afterListing = await adapter.listDir({ pdirFid: target.fid, pageSize: 200 });
+      const afterListing = await listDirAll(adapter, target.fid);
       const landed = afterListing.items.filter((item) => !existingFids.has(item.fid));
       const finalItems = [];
       let renamedCount = 0;
@@ -427,6 +430,7 @@ export async function runTransferTask(ctx, { transferIds = [], segments = [], ta
         : await collectFilesForNames(adapter, target.fid, topFiles.map((item) => item.name), {
             basePath: stagingPath,
             ctx,
+            excludeFids: existingFids,
           });
 
       const fileRows = collected.map((file) => {

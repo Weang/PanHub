@@ -6,6 +6,7 @@ import * as collectionService from '../collection/collection.service.js';
 import { Errors } from '../../utils/errors.js';
 import { normalizeTitle } from '../../adapters/normalize.js';
 import { hasTransferCloudAccount } from '../cloud/cloud.service.js';
+import { upcomingEpisodeExistsSql, todayParam } from '../../utils/seriesStatus.js';
 
 const today = () => {
   const now = new Date();
@@ -286,16 +287,18 @@ async function autoFollowOngoingSeries(ctx, db) {
     return;
   }
 
-  const placeholders = serverIds.map(() => '?').join(',');
-  // 连载中：in_production=1 或 tmdb_status 为 Returning Series/In Production
+  const placeholders = serverIds.map((_, index) => `@s${index}`).join(',');
+  const params = { ...todayParam() };
+  serverIds.forEach((id, index) => { params[`s${index}`] = id; });
+  // 连载中：存在 aired=0 且 air_date >= 今天的集（不依赖 TMDB 手工维护的状态）
   const ongoing = db.prepare(
     `SELECT DISTINCT mi.id, mi.title FROM media_item mi
      JOIN media_item_source mis ON mis.media_item_id = mi.id AND mis.item_type = 'series'
      JOIN media_library ml ON ml.server_id = mis.server_id
      WHERE mi.type = 'series' AND ml.server_id IN (${placeholders})
-       AND (mi.in_production = 1 OR LOWER(COALESCE(mi.tmdb_status,'')) IN ('returning series','in production'))
+       AND ${upcomingEpisodeExistsSql('mi')}
        AND NOT EXISTS (SELECT 1 FROM follow_rule fr WHERE fr.media_item_id = mi.id)`,
-  ).all(...serverIds);
+  ).all(params);
 
   if (!ongoing.length) {
     for (const id of serverIds) libraryRepo.updateServer(id, { autoFollowOngoing: false });

@@ -107,7 +107,6 @@ export function listResources({
   season = null,
   episodes = null,
   minSize = null,
-  maxSize = null,
   keyword = null,
   favorited = null,
   sort = 'relevance',
@@ -148,10 +147,6 @@ export function listResources({
   if (minSize !== null && minSize !== undefined && minSize !== '') {
     where.push('size_bytes IS NOT NULL AND size_bytes >= @minSize');
     params.minSize = Number(minSize);
-  }
-  if (maxSize !== null && maxSize !== undefined && maxSize !== '') {
-    where.push('size_bytes IS NOT NULL AND size_bytes <= @maxSize');
-    params.maxSize = Number(maxSize);
   }
   if (favorited === true) {
     where.push('favorited = 1');

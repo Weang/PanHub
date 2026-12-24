@@ -3,6 +3,7 @@ import * as libraryService from '../library/library.service.js';
 import * as cloudRepo from '../cloud/cloud.repository.js';
 import { getDb } from '../../database/client.js';
 import { getTmdbSettings } from '../settings/settings.service.js';
+import { upcomingEpisodeCountSql, todayParam } from '../../utils/seriesStatus.js';
 
 /**
  * 首页统计。
@@ -69,13 +70,14 @@ export function getDashboard() {
                   mi.id AS media_item_id, mi.title, mi.year, mi.poster_url, mi.tmdb_id,
                   mi.aired_episode_count, mi.available_aired_episode_count,
                   mi.missing_episode_count, mi.completeness, mi.tmdb_status,
-                  mi.in_production, mi.next_episode_air_date
+                  mi.in_production, mi.next_episode_air_date,
+                  ${upcomingEpisodeCountSql('mi')} AS upcoming_episode_count
            FROM follow_rule r
            JOIN media_item mi ON mi.id = r.media_item_id
            ORDER BY r.enabled DESC, mi.missing_episode_count DESC, r.id DESC
            LIMIT 12`,
         )
-        .all(),
+        .all(todayParam()),
       ruleCount: db.prepare('SELECT COUNT(*) AS count FROM follow_rule').get().count,
       enabledRuleCount: db.prepare('SELECT COUNT(*) AS count FROM follow_rule WHERE enabled = 1').get().count,
       note: null,

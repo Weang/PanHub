@@ -2,6 +2,10 @@
   <div>
     <PageHeader title="系统概览" description="所有数据来自已同步的媒体库，没有同步就没有数据。">
       <template #actions>
+        <el-button type="danger" plain :loading="resetBusy" @click="confirmReset">
+          <el-icon><Delete /></el-icon>
+          <span>临时清空数据</span>
+        </el-button>
         <el-button type="primary" @click="openLibraries">
           <el-icon><Monitor /></el-icon>
           <span>管理媒体服务器</span>
@@ -212,9 +216,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   Cloudy,
+  Delete,
   Film,
   FolderOpened,
   Monitor,
@@ -333,9 +338,8 @@ function completenessOf(item) {
 }
 
 function isOngoingItem(item) {
-  const status = String(item.tmdb_status || '').toLowerCase();
-  if (['returning series', 'in production', 'planned', 'upcoming'].includes(status)) return true;
-  if (item.in_production) return true;
+  const count = item.upcoming_episode_count;
+  if (count !== undefined && count !== null) return Number(count) > 0;
   return Boolean(item.next_episode_air_date);
 }
 
@@ -361,6 +365,37 @@ async function load(silent = false) {
 
 function openLibraries() {
   router.push('/libraries');
+}
+
+const resetBusy = ref(false);
+async function confirmReset() {
+  try {
+    await ElMessageBox.confirm(
+      '此操作不可恢复：将清空所有业务数据与其余配置（媒体服务器、媒体条目、分集、资源、转存、任务、追更规则、预定、合集、TMDB 缓存等），其余配置恢复默认值。\n\n仅保留：TMDB API Key、PanSou 配置、网盘配置、下载设置、Webhook 通知。\n\n请输入「清空」以确认：',
+      '临时清空数据（危险操作）',
+      {
+        type: 'warning',
+        confirmButtonText: '确认清空',
+        cancelButtonText: '取消',
+        showInput: true,
+        inputPlaceholder: '请输入：清空',
+        inputValidator: (value) => (String(value || '').trim() === '清空' ? true : '请输入「清空」以确认'),
+      },
+    );
+  } catch {
+    return;
+  }
+  resetBusy.value = true;
+  try {
+    const result = await api.resetData();
+    try { localStorage.removeItem('panhub-last-transfer-account'); } catch { /* 忽略缓存清理失败 */ }
+    ElMessage.success(`已清空 ${result.clearedTables} 张表的数据，保留 ${result.preservedKeys.length} 项配置`);
+    await load();
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    resetBusy.value = false;
+  }
 }
 
 let unsubscribe = null;

@@ -17,9 +17,8 @@ import { runLibrarySync } from '../library/sync.service.js';
 import * as libraryService from '../library/library.service.js';
 import * as libraryRepo from '../library/library.repository.js';
 import { taskQueue } from '../task/task.queue.js';
-import * as taskRepo from '../task/task.repository.js';
 import { getSetting } from '../settings/settings.service.js';
-import { readQualityPreference, qualityPreferenceBonus, normalizePreference, exceedsMaxSize } from '../../utils/qualityPreference.js';
+import { readQualityPreference, normalizePreference, preferenceRejectReason, qualityPreferenceBonus } from '../../utils/qualityPreference.js';
 import { buildAirDateIndex, matchEpisodeByAirDate } from '../../utils/airDate.js';
 import { logger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
@@ -458,7 +457,7 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
       if (String(item.cloudType || '').toLowerCase() !== 'quark') continue;
       if (!item.id) continue; // 预览以外的场景必须来自资源库，便于去重与转存
       if (item.shareUnavailable) continue; // 分享已失效/列不出文件，不能转存
-      if (exceedsMaxSize(item, prefs)) continue; // 超过搜寻偏好的最大体积限制，不采用
+      if (preferenceRejectReason(item, prefs)) continue; // 未勾选杜比视界时排除杜比视界资源
       // 年份硬过滤：挡掉翻拍/同名不同剧（资源标了年份且与目标差过大）
       if (!yearCompatible(item.year ?? item.parsed?.year, mediaItem.year, mediaItem.type)) continue;
       if (repo.resourceAlreadyUsed(mediaItem.id, item.id)) continue;
@@ -517,9 +516,9 @@ export function selectCandidates({ items = [], groups = [], rule = {}, mediaItem
       if (!covered.length) continue;
 
       const ratio = covered.length / group.numbers.length;
-      let score = ratio * 0.5 + Number(item.matchScore || 0) * 0.25 + resRank(item.resolution) * 0.03;
+      let score = ratio * 0.5 + Number(item.matchScore || 0) * 0.25 + resRank(item.resolution) * 0.03
+        + qualityPreferenceBonus(item, prefs);
       if (item.isSeasonPack) score += 0.03;
-      score += qualityPreferenceBonus(item, prefs);
       if (score > 1) score = 1;
       candidates.push({
         item,
@@ -605,7 +604,7 @@ export async function previewSupplement(mediaItemId) {
   const previewItems = result.items.map((item) => ({ ...item, id: item.id || `preview:${item.shareUrl}` }));
   const selections = selectCandidates({ items: previewItems, groups, rule: {}, mediaItem, episodeIndex });
   return {
-    mediaItem: { id: mediaItem.id, title: mediaItem.title, year: mediaItem.year, posterUrl: mediaItem.posterUrl },
+    mediaItem: { id: mediaItem.id, title: mediaItem.title, year: mediaItem.year, posterUrl: mediaItem.poster_url },
     keyword,
     missing: groups.reduce((sum, group) => sum + group.numbers.length, 0),
     groups: selections.map((selection) => ({
@@ -624,17 +623,6 @@ export async function previewSupplement(mediaItemId) {
 }
 
 /* ------------------------------- 任务执行 ------------------------------- */
-
-function serverIdsForMedia(mediaItemId) {
-  return getDb()
-    .prepare(
-      `SELECT DISTINCT server_id FROM media_item_source
-       WHERE media_item_id = ? AND item_type IN ('movie', 'series')`,
-    )
-    .all(Number(mediaItemId))
-    .map((row) => Number(row.server_id))
-    .filter(Boolean);
-}
 
 /**
  * 该影视作品所在的媒体库（按 server 分组），用于把扫描/同步限定到「转存的剧集所在的库」，
@@ -684,224 +672,13 @@ function markRule(ruleId, patch) {
   repo.touchRule(ruleId, patch);
 }
 
-function finishSkipped({ runId, ruleId, reason, message }) {
+function finishSkipped({ runId, ruleId, reason, message, ...rest }) {
   if (runId) repo.updateRun(runId, { status: 'skipped', message: message || reason, finishedAt: now() });
-  markRule(ruleId, { lastStatus: 'skipped', lastError: null, lastRunAt: now() });
-  return { skipped: true, reason, message: message || reason, runId: runId || null };
+  markRule(ruleId, { lastStatus: 'skipped', lastError: null, lastRunAt: now(), lastCheckedAt: now() });
+  return { skipped: true, reason, message: message || reason, runId: runId || null, ...rest };
 }
 
-/** 补集主流程：搜索 → 选优 → 建转存 → 排队确认。由 follow.run / supplement.run 共用。 */
-export async function executeSupplement(ctx, { mediaItemId, rule = null, kind = 'follow', overrides = {} } = {}) {
-  const round = Math.max(1, Number(overrides.round) || 1);
-  const excludeResourceIds = Array.isArray(overrides.excludeResourceIds) ? overrides.excludeResourceIds.map(Number) : [];
-  const excludeShareIds = Array.isArray(overrides.excludeShareIds) ? overrides.excludeShareIds.map(String) : [];
-  const id = Number(mediaItemId);
-  if (!id) throw Errors.badRequest('任务参数缺少 mediaItemId');
-
-  const mediaItem = mediaRepo.getMediaItem(id);
-  if (!mediaItem) throw Errors.notFound('影视条目不存在');
-  if (mediaItem.type !== 'series') throw Errors.badRequest('电影不支持自动补集');
-  if (mediaItem.metadata_state === 'unmatched') {
-    throw Errors.badRequest('该剧尚未匹配 TMDB 元数据，无法计算缺失集；请先执行缺失检测');
-  }
-
-  if (kind === 'follow' && repo.hasActiveRun(id)) {
-    return { skipped: true, reason: 'active_run', message: '该剧已有未完成的补集运行，跳过本轮以避免重复转存' };
-  }
-
-  // 默认只处理真正的缺失集；手动强制运行（force）时可包含「已转存待媒体库刷新」的集，便于重新补齐/追更
-  const includePending = Boolean(overrides.includePending);
-  const groups = getMissingGroups(id, { includePending });
-  const episodeIndex = getMissingDateIndex(id, { includePending });
-  const beforeMissing = groups.reduce((sum, group) => sum + group.numbers.length, 0);
-  ctx.update({ status: 'searching', progress: 5, step: `读取缺失集（${beforeMissing} 集）` });
-
-  if (!groups.length) {
-    return finishSkipped({ ruleId: rule?.id, reason: 'no_missing', message: '没有已播出且缺文件的剧集' });
-  }
-
-  const keyword = effectiveKeyword(rule, mediaItem);
-  if (!keyword) throw Errors.validation('请在追更规则中填写搜索关键词');
-
-  const primary = groups[0];
-  ctx.update({ progress: 12, step: `搜索资源：${keyword}` });
-  const search = await searchResources({
-    keyword,
-    target: {
-      keyword,
-      year: mediaItem.year,
-      seasonNumber: primary.seasonNumber,
-      missingEpisodes: primary.numbers,
-    },
-    save: true,
-  });
-  logSearchResult(ctx, search, '追更资源搜索');
-  ctx.throwIfCancelled();
-
-  // 重试轮：排除前几轮已用过的资源（按 resource.id 与 shareId 双重排除），确保换资源
-  if (excludeResourceIds.length || excludeShareIds.length) {
-    const before = search.items.length;
-    search.items = search.items.filter(
-      (item) => !excludeResourceIds.includes(Number(item.id)) && !excludeShareIds.includes(String(item.shareId || '')),
-    );
-    ctx.log('info', `第 ${round} 轮：已排除前几轮用过的 ${before - search.items.length} 个资源`, {
-      excludeResourceIds, excludeShareIds,
-    });
-    if (!search.items.length) {
-      const message = `第 ${round} 轮没有未用过的候选资源`;
-      ctx.log('warn', `${message}${resourceSearchHint(keyword)}`);
-      return finishSkipped({ ruleId: rule?.id, reason: 'no_new_resource', message });
-    }
-  }
-
-  // 标题看不出集号时，先读分享内文件名（显式集号或播出日期）再判断覆盖
-  await attachShareDateInfo(search.items, { mediaItem, episodeIndex, groups });
-  ctx.throwIfCancelled();
-  const selections = selectCandidates({ items: search.items, groups, rule: rule || {}, mediaItem, episodeIndex });
-  if (!selections.length) {
-    const message = '没有符合规则且能确认覆盖缺失集的夸克资源';
-    const run = repo.createRun({
-      ruleId: rule?.id,
-      mediaItemId: id,
-      kind,
-      status: 'skipped',
-      keyword,
-      beforeMissing,
-      message,
-    });
-    ctx.log('warn', `${message}${resourceSearchHint(keyword)}`);
-    return finishSkipped({
-      runId: run.id,
-      ruleId: rule?.id,
-      reason: 'no_candidate',
-      message,
-    });
-  }
-
-  const maxTransfers = Math.min(Math.max(Number(getSetting('follow.maxTransfersPerRun')) || 3, 1), 20);
-  const chosen = selections.slice(0, maxTransfers);
-  const selectedResources = chosen.map(summarizeSelection);
-
-  const run = repo.createRun({
-    ruleId: rule?.id,
-    mediaItemId: id,
-    kind,
-    status: 'running',
-    keyword,
-    targetPath: rule?.targetPath || overrides.targetPath || null,
-    selectedResources,
-    beforeMissing,
-  });
-
-  ctx.update({ progress: 30, step: `已选出 ${chosen.length} 个候选资源` });
-
-  const autoTransfer = rule ? rule.autoTransfer !== false : overrides.autoTransfer !== false;
-  if (!autoTransfer) {
-    return finishSkipped({
-      runId: run.id,
-      ruleId: rule?.id,
-      reason: 'auto_transfer_disabled',
-      message: '规则未启用自动转存，仅记录候选资源',
-    });
-  }
-
-  // 补齐目标位置优先级：规则/调用方显式指定 > 媒体库已有文件路径反查到的网盘账号 > 账号级目录 >
-  // 上次成功转存的目录 > 全局配置。账号级路径是用户在网盘管理里显式设置的，优先于历史目录。
-  const explicitTargetPath = rule?.targetPath || overrides.targetPath || null;
-  const mediaPathMatch = explicitTargetPath ? null : await findLibraryPathAccount(id, mediaItem, ctx, '补齐');
-  const location = explicitTargetPath || mediaPathMatch ? null : transferRepo.findLastTransferLocation(id);
-  const inheritedAccountId = mediaPathMatch?.account.id
-    || (!explicitTargetPath ? location?.cloudAccountId || null : null);
-  const accountPath = explicitTargetPath
-    ? null
-    : mediaPathMatch?.configuredPath || accountMediaPath(mediaItem?.type, inheritedAccountId);
-  const targetPath =
-    explicitTargetPath || accountPath || location?.targetPath || getSetting('quark.targetPath') || null;
-  ctx.log('info', '补齐转存目标位置', {
-    targetPath,
-    accountPath: accountPath || null,
-    inheritedAccountId: inheritedAccountId || null,
-    fromMediaPath: Boolean(mediaPathMatch),
-    fromHistory: Boolean(!accountPath && location?.targetPath),
-  });
-  const transferResult = createTransfers({
-    items: chosen.map((selection) => ({
-      resourceId: selection.best.item.id,
-      ...(inheritedAccountId ? { cloudAccountId: inheritedAccountId } : {}),
-    })),
-    targetPath,
-    mediaItemId: id,
-  });
-  repo.updateRun(run.id, {
-    targetPath: transferResult.transfers[0]?.targetPath || targetPath || null,
-    transferIds: transferResult.transfers.map((item) => item.id),
-    transferTaskId: transferResult.task?.id || null,
-  });
-
-  if (!transferResult.transfers.length) {
-    const message = transferResult.duplicates.length
-      ? '候选资源此前已转存过，跳过以避免重复'
-      : '转存任务未创建（资源无效或仅支持其他网盘）';
-    return finishSkipped({ runId: run.id, ruleId: rule?.id, reason: 'no_transfer', message });
-  }
-
-  const { task: confirmTask } = taskQueue.enqueue({
-    type: 'follow.confirm',
-    payload: {
-      runId: run.id,
-      mediaItemId: id,
-      stage: 'transfers',
-      attempt: 0,
-      maxAttempts: 40,
-      serverIds: serverIdsForMedia(id),
-      // 只同步转存剧集所在的媒体库，避免把电影库等无关库一起刮削
-      libraryTargets: librariesForMedia(id),
-      round,
-      maxRounds: MAX_SUPPLEMENT_ROUNDS,
-      excludeResourceIds,
-      excludeShareIds,
-      usedResourceIds: chosen.map((selection) => Number(selection.best.item.id)),
-      usedShareIds: chosen.map((selection) => String(selection.best.item.shareId || '')).filter(Boolean),
-      ruleId: rule?.id || null,
-      keyword,
-      kind,
-    },
-    priority: 6,
-    dedupeKey: `follow.confirm:${run.id}`,
-    maxAttempts: 1,
-  });
-
-  markRule(rule?.id, {
-    lastStatus: 'running',
-    lastError: null,
-    lastRunAt: now(),
-    lastMatchedEpisode: episodeTag(chosen[0]),
-  });
-
-  ctx.log('info', '自动补集已创建转存并排队确认入库', {
-    runId: run.id,
-    keyword,
-    beforeMissing,
-    transfers: transferResult.transfers.length,
-    confirmTaskId: confirmTask.id,
-  });
-
-  return {
-    runId: run.id,
-    mediaItemId: id,
-    kind,
-    keyword,
-    beforeMissing,
-    selectedResources,
-    transfers: transferResult.transfers,
-    duplicates: transferResult.duplicates,
-    rejected: transferResult.rejected,
-    transferTaskId: transferResult.task?.id || null,
-    confirmTaskId: confirmTask.id,
-  };
-}
-
-/** follow.run：定时或手动触发某条规则的补集。 */
+/** follow.run：定时或手动触发某条规则的补集，与「补缺失集」共用同一条执行链路。 */
 export async function runFollowRule(ctx) {
   const payload = ctx.task.payload || {};
   const rule = payload.ruleId
@@ -909,38 +686,34 @@ export async function runFollowRule(ctx) {
     : repo.getRuleByMediaItem(payload.mediaItemId);
   if (!rule) throw Errors.notFound('追更规则不存在');
   if (!payload.force && !rule.enabled) return { skipped: true, reason: 'rule_disabled' };
-  // 本地剧集：走同步 oneshot 链路，转存后下载到剧集所在本地文件夹。
-  const localSeries = mediaRepo.getMediaItem(rule.mediaItemId);
-  if (localSeries?.local_download && localSeries?.local_dir && localSeries.type === 'series') {
-    return runSupplementOneshot(ctx, { mediaItemId: rule.mediaItemId, targets: payload.targets || null });
-  }
-  return executeSupplement(ctx, {
+  return runUnifiedSupplement(ctx, {
     mediaItemId: rule.mediaItemId,
     rule,
     kind: 'follow',
-    overrides: { force: Boolean(payload.force), includePending: Boolean(payload.force) },
+    overrides: payload,
   });
 }
 
-/** supplement.run：从缺失页手动发起的一次性补集，不依赖规则。 */
+/** follow.supplement：从缺失页手动发起的一次性补集，与追更检查共用同一条执行链路。 */
 export async function runSupplement(ctx) {
   const payload = ctx.task.payload || {};
   if (!payload.mediaItemId) throw Errors.badRequest('任务参数缺少 mediaItemId');
-  // 本地剧集（下载到本地的）：改走同步 oneshot 链路，在暂存目录整理后下载到剧集本地文件夹。
-  const localSeries = mediaRepo.getMediaItem(Number(payload.mediaItemId));
-  if (localSeries?.local_download && localSeries?.local_dir && localSeries.type === 'series') {
-    return runSupplementOneshot(ctx, payload);
-  }
-  return executeSupplement(ctx, {
+  return runUnifiedSupplement(ctx, {
     mediaItemId: payload.mediaItemId,
-    rule: repo.getRuleByMediaItem(payload.mediaItemId),
+    rule: payload.ruleId ? repo.getRule(payload.ruleId) : repo.getRuleByMediaItem(payload.mediaItemId),
     kind: 'supplement',
-    overrides: {
-      targetPath: payload.targetPath || null,
-      round: payload.round || 1,
-      excludeResourceIds: payload.excludeResourceIds || [],
-      excludeShareIds: payload.excludeShareIds || [],
-    },
+    overrides: payload,
+  });
+}
+
+/** follow.supplement.oneshot：追更检查与「补缺失集」共用的统一入口。 */
+export async function runSupplementOneshot(ctx) {
+  const payload = ctx.task.payload || {};
+  return runUnifiedSupplement(ctx, {
+    mediaItemId: payload.mediaItemId,
+    rule: payload.ruleId ? repo.getRule(payload.ruleId) : repo.getRuleByMediaItem(payload.mediaItemId),
+    kind: payload.kind || (payload.ruleId ? 'follow' : 'oneshot'),
+    overrides: payload,
   });
 }
 
@@ -991,13 +764,13 @@ export function selectSupplementPendingEpisodeIds({ groups = [], episodes = [], 
 }
 
 /**
- * supplement.oneshot：影视详情「补缺失集」专用。
- * 一次补缺 = 一条任务：在同一任务内同步完成 搜索 → 选优 → 转存+整理 → 标记待更新 → 媒体库同步 → 重算，
+ * 统一补集执行链路：追更检查（follow.run）、手动补集（follow.supplement）、
+ * 详情页「补缺失集」（follow.supplement.oneshot）全部走这里。
+ * 一条任务内同步完成 搜索 → 选优 → 转存+整理 → 标记待更新 → 媒体库同步 → 重算，
  * 不再入队 transfer.run / follow.confirm / library.scan 等子任务，任务中心只看到这一条。
  */
-export async function runSupplementOneshot(ctx) {
-  const payload = ctx.task.payload || {};
-  const id = Number(payload.mediaItemId);
+export async function runUnifiedSupplement(ctx, { mediaItemId, rule = null, kind = 'oneshot', overrides = {} } = {}) {
+  const id = Number(mediaItemId);
   if (!id) throw Errors.badRequest('任务参数缺少 mediaItemId');
   const mediaItem = mediaRepo.getMediaItem(id);
   if (!mediaItem) throw Errors.notFound('影视条目不存在');
@@ -1005,18 +778,34 @@ export async function runSupplementOneshot(ctx) {
   if (mediaItem.metadata_state === 'unmatched') {
     throw Errors.badRequest('该剧尚未匹配 TMDB 元数据，无法计算缺失集');
   }
+  if (rule === null) rule = overrides.ruleId ? repo.getRule(overrides.ruleId) : repo.getRuleByMediaItem(id);
+  if (kind === 'follow' && repo.hasActiveRun(id)) {
+    return { skipped: true, reason: 'active_run', message: '该剧已有未完成的补集运行，跳过本轮以避免重复转存' };
+  }
 
-  // 手动补缺失集：允许把「已转存待媒体库刷新」的集也纳入可选范围，支持重新补齐
-  const allGroups = getMissingGroups(id, { includePending: true });
-  const groups = filterGroupsByTargets(allGroups, payload.targets);
+  // 手动补缺默认把「已转存待媒体库刷新」的集也纳入可选范围，支持重新补齐；
+  // 定时追更默认只处理真正的缺失集，force 手动检查时才允许包含待刷新的集。
+  const includePending = overrides.includePending !== undefined
+    ? Boolean(overrides.includePending)
+    : (kind !== 'follow' || Boolean(overrides.force));
+  const allGroups = getMissingGroups(id, { includePending });
+  const groups = filterGroupsByTargets(allGroups, overrides.targets);
   const beforeMissing = groups.reduce((sum, group) => sum + group.numbers.length, 0);
   ctx.update({ status: 'searching', progress: 4, step: `读取缺失集（${beforeMissing} 集）` });
   if (!groups.length) {
-    return { skipped: true, reason: 'no_missing', message: payload.targets?.length
-      ? '所选的季/集当前没有缺失，或已提交补缺' : '没有已播出且缺文件的剧集' };
+    return finishSkipped({
+      ruleId: rule?.id,
+      reason: 'no_missing',
+      message: overrides.targets?.length
+        ? '所选的季/集当前没有缺失，或已提交补缺'
+        : '没有已播出且缺文件的剧集',
+    });
+  }
+  if (kind === 'follow' && rule && rule.autoTransfer === false) {
+    return finishSkipped({ ruleId: rule.id, reason: 'auto_transfer_disabled', message: '规则未启用自动转存，仅记录候选资源' });
   }
 
-  const keyword = effectiveKeyword(repo.getRuleByMediaItem(id), mediaItem);
+  const keyword = effectiveKeyword(rule, mediaItem);
   if (!keyword) throw Errors.validation('请在追更规则中填写搜索关键词');
 
   // 搜索数量放大：普通搜索上限 ×2（仍受 500 保护），同时多取候选资源
@@ -1034,20 +823,54 @@ export async function runSupplementOneshot(ctx) {
     save: true,
     maxSave: searchMax,
   });
-  logSearchResult(ctx, search, '补缺资源搜索');
+  logSearchResult(ctx, search, kind === 'follow' ? '追更资源搜索' : '补缺资源搜索');
   ctx.throwIfCancelled();
 
-  const episodeIndex = getMissingDateIndex(id, { includePending: true });
+  // 重试轮：排除前几轮已用过的资源（按 resource.id 与 shareId 双重排除），确保换资源
+  const excludeResourceIds = Array.isArray(overrides.excludeResourceIds) ? overrides.excludeResourceIds.map(Number) : [];
+  const excludeShareIds = Array.isArray(overrides.excludeShareIds) ? overrides.excludeShareIds.map(String) : [];
+  const round = Math.max(1, Number(overrides.round) || 1);
+  if (excludeResourceIds.length || excludeShareIds.length) {
+    const before = search.items.length;
+    search.items = search.items.filter(
+      (item) => !excludeResourceIds.includes(Number(item.id)) && !excludeShareIds.includes(String(item.shareId || '')),
+    );
+    ctx.log('info', `第 ${round} 轮：已排除前几轮用过的 ${before - search.items.length} 个资源`, {
+      excludeResourceIds, excludeShareIds,
+    });
+    if (!search.items.length) {
+      const message = `第 ${round} 轮没有未用过的候选资源`;
+      ctx.log('warn', `${message}${resourceSearchHint(keyword)}`);
+      return finishSkipped({ ruleId: rule?.id, reason: 'no_new_resource', message });
+    }
+  }
+
+  const episodeIndex = getMissingDateIndex(id, { includePending });
   await attachShareDateInfo(search.items, { mediaItem, episodeIndex, groups });
   ctx.throwIfCancelled();
   const selections = selectCandidates({
-    items: search.items, groups, rule: {}, mediaItem, episodeIndex,
-    qualityPrefs: normalizePreference(payload.preference),
+    items: search.items, groups, rule: rule || {}, mediaItem, episodeIndex,
+    qualityPrefs: normalizePreference(overrides.preference),
   });
   if (!selections.length) {
     const message = '没有能确认覆盖缺失集的夸克资源';
+    const run = repo.createRun({
+      ruleId: rule?.id,
+      mediaItemId: id,
+      kind,
+      status: 'skipped',
+      keyword,
+      beforeMissing,
+      message,
+    });
     ctx.log('warn', `${message}${resourceSearchHint(keyword)}`);
-    return { skipped: true, reason: 'no_candidate', message, searched: search.items.length };
+    return finishSkipped({
+      runId: run.id,
+      ruleId: rule?.id,
+      reason: 'no_candidate',
+      message,
+      searched: search.items.length,
+    });
   }
 
   // 多匹配几个候选：最多 6 个资源，逐个转存直到覆盖足够。
@@ -1118,24 +941,27 @@ export async function runSupplementOneshot(ctx) {
     queues: chosen.map((entry) => ({ season: entry.seasonNumber, ids: entry.queue.map((c) => c.item.id) })),
   });
   const run = repo.createRun({
+    ruleId: rule?.id,
     mediaItemId: id,
-    kind: 'oneshot',
+    kind,
     status: 'running',
     keyword,
     selectedResources: chosen.map(summarizeSelection),
     beforeMissing,
   });
 
-  // 补缺目标目录优先级：在所有网盘真实列目录命中的季目录 > 配置推断的已有路径账号 >
-  // 账号级剧集目录 > 全局 quark.targetPath。命中时不走默认账号/剩余空间选择逻辑，
-  // 直接用季目录真实所在的网盘账号转存，并整理进这个已存在的季目录。
-  const mediaPathMatch = await findLibraryPathAccount(id, mediaItem, ctx, '补缺');
+  // 补缺目标目录优先级：规则/调用方显式指定 > 在所有网盘真实列目录命中的季目录 >
+  // 配置推断的已有路径账号 > 账号级剧集目录 > 全局 quark.targetPath。
+  // 命中已有季目录时不走默认账号/剩余空间选择逻辑，直接用季目录所在的网盘账号转存。
+  const explicitTargetPath = rule?.targetPath || overrides.targetPath || null;
+  const mediaPathMatch = explicitTargetPath ? null : await findLibraryPathAccount(id, mediaItem, ctx, '补缺');
   // 本地剧集（下载到本地的）：新集只转存到暂存目录，整理后下载到剧集所在本地文件夹，
   // 不写入网盘正式目录（那样会被媒体库重复识别，破坏本地剧集的单一来源）。
   const isLocalSeries = Boolean(mediaItem.local_download) && Boolean(mediaItem.local_dir);
   const targetPath = isLocalSeries
     ? TEMP_STAGING_PATH
-    : (mediaPathMatch?.configuredPath
+    : (explicitTargetPath
+      || mediaPathMatch?.configuredPath
       || accountMediaPath(mediaItem.type)
       || getSetting('quark.targetPath')
       || null);
@@ -1237,7 +1063,7 @@ export async function runSupplementOneshot(ctx) {
         if (!dp.plan?.length) continue;
         const { run: downloadRun } = startDownload({
           mediaItemId: id,
-          tmdbId: mediaItem.tmdbId,
+          tmdbId: mediaItem.tmdb_id,
           title: dp.title || mediaItem.title,
           type: 'series',
           localDir: mediaItem.local_dir,
@@ -1294,6 +1120,7 @@ export async function runSupplementOneshot(ctx) {
       : '转存或整理未成功';
     ctx.log('warn', `${message}${resourceSearchHint(keyword)}`);
     repo.updateRun(run.id, { status: 'failed', error: message, finishedAt: now() });
+    markRule(rule?.id, { lastStatus: 'failed', lastError: message, lastRunAt: now(), lastCheckedAt: now() });
     return { runId: run.id, confirmed: false, reason: 'transfer_failed', message };
   }
 
@@ -1305,6 +1132,10 @@ export async function runSupplementOneshot(ctx) {
       : '已添加到下载，可在下载中心查看';
     ctx.update({ progress: 100, step: '已添加到下载' });
     repo.updateRun(run.id, { status: 'completed', message, finishedAt: now() });
+    markRule(rule?.id, {
+      lastStatus: 'completed', lastError: null, lastRunAt: now(), lastCheckedAt: now(),
+      lastMatchedEpisode: chosen[0] ? episodeTag(chosen[0]) : null,
+    });
     ctx.log('info', message, {
       runId: run.id,
       downloadRunIds: localDownloadRunIds,
@@ -1313,7 +1144,7 @@ export async function runSupplementOneshot(ctx) {
     return {
       runId: run.id,
       mediaItemId: id,
-      kind: 'oneshot',
+      kind,
       confirmed: false,
       localDownload: true,
       beforeMissing,
@@ -1386,16 +1217,25 @@ export async function runSupplementOneshot(ctx) {
   const stat = mediaRepo.recomputeSeriesStats(getDb(), id);
   const pendingLeft = mediaRepo.listTransferPendingEpisodes(id).length;
   const message = `补缺完成：转存 ${succeeded} 个资源，${marked} 集待媒体库更新，当前仍缺 ${stat.missing} 集`;
+  const status = stat.missing < beforeMissing || pendingLeft > 0 ? 'completed' : 'skipped';
   repo.updateRun(run.id, {
-    status: stat.missing < beforeMissing || pendingLeft > 0 ? 'completed' : 'skipped',
+    status,
     afterMissing: stat.missing,
     message,
     finishedAt: now(),
+  });
+  markRule(rule?.id, {
+    lastStatus: status,
+    lastError: status === 'completed' ? null : message,
+    lastRunAt: now(),
+    lastCheckedAt: now(),
+    lastMatchedEpisode: chosen[0] ? episodeTag(chosen[0]) : null,
   });
   ctx.log('info', message, { runId: run.id, beforeMissing, afterMissing: stat.missing, pendingLeft });
   return {
     runId: run.id,
     mediaItemId: id,
+    kind,
     confirmed: stat.missing < beforeMissing,
     beforeMissing,
     afterMissing: stat.missing,
@@ -1430,9 +1270,12 @@ export async function runFollowCheck(ctx) {
       const rule = repo.getRuleByMediaItem(mediaItemId);
       const { deduplicated: dup } = taskQueue.enqueue({
         type: rule ? 'follow.run' : 'follow.supplement',
-        payload: rule
-          ? { mediaItemId, ruleId: rule.id, cause: 'manual', force: true }
-          : { mediaItemId },
+        payload: {
+          mediaItemId,
+          ...(rule ? { ruleId: rule.id, cause: 'manual', force: true } : {}),
+          ...(payload.targets ? { targets: payload.targets } : {}),
+          ...(payload.preference ? { preference: payload.preference } : {}),
+        },
         priority: 6,
         dedupeKey: rule ? `follow.run:rule:${rule.id}` : `follow.supplement:${mediaItemId}`,
         maxAttempts: 2,
@@ -1464,183 +1307,4 @@ export async function runFollowCheck(ctx) {
     repo.touchRule(rule.id, { lastCheckedAt: now() });
   }
   return { due: rules.length, enqueued, deduplicated };
-}
-
-function requeueConfirm(ctx, payload, patch, delayMs) {
-  const next = { ...payload, ...patch };
-  const { task, deduplicated } = taskQueue.enqueue({
-    type: 'follow.confirm',
-    payload: next,
-    priority: 6,
-    dedupeKey: `follow.confirm:${payload.runId}:${next.stage}:${next.attempt}`,
-    availableAt: new Date(Date.now() + delayMs).toISOString(),
-    maxAttempts: 1,
-  });
-  return { pending: true, stage: next.stage, nextTaskId: task.id, deduplicated };
-}
-
-/**
- * follow.confirm：分阶段确认。
- * 不在任务内部阻塞等待其它任务（避免并发为 1 时死锁），而是按阶段延迟重新入队。
- * 只有当转存成功、媒体库重新同步完成、且缺失集确实减少时，才标记 confirmed。
- */
-export async function runFollowConfirm(ctx) {
-  const payload = ctx.task.payload || {};
-  const runId = Number(payload.runId);
-  const run = repo.getRun(runId);
-  if (!run) throw Errors.badRequest('补集记录不存在');
-
-  const stage = payload.stage || 'transfers';
-  const attempt = Number(payload.attempt) || 0;
-  const maxAttempts = Number(payload.maxAttempts) || 40;
-
-  if (stage === 'transfers') {
-    ctx.update({ status: 'syncing', progress: 40, step: '等待转存完成' });
-    const transfers = (run.transferIds || []).map((id) => transferRepo.getTransfer(id)).filter(Boolean);
-    const finalStatuses = new Set(['completed', 'failed', 'cancelled']);
-    const pending = transfers.filter((item) => !finalStatuses.has(item.status));
-    if (pending.length && attempt < maxAttempts) {
-      return requeueConfirm(ctx, payload, { stage: 'transfers', attempt: attempt + 1 }, 15000);
-    }
-
-    const succeeded = transfers.filter((item) => item.status === 'completed');
-    if (!succeeded.length) {
-      const message = transfers.length
-        ? `转存未完成（${transfers.map((item) => `${item.id}:${item.status}`).join('，')}），未触发同步确认`
-        : '没有可确认的转存记录';
-      repo.updateRun(runId, { status: 'failed', error: message, finishedAt: now() });
-      markRule(run.ruleId, { lastStatus: 'failed', lastError: message, lastRunAt: now() });
-      return { confirmed: false, reason: 'transfer_failed', message };
-    }
-
-    repo.updateRun(runId, { status: 'confirming' });
-    const syncTaskIds = [];
-    // 追更转存后固定触发媒体库扫描与同步确认，不再受任何开关控制。
-    const libraryTargets = payload.libraryTargets || [];
-    const { task: scanTask } = taskQueue.enqueue({
-      type: 'library.scan',
-      payload: { mediaType: 'series', libraryTargets },
-      priority: 5,
-      dedupeKey: 'follow.scan:after-transfer',
-      maxAttempts: 1,
-    });
-    syncTaskIds.push(scanTask.id);
-    // 有 libraryTargets 时按 server 分组、限定到该剧所在库；否则回退按 server 全库同步
-    if (libraryTargets.length) {
-      for (const group of libraryTargets) {
-        const { task: syncTask } = taskQueue.enqueue({
-          type: 'library.sync',
-          payload: {
-            serverId: Number(group.serverId),
-            libraryExternalIds: (group.libraries || []).map((lib) => lib.externalId),
-          },
-          priority: 5,
-          dedupeKey: `follow.sync:${group.serverId}`,
-          maxAttempts: 2,
-        });
-        syncTaskIds.push(syncTask.id);
-      }
-    } else {
-      for (const serverId of payload.serverIds || []) {
-        const { task: syncTask } = taskQueue.enqueue({
-          type: 'library.sync',
-          payload: { serverId: Number(serverId) },
-          priority: 5,
-          dedupeKey: `follow.sync:${serverId}`,
-          maxAttempts: 2,
-        });
-        syncTaskIds.push(syncTask.id);
-      }
-    }
-    repo.updateRun(runId, { syncTaskIds });
-    ctx.log('info', '转存完成，已通知媒体库扫描与同步', {
-      runId,
-      succeeded: succeeded.length,
-      syncTasks: syncTaskIds.length,
-    });
-    return requeueConfirm(ctx, payload, { stage: 'sync', attempt: 0 }, syncTaskIds.length ? 60000 : 3000);
-  }
-
-  if (stage === 'sync') {
-    ctx.update({ status: 'syncing', progress: 70, step: '检查媒体库同步结果' });
-    const tasks = (run.syncTaskIds || []).map((id) => taskRepo.getTask(id)).filter(Boolean);
-    const active = tasks.filter((item) => item.isActive);
-    if (active.length && attempt < maxAttempts) {
-      return requeueConfirm(ctx, payload, { stage: 'sync', attempt: attempt + 1 }, 30000);
-    }
-
-    const stat = mediaRepo.recomputeSeriesStats(getDb(), run.mediaItemId);
-    const reduced = Number(run.beforeMissing) > stat.missing;
-    const round = Number(payload.round) || 1;
-    const maxRounds = Math.max(1, Number(payload.maxRounds) || MAX_SUPPLEMENT_ROUNDS);
-    const message = reduced
-      ? `已确认入库：缺失集由 ${run.beforeMissing} 集降至 ${stat.missing} 集`
-      : `未确认入库：同步后仍有 ${stat.missing} 集缺失（转存前 ${run.beforeMissing} 集）`;
-    const status = reduced ? 'completed' : 'skipped';
-
-    repo.updateRun(runId, {
-      status,
-      afterMissing: stat.missing,
-      message,
-      error: reduced ? null : message,
-      finishedAt: now(),
-    });
-    markRule(run.ruleId, {
-      lastStatus: status,
-      lastError: reduced ? null : message,
-      lastRunAt: now(),
-    });
-
-    ctx.log(reduced ? 'info' : 'warn', message, {
-      runId,
-      beforeMissing: run.beforeMissing,
-      afterMissing: stat.missing,
-      syncTasks: tasks.map((item) => ({ id: item.id, status: item.status })),
-      round,
-      maxRounds,
-    });
-
-    // 反查仍有缺失且未到上限：换一个未用过的资源再搜一轮（固定最多 3 轮）
-    let retryTaskId = null;
-    if (!reduced && round < maxRounds && run.mediaItemId) {
-      const excludeResourceIds = [...new Set([
-        ...(payload.excludeResourceIds || []), ...(payload.usedResourceIds || []),
-      ].map(Number))];
-      const excludeShareIds = [...new Set([
-        ...(payload.excludeShareIds || []), ...(payload.usedShareIds || []),
-      ].map(String))];
-      const { task } = taskQueue.enqueue({
-        type: 'follow.supplement',
-        payload: {
-          mediaItemId: run.mediaItemId,
-          targetPath: payload.targetPath || null,
-          round: round + 1,
-          maxRounds,
-          excludeResourceIds,
-          excludeShareIds,
-        },
-        priority: 6,
-        availableAt: new Date(Date.now() + 10000).toISOString(),
-        maxAttempts: 1,
-      });
-      retryTaskId = task.id;
-      ctx.log('warn', `第 ${round}/${maxRounds} 轮未减少缺失，已换资源排队第 ${round + 1} 轮补缺`, {
-        runId, nextTaskId: retryTaskId, excludeResourceIds,
-      });
-    }
-
-    return {
-      confirmed: reduced,
-      runId,
-      mediaItemId: run.mediaItemId,
-      beforeMissing: run.beforeMissing,
-      afterMissing: stat.missing,
-      message,
-      round,
-      maxRounds,
-      retryTaskId,
-    };
-  }
-
-  throw Errors.badRequest(`未知的确认阶段：${stage}`);
 }

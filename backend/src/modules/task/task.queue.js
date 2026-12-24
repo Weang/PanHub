@@ -10,9 +10,11 @@ function isTransient(error) {
   if (!error) return false;
   if (error.code === 'TASK_CANCELLED') return false;
   if (error instanceof UpstreamError) {
-    return error.kind === 'network' || error.kind === 'timeout' || error.status === 429 || error.status >= 500;
+    if (error.kind === 'network' || error.kind === 'timeout') return true;
+    // 网关伪装的 400 等链路瞬时故障由 request() 标记 retryable
+    return error.retryable === true || error.status === 429 || error.status >= 500;
   }
-  return false;
+  return error.retryable === true;
 }
 
 /**
@@ -183,14 +185,15 @@ export class TaskQueue {
       const current = repo.getTask(task.id) || task;
       ctx.log('error', `任务失败：${message}`, error?.details ? { details: error.details } : undefined);
 
-      if (isTransient(error) && current.attempts < current.max_attempts) {
+      if (isTransient(error) && current.attempts < current.maxAttempts) {
         const delayMs = 30000 * Math.max(1, current.attempts);
-        repo.updateTask(task.id, {
+        const retried = repo.updateTask(task.id, {
           status: 'pending',
           currentStep: '等待自动重试',
           error: `第 ${current.attempts} 次尝试失败：${message}；${Math.round(delayMs / 1000)} 秒后自动重试`,
           availableAt: new Date(Date.now() + delayMs).toISOString(),
         });
+        publish('task.updated', retried);
         ctx.log('warn', `可重试错误，已安排在 ${Math.round(delayMs / 1000)} 秒后自动重试`);
       } else {
         const finished = repo.finishTask(task.id, { status: 'failed', error: message });

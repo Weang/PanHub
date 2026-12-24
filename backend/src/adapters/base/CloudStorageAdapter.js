@@ -2,6 +2,8 @@
  * 网盘适配器基类：所有网盘操作统一走 CloudStorage 接口。
  * 业务层只依赖这些方法，不直接拼各网盘的 URL。
  */
+import { listDirAll } from '../../utils/cloudListing.js';
+
 export class CloudStorageAdapter {
   constructor({ logger, timeoutMs = 25000 } = {}) {
     this.logger = logger;
@@ -78,7 +80,7 @@ export async function ensureCloudPath(adapter, segments = [], { startFid = '0' }
   for (const raw of segments) {
     const name = String(raw || '').trim();
     if (!name) continue;
-    const listing = await adapter.listDir({ pdirFid: currentFid, pageSize: 200 });
+    const listing = await listDirAll(adapter, currentFid);
     const existing = listing.items.find((item) => item.isDir && item.name === name);
     if (existing) {
       currentFid = existing.fid;

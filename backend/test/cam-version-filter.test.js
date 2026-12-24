@@ -4,7 +4,7 @@ import { startHarness } from './harness.js';
 
 const h = await startHarness();
 // 必须在 harness 设置 PANHUB_DATA_DIR 之后再导入业务模块，避免测试写入真实数据目录
-const { isCamVersion, normalizePreference, qualityPreferenceBonus } = await import('../src/utils/qualityPreference.js');
+const { isCamVersion, normalizePreference, preferenceRejectReason } = await import('../src/utils/qualityPreference.js');
 const { createMockPansou } = await import('./mock-pansou.js');
 const opened = [];
 after(async () => {
@@ -28,11 +28,11 @@ test('TC / 枪版识别：常见偷拍标记命中，正常版本不误杀', () 
   assert.equal(isCamVersion(''), false);
 });
 
-test('normalizePreference 保留屏蔽开关，且不参与画质加分', () => {
+test('normalizePreference 保留屏蔽开关，且不参与画质过滤', () => {
   const prefs = normalizePreference({ blockCamVersion: true, resolution4k: true });
   assert.equal(prefs.blockCamVersion, true);
   assert.equal(prefs.resolution4k, true);
-  assert.equal(qualityPreferenceBonus({ title: '某片 TC 4K' }, prefs), 0.1, 'TC 不应获得额外加分');
+  assert.equal(preferenceRejectReason({ title: '某片 TC 4K' }, prefs), null, 'TC 由搜索层屏蔽，不参与画质过滤');
 });
 
 test('资源搜索：勾选屏蔽后真实过滤 TC / 枪版，关闭后恢复', async () => {

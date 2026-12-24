@@ -9,7 +9,7 @@ import * as cloudRepo from '../cloud/cloud.repository.js';
 import { getCloudProviderMeta } from '../../adapters/cloud/index.js';
 import { shareIdFromUrl } from '../resource/resource.parser.js';
 import { getSetting } from '../settings/settings.service.js';
-import { readQualityPreference, qualityPreferenceBonus, exceedsMaxSize } from '../../utils/qualityPreference.js';
+import { readQualityPreference, preferenceRejectReason, qualityPreferenceBonus } from '../../utils/qualityPreference.js';
 import { taskQueue } from '../task/task.queue.js';
 import {
   isVideoFile, isSubtitleFile, parseEpisodeFromFileName, inferSeasonFromPath, safeName, pad2,
@@ -23,6 +23,7 @@ import {
 import { Errors } from '../../utils/errors.js';
 import { logSearchResult, resourceSearchHint } from '../../utils/searchLog.js';
 import { TEMP_STAGING_PATH } from '../../utils/tempDir.js';
+import { listDirAll } from '../../utils/cloudListing.js';
 import * as mediaRepo from '../media/media.repository.js';
 import { startDownload } from '../download/download.service.js';
 import * as downloadRepo from '../download/download.repository.js';
@@ -117,21 +118,23 @@ export function isNameTaken(names, newName) {
 export function pickResource(items = [], { type = 'movie', minResolution = '1080p', year = null, qualityPrefs = null } = {}) {
   const minRank = resRank(minResolution);
   const prefs = qualityPrefs === null ? readQualityPreference() : qualityPrefs;
-  const maxGb = Number(prefs?.maxSizeGb) || 0;
-  let oversized = 0;
+  let rejectedByPref = 0;
+  let prefReason = null;
   const usable = items.filter((item) => {
     if (String(item.cloudType || '').toLowerCase() !== 'quark') return false;
     if (!item.shareUrl) return false;
     if (minResolution && resRank(item.resolution) < minRank) return false;
     if (!matchesYear(item, year, type)) return false;
-    if (exceedsMaxSize(item, prefs)) {
-      oversized += 1;
+    const reason = preferenceRejectReason(item, prefs);
+    if (reason) {
+      rejectedByPref += 1;
+      if (!prefReason) prefReason = reason;
       return false;
     }
     return true;
   });
-  const noUsableReason = oversized && maxGb > 0
-    ? `候选资源均超过大小上限（${maxGb} GB）`
+  const noUsableReason = rejectedByPref && prefReason
+    ? `候选资源均不符合搜寻偏好（${prefReason}）`
     : `没有找到符合最低分辨率（${minResolution}）的夸克资源`;
 
   // 各分量归一到 0~1，加权后总分落在 0~1：既便于排序，也便于前端直接展示百分比
@@ -683,7 +686,7 @@ export async function cleanupTempLeftovers(adapter, tempFid, ctx, keepFids = new
   const isKept = (fid) => keepFids.has(String(fid));
   const isOwned = (fid) => !ownedFids || ownedFids.has(String(fid));
   try {
-    const listing = await adapter.listDir({ pdirFid: tempFid, pageSize: 200 });
+    const listing = await listDirAll(adapter, tempFid);
     const leftovers = (listing.items || [])
       .filter((item) => item.fid && isOwned(item.fid) && !isKept(item.fid))
       .map((item) => item.fid);
@@ -695,7 +698,7 @@ export async function cleanupTempLeftovers(adapter, tempFid, ctx, keepFids = new
     // 删除本次转存带入的顶层文件夹（分享内的子目录），让固定暂存目录恢复空壳。
     // 夸克 move 异步时目录可能暂时非网盘判定为空，删不掉就忽略，不能影响整理结果。
     if (topNames?.size) {
-      const afterFiles = await adapter.listDir({ pdirFid: tempFid, pageSize: 200 });
+      const afterFiles = await listDirAll(adapter, tempFid);
       const ownedDirs = (afterFiles.items || [])
         .filter((item) => item.fid && item.isDir && topNames.has(String(item.name)))
         .map((item) => item.fid);
@@ -711,7 +714,7 @@ export async function cleanupTempLeftovers(adapter, tempFid, ctx, keepFids = new
 
     // 目录为空（排除已 move 的 fid）时删掉目录本身；下次转存会自动重建。
     try {
-      const after = await adapter.listDir({ pdirFid: tempFid, pageSize: 200 });
+      const after = await listDirAll(adapter, tempFid);
       const stillThere = (after.items || []).filter((item) => item.fid && !isKept(item.fid));
       if (!stillThere.length) {
         await adapter.remove({ fids: [tempFid] });
@@ -784,14 +787,9 @@ export async function organizeFiles(ctx, adapter, {
     if (dirNameCache.has(toFid)) return dirNameCache.get(toFid);
     const names = new Set();
     try {
-      let page = 1;
-      while (page <= 100) {
-        const listing = await adapter.listDir({ pdirFid: toFid, page, pageSize: 200 });
-        for (const item of listing.items || []) {
-          if (item.name) names.add(String(item.name).toLowerCase());
-        }
-        if (!(listing.items || []).length || (listing.total != null && page * 200 >= listing.total)) break;
-        page += 1;
+      const listing = await listDirAll(adapter, toFid);
+      for (const item of listing.items || []) {
+        if (item.name) names.add(String(item.name).toLowerCase());
       }
     } catch (error) {
       // 列举失败则不启用同名跳过（保持原行为），避免误判
@@ -817,7 +815,12 @@ export async function organizeFiles(ctx, adapter, {
         targetNamesForDir = await targetNames(toFid);
         // 同名检查（目标目录已存在整理后的文件名，或本批次前面已移入同名）
         if (isNameTaken(targetNamesForDir, entry.newName)) {
-          skippedExisting.push({ name: entry.newName, originalName: entry.file.name, targetDir: entry.targetDir });
+          skippedExisting.push({
+            fid: entry.file.fid,
+            name: entry.newName,
+            originalName: entry.file.name,
+            targetDir: entry.targetDir,
+          });
           continue;
         }
       }
@@ -837,7 +840,7 @@ export async function organizeFiles(ctx, adapter, {
         step: `整理文件 ${index + 1}/${plan.length}：${entry.newName}`,
       });
     } catch (error) {
-      failures.push({ name: entry.file.name, message: error.message });
+      failures.push({ fid: entry.file.fid, name: entry.file.name, message: error.message });
       ctx.log('warn', `整理失败：${entry.file.name} —— ${error.message}`);
     }
   }
@@ -853,8 +856,10 @@ export async function organizeFiles(ctx, adapter, {
     : 0;
 
   // 逐文件对照：原网盘路径 → 整理后路径，供任务详情展示与回写 transfer_file
-  const failedNames = new Set(failures.map((f) => f.name));
-  const skippedExistingFids = new Set(skippedExisting.map((s) => s.originalName));
+  // 按 fid 匹配失败/跳过状态；fid 缺失时退回文件名，避免同批次不同目录的同名文件互相误伤
+  const fileKey = (file) => String(file?.fid ?? file?.name ?? '');
+  const failedKeys = new Set(failures.map((f) => fileKey(f)));
+  const skippedExistingKeys = new Set(skippedExisting.map((s) => fileKey(s)));
   const details = plan.map((entry) => {
     const parsed = type === 'series' ? parseEpisodeFromFileName(entry.newName) : null;
     return {
@@ -870,9 +875,9 @@ export async function organizeFiles(ctx, adapter, {
       episodeNumber: parsed?.episodeNumber ?? null,
       sizeBytes: entry.file.sizeBytes || entry.file.size || null,
       source: 'rule',
-      status: failedNames.has(entry.file.name)
+      status: failedKeys.has(fileKey(entry.file))
         ? 'failed'
-        : skippedExistingFids.has(entry.file.name)
+        : skippedExistingKeys.has(fileKey(entry.file))
           ? 'skipped-existing'
           : 'moved',
     };
@@ -887,7 +892,7 @@ export async function organizeFiles(ctx, adapter, {
     skippedExisting,
     tempFid,
     cleanedTemp,
-    plan: plan.filter((entry) => !skippedExistingFids.has(entry.file.name)),
+    plan: plan.filter((entry) => !failedKeys.has(fileKey(entry.file)) && !skippedExistingKeys.has(fileKey(entry.file))),
     details,
   };
 }
@@ -1205,7 +1210,7 @@ export async function runIngest(ctx, {
         type: 'library.scan',
         payload: { mediaType: normalizedType },
         priority: 5,
-        dedupeKey: 'ingest.scan:after-organize',
+        dedupeKey: `ingest.scan:after-organize:${normalizedType}`,
         maxAttempts: 1,
       });
       scanTaskIds.push(scanTask.id);

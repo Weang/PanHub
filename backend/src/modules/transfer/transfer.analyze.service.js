@@ -17,6 +17,7 @@ import {
   fetchTmdbEpisodes,
 } from '../resource/tmdbSearch.service.js';
 import { parseEpisodeFromFileName } from '../../utils/fileNaming.js';
+import { listDirAll } from '../../utils/cloudListing.js';
 import { logger } from '../../utils/logger.js';
 
 const NOISE =
@@ -143,7 +144,7 @@ async function discardStagingFiles(adapter, transfer, transferId, ctx) {
 
     let scoped = [];
     try {
-      const listing = await adapter.listDir({ pdirFid: fid, pageSize: 200 });
+      const listing = await listDirAll(adapter, fid);
       scoped = (listing.items || [])
         .filter((item) => item.fid && (recorded.has(String(item.fid)) || (item.isDir && topNames.has(String(item.name)))))
         .map((item) => item.fid);
@@ -157,7 +158,7 @@ async function discardStagingFiles(adapter, transfer, transferId, ctx) {
       removed = fids.length;
     }
     try {
-      const after = await adapter.listDir({ pdirFid: fid, pageSize: 200 });
+      const after = await listDirAll(adapter, fid);
       if (!(after.items || []).length) await adapter.remove({ fids: [fid] });
     } catch {
       // 目录非空或删除失败都不影响文件清理

@@ -87,7 +87,6 @@ router.get('/', (req, res) => {
       season: req.query.season ?? null,
       episodes: req.query.episode ?? null,
       minSize: req.query.minSize ?? null,
-      maxSize: req.query.maxSize ?? null,
       favorited: req.query.favorited === 'true' ? true : null,
       sort: req.query.sort ? String(req.query.sort) : 'relevance',
       page: req.query.page,

@@ -76,15 +76,21 @@ export function hasFutureEpisode(nextEpisodeAirDate, now = new Date()) {
   return date >= localDateKey(now);
 }
 
-/** 是否连载中：TMDB 明确 Returning Series，或还有今天/未来的播出集；其余按已完结展示 */
-export function isSeriesOngoing(status, nextEpisodeAirDate, now = new Date()) {
-  if (String(status || '').toLowerCase() === 'returning series') return true;
+/**
+ * 是否连载中：后端已统计本地未播集时，严格按「存在 aired=0 且 air_date 在未来的集」判；
+ * 未入库 / 无本地统计时，退回 TMDB next_episode_to_air 是否有确定未来排期。
+ * 不再无条件信任 TMDB 手工维护的 status / in_production。
+ */
+export function isSeriesOngoing(status, nextEpisodeAirDate, now = new Date(), upcomingEpisodeCount = undefined) {
+  if (upcomingEpisodeCount !== undefined && upcomingEpisodeCount !== null) {
+    return Number(upcomingEpisodeCount) > 0;
+  }
   return hasFutureEpisode(nextEpisodeAirDate, now);
 }
 
 /** 剧集状态二分：连载中 / 已完结 */
-export function seriesStatusLabel(status, nextEpisodeAirDate, now = new Date()) {
-  return isSeriesOngoing(status, nextEpisodeAirDate, now) ? '连载中' : '已完结';
+export function seriesStatusLabel(status, nextEpisodeAirDate, now = new Date(), upcomingEpisodeCount = undefined) {
+  return isSeriesOngoing(status, nextEpisodeAirDate, now, upcomingEpisodeCount) ? '连载中' : '已完结';
 }
 
 /** 日志文本转义 + URL/站内快捷入口转超链（用于 v-html 渲染任务日志） */

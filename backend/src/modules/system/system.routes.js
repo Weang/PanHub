@@ -4,6 +4,7 @@ import { config } from '../../config.js';
 import { getDatabaseSize } from '../../database/client.js';
 import { ok } from '../../utils/respond.js';
 import { listLocalDirs } from './localDir.service.js';
+import { preservedSettingKeys, resetUserData, RESET_CONFIRM_TOKEN } from './reset.service.js';
 
 const router = Router();
 
@@ -43,6 +44,16 @@ router.get('/meta', (req, res) => {
 /** 本地目录浏览：只列子目录，供设置页选择 PanHub 运行环境内的绝对路径 */
 router.get('/local-dirs', async (req, res) => {
   ok(res, await listLocalDirs(req.query.path ? String(req.query.path) : ''));
+});
+
+/** 临时维护接口：查看清空时会保留的配置项 */
+router.get('/reset-preview', (req, res) => {
+  ok(res, { preservedKeys: preservedSettingKeys() });
+});
+
+/** 临时维护接口：清空除保留配置外的所有配置与用户数据 */
+router.post('/reset-data', async (req, res) => {
+  ok(res, await resetUserData({ confirm: req.body?.confirm }));
 });
 
 export default router;

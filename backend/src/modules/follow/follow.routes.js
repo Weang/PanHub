@@ -45,6 +45,8 @@ router.post('/rules/:id/run', (req, res) => {
     payload: {
       ruleId: Number(req.params.id),
       force: Boolean(req.body?.force),
+      ...(Array.isArray(req.body?.targets) ? { targets: req.body.targets } : {}),
+      ...(req.body?.preference && typeof req.body.preference === 'object' ? { preference: req.body.preference } : {}),
     },
     priority: 5,
     dedupeKey: `follow.run:rule:${req.params.id}`,
@@ -91,7 +93,11 @@ router.post('/check', (req, res) => {
     : null;
   const { task, deduplicated } = taskQueue.enqueue({
     type: 'follow.check',
-    payload: mediaItemIds ? { mediaItemIds } : {},
+    payload: {
+      ...(mediaItemIds ? { mediaItemIds } : {}),
+      ...(Array.isArray(body.targets) ? { targets: body.targets } : {}),
+      ...(body.preference && typeof body.preference === 'object' ? { preference: body.preference } : {}),
+    },
     priority: 6,
     // 指定剧集的手动检查不去重，保证每次点击都立即执行；全量检查保持原去重。
     dedupeKey: mediaItemIds ? null : 'follow.check',
@@ -114,6 +120,8 @@ router.post('/supplement', (req, res) => {
       mediaItemId: Number(body.mediaItemId),
       targetPath: body.targetPath || null,
       autoScan: body.autoScan !== false,
+      ...(Array.isArray(body.targets) ? { targets: body.targets } : {}),
+      ...(body.preference && typeof body.preference === 'object' ? { preference: body.preference } : {}),
     },
     priority: 5,
     dedupeKey: `follow.supplement:${body.mediaItemId}`,
@@ -134,6 +142,8 @@ router.post('/supplement-oneshot', (req, res) => {
     type: 'follow.supplement.oneshot',
     payload: {
       mediaItemId: Number(body.mediaItemId),
+      // 追更检查与补缺共用同一入口；有追更规则时透传 ruleId 以关联规则与运行记录
+      ...(body.ruleId ? { ruleId: Number(body.ruleId) } : {}),
       // 用户勾选的季/集；不传则补全部缺失
       targets: Array.isArray(body.targets) ? body.targets : null,
       preference: body.preference && typeof body.preference === 'object' ? body.preference : null,

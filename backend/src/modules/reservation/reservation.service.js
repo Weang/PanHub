@@ -1,15 +1,20 @@
 /**
  * 预定（未播出影视）：用户预定后，到上映时间自动搜索入库，并为剧集创建追更规则。
  *
- * 流程：scheduler 检查到期预定 → 入队 reservation.run → startIngest（搜索→选优→转存→整理→入库）
- * → 轮询本地出现该 tmdb_id → 剧集 createRule 建追更规则 → 标记完成。
+ * 流程：scheduler 检查到期预定 → 入队 reservation.run → startIngest（搜索→选优→转存→整理→入库），
+ * 触发任务立即返回，不占用队列 worker；scheduler 每次 tick 检查 running 预定是否已在本地媒体库出现，
+ * 出现后为剧集 createRule 建追更规则 → 标记完成；超过 waitMinutes 仍未出现则标记失败。
  */
 import { getSetting } from '../settings/settings.service.js';
 import { startIngest } from '../ingest/ingest.service.js';
 import { findLocalByTmdbId } from '../resource/tmdbSearch.service.js';
 import { createRule } from '../follow/follow.service.js';
 import { Errors } from '../../utils/errors.js';
+import { localDateKey } from '../../utils/followSchedule.js';
+import { createLogger } from '../../utils/logger.js';
 import * as repo from './reservation.repository.js';
+
+const logger = createLogger({ module: 'reservation' });
 
 export function listReservations() {
   return repo.listReservations().map((row) => ({
@@ -48,9 +53,14 @@ export function cancelReservation(id) {
   return { id: Number(id), cancelled: true };
 }
 
-/** 调度器检查到期预定，逐个入队（不阻塞），返回入队数量 */
+/** 到期判定统一使用本地日期，与追更调度口径一致（避免 UTC+8 凌晨提前触发） */
+export function dueDateKey(now = new Date()) {
+  return localDateKey(now);
+}
+
+/** 调度器检查到期预定，逐个入队（不阻塞），并顺带轮询已触发预定的入库结果 */
 export function scheduleDueReservations(taskQueue) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = dueDateKey();
   const due = repo.listDueReservations(today);
   let queued = 0;
   for (const row of due) {
@@ -63,10 +73,53 @@ export function scheduleDueReservations(taskQueue) {
     });
     if (!deduplicated) queued += 1;
   }
-  return { due: due.length, queued };
+  return { due: due.length, queued, ...checkRunningReservations() };
 }
 
-/** 预定触发：自动入库 + 剧集追更。由任务队列调用。 */
+/**
+ * 轮询处于 running 的预定：本地媒体库出现该条目且有文件后建追更规则并标记完成；
+ * 超过 reservation.waitMinutes（默认 20 分钟）仍未出现则标记失败。
+ * 由 scheduler 每 60 秒调用，不占用任务队列 worker。
+ */
+export function checkRunningReservations({ now = Date.now() } = {}) {
+  const maxWaitMs = Math.max(Number(getSetting('reservation.waitMinutes')) || 20, 1) * 60000;
+  let done = 0;
+  let failed = 0;
+  for (const reservation of repo.listRunningReservations()) {
+    const local = findLocalByTmdbId(reservation.tmdb_id, reservation.type);
+    if (local && (local.fileCount > 0 || local.sourceCount > 0)) {
+      finishReservation(reservation, local);
+      done += 1;
+      continue;
+    }
+    const startedAt = Date.parse(reservation.updated_at);
+    if (Number.isFinite(startedAt) && now - startedAt >= maxWaitMs) {
+      const message = '入库未完成或超时，追更规则未创建';
+      repo.markFailed(reservation.id, message);
+      logger.warn('预定等待入库超时', { reservationId: reservation.id, title: reservation.title });
+      failed += 1;
+    }
+  }
+  return { done, failed };
+}
+
+function finishReservation(reservation, local) {
+  let followed = false;
+  if (reservation.type === 'series') {
+    try {
+      createRule({ mediaItemId: local.mediaItemId });
+      followed = true;
+    } catch (error) {
+      // 已有追更规则也算成功，不重复建
+      followed = /已经存在追更规则/.test(error.message);
+      if (!followed) logger.warn('创建追更规则失败', { reservationId: reservation.id, error: error.message });
+    }
+  }
+  repo.markDone(reservation.id);
+  logger.info('预定入库完成', { reservationId: reservation.id, mediaItemId: local.mediaItemId, followed });
+}
+
+/** 预定触发：只负责创建入库任务，后续等待与追更由 scheduler 的 checkRunningReservations 完成。 */
 export async function runReservation({ reservationId }, ctx) {
   const reservation = repo.getReservation(reservationId);
   if (!reservation) throw Errors.notFound('预定不存在');
@@ -85,52 +138,5 @@ export async function runReservation({ reservationId }, ctx) {
   ctx?.log?.('info', `入库任务已创建：${created.task?.id || '-'}${created.deduplicated ? '（已存在任务，复用）' : ''}`);
 
   repo.markRunning(reservation.id, created.task?.id || null);
-
-  // 等待本地出现该条目（最多约 20 分钟，每 15 秒查一次），随后为剧集建追更规则
-  const local = await waitForLocal(reservation, ctx);
-  if (!local) {
-    const message = '入库未完成或超时，追更规则未创建';
-    repo.markFailed(reservation.id, message);
-    ctx?.log?.('warn', message);
-    return { tmdbId: reservation.tmdb_id, createdTaskId: created.task?.id || null, followed: false, message };
-  }
-
-  let followed = false;
-  if (reservation.type === 'series') {
-    try {
-      createRule({ mediaItemId: local.id });
-      followed = true;
-    } catch (error) {
-      // 已有追更规则也算成功，不重复建
-      followed = /已经存在追更规则/.test(error.message);
-      if (!followed) ctx?.log?.('warn', `创建追更规则失败：${error.message}`);
-    }
-  }
-  repo.markDone(reservation.id);
-  ctx?.update?.({ progress: 100, step: '完成' });
-  return {
-    tmdbId: reservation.tmdb_id,
-    mediaItemId: local.id,
-    createdTaskId: created.task?.id || null,
-    followed,
-  };
-}
-
-async function waitForLocal(reservation, ctx) {
-  const maxWaitMs = Math.max(Number(getSetting('reservation.waitMinutes')) || 20, 1) * 60000;
-  const started = Date.now();
-  let lastLog = 0;
-  while (Date.now() - started < maxWaitMs) {
-    ctx?.throwIfCancelled?.();
-    const local = findLocalByTmdbId(reservation.tmdb_id, reservation.type);
-    if (local && (local.file_count > 0 || local.source_count > 0)) {
-      return local;
-    }
-    if (Date.now() - lastLog > 60000) {
-      ctx?.log?.('info', `等待入库完成：${reservation.title || reservation.tmdb_id}`);
-      lastLog = Date.now();
-    }
-    await new Promise((resolve) => setTimeout(resolve, 15000));
-  }
-  return null;
+  return { tmdbId: reservation.tmdb_id, createdTaskId: created.task?.id || null, waiting: true };
 }

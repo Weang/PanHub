@@ -91,7 +91,7 @@ function scoreResource(item, parsed, target = {}) {
  * @param {string} params.keyword
  * @param {string[]} [params.cloudTypes]
  * @param {object} [params.target] { keyword, year, seasonNumber, missingEpisodes }
- * @param {object} [params.filters] { cloudType, resolution, season, episode, minSize, maxSize, sort, page, pageSize }
+ * @param {object} [params.filters] { cloudType, resolution, season, episode, minSize, sort, page, pageSize }
  * @param {boolean} [params.save] 是否入库
  */
 export async function searchResources({
@@ -277,7 +277,7 @@ export async function searchResources({
 
 function applyFilters(rows, filters = {}) {
   let output = rows;
-  const { cloudType, resolution, season, episode, minSize, maxSize, onlyCovered } = filters;
+  const { cloudType, resolution, season, episode, minSize, onlyCovered } = filters;
 
   if (cloudType) output = output.filter((item) => item.cloudType === cloudType);
   if (resolution) output = output.filter((item) => item.resolution === resolution);
@@ -292,9 +292,6 @@ function applyFilters(rows, filters = {}) {
   }
   if (minSize !== undefined && minSize !== null && minSize !== '') {
     output = output.filter((item) => item.sizeBytes !== null && item.sizeBytes >= Number(minSize));
-  }
-  if (maxSize !== undefined && maxSize !== null && maxSize !== '') {
-    output = output.filter((item) => item.sizeBytes !== null && item.sizeBytes <= Number(maxSize));
   }
   if (onlyCovered) output = output.filter((item) => item.coversTarget === 'covered');
 
@@ -312,7 +309,6 @@ function normalizeFilterEcho(filters) {
     season: filters.season ?? null,
     episode: filters.episode ?? null,
     minSize: filters.minSize ?? null,
-    maxSize: filters.maxSize ?? null,
     onlyCovered: Boolean(filters.onlyCovered),
   };
 }

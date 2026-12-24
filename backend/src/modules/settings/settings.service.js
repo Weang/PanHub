@@ -14,6 +14,7 @@ export const SETTING_DEFS = [
   { key: 'tmdb.language', group: 'metadata', type: 'string', default: 'zh-CN', label: 'TMDB 语言', description: '如 zh-CN / en-US' },
   { key: 'tmdb.baseUrl', group: 'metadata', type: 'string', default: 'https://api.themoviedb.org', label: 'TMDB API 地址', description: '国内可填反向代理地址，默认官方地址' },
   { key: 'tmdb.imageBaseUrl', group: 'metadata', type: 'string', default: 'https://image.tmdb.org/t/p', label: 'TMDB 图片地址', description: '图片 CDN 可单独走反代' },
+  { key: 'tmdb.refreshDays', group: 'metadata', type: 'number', default: 7, min: 1, max: 365, label: 'TMDB 元数据刷新间隔（天）', description: '超过该天数的 TMDB 缓存会重新拉取；同时用于过期缓存清理' },
   { key: 'missing.includeSpecials', group: 'metadata', type: 'boolean', default: false, label: '特别篇（第 0 季）计入缺失', description: '关闭后第 0 季的特别篇不参与缺失集统计与完整度计算；改动后需重新检测一次缺失' },
   // 搜索渠道：PanHub 统一只用 PanSou，在「搜索设置」分组配置
   { key: 'pansou.baseUrl', group: 'search', type: 'string', default: 'https://so.252035.xyz', label: 'PanSou 服务地址', description: '资源搜索服务地址，默认用公开实例；可填自建地址' },
@@ -24,12 +25,12 @@ export const SETTING_DEFS = [
   { key: 'quark.driveEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（drive）', description: '留空使用官方地址；仅在自建镜像或联调时需要' },
   { key: 'quark.shareEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（share）', description: '留空使用官方地址' },
   { key: 'quark.accountEndpoint', group: 'cloud', type: 'string', default: '', label: '接口域名覆盖（account）', description: '留空使用官方地址' },
-  // 以下网盘当前只接入凭据管理，文件接口尚未接入；对应操作会明确报错
-  { key: 'uc.cookie', group: 'cloud', type: 'secret', default: '', label: 'UC 网盘 Cookie', description: '从浏览器登录 drive.uc.cn 后复制完整 Cookie（接口尚未接入）' },
-  { key: 'p115.cookie', group: 'cloud', type: 'secret', default: '', label: '115 网盘 Cookie', description: '从浏览器登录 115.com 后复制完整 Cookie（接口尚未接入）' },
-  { key: 'p123.cookie', group: 'cloud', type: 'secret', default: '', label: '123 网盘 Cookie', description: '从浏览器登录 123pan.com 后复制完整 Cookie（接口尚未接入）' },
-  { key: 'guangya.cookie', group: 'cloud', type: 'secret', default: '', label: '光鸭云盘 Cookie', description: '从光鸭云盘网页端复制完整 Cookie（接口尚未接入）' },
-  { key: 'tianyi.cookie', group: 'cloud', type: 'secret', default: '', label: '天翼云盘 Cookie', description: '从浏览器登录 cloud.189.cn 后复制完整 Cookie（接口尚未接入）' },
+  // 其余网盘凭据与能力声明以 adapters/cloud/index.js 的 CLOUD_PROVIDERS 为准
+  { key: 'uc.cookie', group: 'cloud', type: 'secret', default: '', label: 'UC 网盘 Cookie', description: '从浏览器登录 drive.uc.cn 后复制完整 Cookie（与夸克同协议，支持分享解析与转存）' },
+  { key: 'p115.cookie', group: 'cloud', type: 'secret', default: '', label: '115 网盘 Cookie', description: '从浏览器登录 115.com 后复制完整 Cookie，需含 UID/CID/SEID/KID（支持分享接收转存）' },
+  { key: 'p123.cookie', group: 'cloud', type: 'secret', default: '', label: '123 网盘 Token', description: '扫码或登录后获取的 Bearer token，不是 Cookie（支持分享解析与转存）' },
+  { key: 'guangya.cookie', group: 'cloud', type: 'secret', default: '', label: '光鸭云盘凭据 JSON', description: '设备码登录得到的 JSON：{"accessToken":"...","deviceId":"...","refreshToken":"..."}' },
+  { key: 'tianyi.cookie', group: 'cloud', type: 'secret', default: '', label: '天翼云盘凭据 JSON', description: '扫码登录得到的 JSON：{"sessionKey":"...","accessToken":"...","loginName":"..."}' },
   {
     key: 'follow.checkFrequency',
     group: 'follow',
@@ -60,16 +61,15 @@ export const SETTING_DEFS = [
   { key: 'ingest.minResolution', group: 'ingest', type: 'select', options: ['2160p', '1080p', '720p'], default: '1080p', label: '自动选片最低分辨率', description: '低于该分辨率的资源不会被自动选中' },
   { key: 'ingest.autoOrganize', group: 'ingest', type: 'boolean', default: true, label: '转存后自动整理重命名', description: '关闭则只转存到临时目录，保持原文件名' },
   { key: 'ingest.notifyScan', group: 'ingest', type: 'boolean', default: true, label: '整理后通知媒体库扫描', description: '通知后由媒体服务器自行刮削；入库结果以媒体库同步为准' },
-  // 搜寻偏好：6 个画质项只作加分；blockCamVersion 是硬过滤（搜索层屏蔽 TC / 枪版资源）。
-  // 选优策略、优先分辨率、启用开关已移除；勾选状态在前端本地缓存，写回这里供搜索/选优使用。
-  { key: 'preference.resolution1080p', group: 'preference', type: 'boolean', default: false, label: '偏好 1080p', description: '标题含 1080p / FHD 的资源优先' },
-  { key: 'preference.resolution4k', group: 'preference', type: 'boolean', default: false, label: '偏好 4K', description: '标题含 2160p / 4K / UHD 的资源优先' },
-  { key: 'preference.dolbyVision', group: 'preference', type: 'boolean', default: false, label: '偏好杜比视界', description: '标题含 Dolby Vision / 杜比视界 / DV 的资源优先' },
-  { key: 'preference.hdr', group: 'preference', type: 'boolean', default: false, label: '偏好 HDR', description: '标题含 HDR / HDR10 的资源优先' },
-  { key: 'preference.highFps', group: 'preference', type: 'boolean', default: false, label: '偏好高帧率', description: '标题含 60fps / 120fps 的资源优先' },
-  { key: 'preference.highBitrate', group: 'preference', type: 'boolean', default: false, label: '偏好高码率', description: '标题含高码率/Remux/Bluray，或体积 ≥8GB 的资源优先' },
-  { key: 'preference.blockCamVersion', group: 'preference', type: 'boolean', default: false, label: '屏蔽 TC / 枪版', description: '搜索资源时过滤 TC、TS、CAM、枪版等影院偷拍资源；在电影入库弹窗勾选' },
-  { key: 'preference.maxSizeGb', group: 'preference', type: 'number', default: 0, min: 0, max: 10000, label: '最大体积限制（GB）', description: '超过该大小的资源不会被自动选中；0 表示不限制（如 15 表示不超过 15GB）' },
+  // 搜寻偏好：6 个画质勾选框，勾选=优先加分（找不到时退回其它合适资源）；
+  // 杜比视界特殊：未勾选=排除杜比视界资源，勾选=优先选择。blockCamVersion 由搜索层硬屏蔽 TC / 枪版。
+  { key: 'preference.resolution1080p', group: 'preference', type: 'boolean', default: false, label: '1080p', description: '勾选后优先选择 1080p / FHD 资源' },
+  { key: 'preference.resolution4k', group: 'preference', type: 'boolean', default: false, label: '4K', description: '勾选后优先选择 4K / 2160p / UHD 资源；找不到时从已搜到的资源中选最合适的' },
+  { key: 'preference.dolbyVision', group: 'preference', type: 'boolean', default: false, label: '杜比视界', description: '不勾选时排除 Dolby Vision / DV 资源；勾选后优先选择，找不到时从已搜到的资源中选最合适的' },
+  { key: 'preference.hdr', group: 'preference', type: 'boolean', default: false, label: 'HDR', description: '勾选后优先选择 HDR / HDR10 资源' },
+  { key: 'preference.highFps', group: 'preference', type: 'boolean', default: false, label: '高帧率', description: '勾选后优先选择 60fps / 120fps 资源' },
+  { key: 'preference.highBitrate', group: 'preference', type: 'boolean', default: false, label: '高码率', description: '勾选后优先选择高码率 / Remux / Bluray 或体积 ≥8GB 的资源' },
+  { key: 'preference.blockCamVersion', group: 'preference', type: 'boolean', default: false, label: '屏蔽 TC / 枪版', description: '搜索资源时过滤 TC、TS、CAM、枪版等影院偷拍资源' },
   { key: 'webhook.enabled', group: 'webhook', type: 'boolean', default: false, label: '启用入库成功通知', description: '入库整理成功（有文件移动）后向指定地址发送 POST 通知' },
   { key: 'webhook.url', group: 'webhook', type: 'string', default: '', label: 'Webhook 地址', description: '支持 http/https，可填飞书/钉钉/企业微信机器人、n8n、Home Assistant 等接收地址' },
   { key: 'webhook.secret', group: 'webhook', type: 'secret', default: '', label: '签名密钥（可选）', description: '填写后请求头附带 X-PanHub-Signature: sha256=<HMAC-SHA256(body)>，供接收端校验来源' },
@@ -106,6 +106,8 @@ function decode(rawValue, def) {
       return parsed && parsed.enc ? decryptSecret(parsed.enc) : '';
     }
     if (def.type === 'timePoints') return normalizeTimePoints(parsed, def.default);
+    if (def.type === 'boolean') return parsed === true || parsed === 'true';
+    if (def.type === 'select' && !selectValues(def).includes(parsed)) return def.default;
     return parsed;
   } catch {
     return def.default;
@@ -182,6 +184,17 @@ export function ensureDefaultSettings() {
       if (existing.has(def.key)) continue;
       const stored = def.type === 'secret' ? { enc: '' } : def.default;
       insert.run(def.key, JSON.stringify(stored), timestamp);
+    }
+    // 清理已移除的最大文件大小限制设置；把旧三态偏好（any/only/exclude）迁回勾选框布尔值
+    db.prepare("DELETE FROM system_setting WHERE key = 'preference.maxSizeGb'").run();
+    const toOnly = db.prepare('UPDATE system_setting SET value = ?, updated_at = ? WHERE key = ? AND value = ?');
+    const toAny = db.prepare('UPDATE system_setting SET value = ?, updated_at = ? WHERE key = ? AND value != ? AND value != ?');
+    for (const def of SETTING_DEFS) {
+      if (def.key === 'preference.blockCamVersion') continue;
+      if (!def.key.startsWith('preference.')) continue;
+      // 旧 only → 勾选（true）；旧 any/exclude → 未勾选（false，其中杜比视界未勾选即排除）
+      toOnly.run(JSON.stringify(true), timestamp, def.key, '"only"');
+      toAny.run(JSON.stringify(false), timestamp, def.key, 'true', 'false');
     }
   });
   run();

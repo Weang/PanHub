@@ -1,75 +1,35 @@
 /**
- * 搜寻偏好：6 个画质勾选项 + 1 个屏蔽 TC/枪版开关 + 1 个最大文件大小限制（GB），
- * 本地缓存（localStorage），同时写回后端设置。三处弹窗（入库 / 补缺失集 / 追更）共用一套；
- * 屏蔽开关只在电影入库弹窗展示。
+ * 搜寻偏好选项与选择逻辑提示。
+ * 偏好统一在「系统设置 → 搜寻偏好」配置，勾选框直接对应偏好.* 布尔设置项；
+ * 勾选 = 优先加分（找不到时退回其它合适资源），未勾选杜比视界 = 排除杜比视界资源。
  */
-const PREF_KEYS = [
-  'preference.resolution1080p', 'preference.resolution4k',
-  'preference.dolbyVision', 'preference.hdr', 'preference.highFps', 'preference.highBitrate',
-  'preference.blockCamVersion', 'preference.maxSizeGb',
+export const QUALITY_OPTIONS = [
+  { key: 'resolution1080p', label: '1080P' },
+  { key: 'resolution4k', label: '4K' },
+  { key: 'dolbyVision', label: '杜比视界' },
+  { key: 'hdr', label: 'HDR' },
+  { key: 'highFps', label: '高帧率' },
+  { key: 'highBitrate', label: '高码率' },
 ];
-const LOCAL_KEY = 'panhub-search-preference';
 
-const DEFAULTS = {
-  resolution1080p: false,
-  resolution4k: false,
-  dolbyVision: false,
-  hdr: false,
-  highFps: false,
-  highBitrate: false,
-  blockCamVersion: false,
-  maxSizeGb: 0,
-};
-
-function asBool(value) {
-  return value === true || value === 'true';
-}
-
-function asMaxSizeGb(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
-}
-
-/** 从 localStorage 读本地缓存；无缓存时回退到后端设置数组 */
-export function prefsFromSettings(settings = []) {
-  const normalize = (source) => ({
-    ...Object.fromEntries(
-      Object.keys(DEFAULTS)
-        .filter((key) => key !== 'maxSizeGb')
-        .map((key) => [key, asBool(source?.[key])]),
-    ),
-    maxSizeGb: asMaxSizeGb(source?.maxSizeGb),
-  });
-  try {
-    const cached = localStorage.getItem(LOCAL_KEY);
-    if (cached) {
-      const parsed = JSON.parse(cached);
-      if (parsed && typeof parsed === 'object') return normalize(parsed);
-    }
-  } catch {
-    // localStorage 不可用（隐私模式等）则回退设置
+/** 根据勾选状态生成「会怎么选资源」的提示文字 */
+export function preferenceHint(prefs = {}) {
+  const checked = QUALITY_OPTIONS.filter((opt) => Boolean(prefs[opt.key])).map((opt) => opt.label);
+  const lines = [];
+  if (checked.length) {
+    lines.push(`优先选择：${checked.join('、')}。勾选的画质为优先加分项；若已搜到的资源里没有完全匹配的，会在其中挑最合适的一个，不会因此放弃补齐。`);
+  } else {
+    lines.push('未勾选优先画质：按匹配度、覆盖度等条件在已搜到的资源中挑最合适的一个。');
   }
-  const byKey = Object.fromEntries((settings || []).map((item) => [item.key, item.value]));
-  const source = Object.fromEntries(PREF_KEYS.map((key) => [key.slice('preference.'.length), byKey[key]]));
-  return normalize(source);
-}
-
-/** 写本地缓存，并返回可提交给后端 settings.update 的 values */
-export function prefsToValues(pref = {}) {
-  const next = {
-    ...Object.fromEntries(
-      Object.keys(DEFAULTS)
-        .filter((key) => key !== 'maxSizeGb')
-        .map((key) => [key, Boolean(pref[key])]),
-    ),
-    maxSizeGb: asMaxSizeGb(pref.maxSizeGb),
-  };
-  try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(next));
-  } catch {
-    // 忽略本地缓存写入失败，不影响写回后端
+  if (!prefs.dolbyVision) {
+    lines.push('未勾选杜比视界：自动排除含杜比视界（Dolby Vision / DV）的资源；勾选后可优先选择，且不再排除。');
+  } else {
+    lines.push('已勾选杜比视界：含杜比视界的资源优先，没有时也会从其它合适资源中选择。');
   }
-  return Object.fromEntries(PREF_KEYS.map((key) => [key, next[key.slice('preference.'.length)]]));
+  if (prefs.blockCamVersion) {
+    lines.push('已开启屏蔽 TC / 枪版：搜索时过滤影院偷拍版本。');
+  }
+  return lines;
 }
 
 /** 记住上次自定义选择的网盘账号（下次添加入库自动选中） */

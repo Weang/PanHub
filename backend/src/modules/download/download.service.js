@@ -8,6 +8,7 @@ import * as taskRepo from '../task/task.repository.js';
 import * as ingestRepo from '../ingest/ingest.repository.js';
 import { Errors } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
+import { listDirAll } from '../../utils/cloudListing.js';
 
 /**
  * 本地下载独立任务。
@@ -401,13 +402,13 @@ export async function runDownload(ctx, { runId } = {}) {
     if (!failures.length && downloaded === plan.length && deleted) {
       const topNames = stagingTopNamesFromPlan(plan);
       try {
-        const listing = await adapter.listDir({ pdirFid: run.stagingFid, pageSize: 200 });
+        const listing = await listDirAll(adapter, run.stagingFid);
         const dirs = (listing.items || [])
           .filter((item) => item.fid && item.isDir && topNames.has(String(item.name)))
           .map((item) => item.fid);
         if (dirs.length) await adapter.remove({ fids: dirs });
         // 暂存目录已空则一并删除（下次转存自动重建）
-        const after = await adapter.listDir({ pdirFid: run.stagingFid, pageSize: 200 });
+        const after = await listDirAll(adapter, run.stagingFid);
         if (!(after.items || []).length) await adapter.remove({ fids: [run.stagingFid] });
       } catch (error) {
         ctx.log('warn', `删除本次转存文件夹失败：${error.message}`);

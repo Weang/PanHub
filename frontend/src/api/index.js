@@ -4,6 +4,8 @@ export const api = {
   health: () => http.get('/health'),
   meta: () => http.get('/system/meta'),
   localDirs: (params) => http.get('/system/local-dirs', { params }),
+  resetPreview: () => http.get('/system/reset-preview'),
+  resetData: () => http.post('/system/reset-data', { confirm: 'CLEAR' }),
   dashboard: () => http.get('/dashboard'),
 
   servers: {

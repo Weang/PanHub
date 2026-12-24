@@ -1,5 +1,6 @@
 import { getDb } from '../database/client.js';
 import { createLogger } from './logger.js';
+import { getTmdbSettings } from '../modules/settings/settings.service.js';
 
 const logger = createLogger({ module: 'tmdb-cache' });
 
@@ -34,17 +35,32 @@ export function setTmdbCache(key, payload) {
   try {
     const text = JSON.stringify(payload);
     if (!text) return;
+    // fetched_at 只在首次写入时确定（表示缓存最初获取时间），刷新只更新 payload/updated_at
     getDb()
       .prepare(
         `INSERT INTO tmdb_cache (cache_key, payload, fetched_at, updated_at)
          VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
          ON CONFLICT(cache_key) DO UPDATE SET
            payload = excluded.payload,
-           fetched_at = excluded.fetched_at,
            updated_at = excluded.updated_at`,
       )
       .run(String(key), text);
   } catch (error) {
     logger.warn('写入 TMDB 缓存失败', { key, error: error.message });
+  }
+}
+
+/** 清理超过 refreshDays 未更新的 TMDB 缓存条目，避免缓存表无限膨胀 */
+export function pruneTmdbCache(refreshDays = getTmdbSettings().refreshDays) {
+  try {
+    const days = Math.max(1, Number(refreshDays) || 7);
+    const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+    const result = getDb()
+      .prepare('DELETE FROM tmdb_cache WHERE updated_at < ?')
+      .run(cutoff);
+    return result.changes || 0;
+  } catch (error) {
+    logger.warn('清理 TMDB 缓存失败', { error: error.message });
+    return 0;
   }
 }

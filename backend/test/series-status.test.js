@@ -5,8 +5,9 @@ import { startHarness } from './harness.js';
 import { hasFutureEpisode, isSeriesOngoing, seriesStatusLabel } from '../../frontend/src/utils/format.js';
 
 /**
- * 剧集状态回归：不再照搬 TMDB 的 In Production，
- * 而是按「下一集播出日期是否还在未来」显示连载中 / 已完结。
+ * 剧集状态回归：不再照搬 TMDB 的 status / In Production，
+ * 本地剧集按「存在 aired=0 且 air_date >= 今天」显示连载中 / 已完结；
+ * 未入库时退回 TMDB 的 next_episode_to_air 确定排期。
  */
 const h = await startHarness();
 const FUTURE = '2099-06-01';
@@ -59,19 +60,28 @@ after(async () => {
   await h.close();
 });
 
-test('状态按待播集与 TMDB 状态二分：当天播出算连载，Returning Series 恒为连载', () => {
+test('状态按未播集与 TMDB 排期二分：Returning Series 不再无条件算连载', () => {
   const now = new Date(2026, 11, 20);
   assert.equal(hasFutureEpisode(FUTURE, now), true);
   assert.equal(hasFutureEpisode(PAST, now), false);
   assert.equal(hasFutureEpisode('2026-12-20', now), true, '当天播出仍算连载中');
   assert.equal(hasFutureEpisode(null, now), false);
   assert.equal(hasFutureEpisode('bad-date', now), false);
+
+  // 本地已有未播集统计：严格按「存在 aired=0 且 air_date 在未来的集」判
+  assert.equal(seriesStatusLabel('Returning Series', null, now, 0), '已完结', 'TMDB 状态未更新但无待播集');
+  assert.equal(seriesStatusLabel('Returning Series', PAST, now, 0), '已完结');
+  assert.equal(seriesStatusLabel('Returning Series', null, now, 1), '连载中');
+  assert.equal(seriesStatusLabel('Ended', FUTURE, now, 2), '连载中', '有确定未播集时以排期为准');
+  assert.equal(isSeriesOngoing('returning series', null, now, 0), false);
+  assert.equal(isSeriesOngoing('in production', null, now, 1), true);
+
+  // 未入库 / 无本地统计：退回 TMDB next_episode_to_air 确定排期
   assert.equal(seriesStatusLabel('Returning Series', '2026-12-20', now), '连载中');
-  assert.equal(seriesStatusLabel('Returning Series', PAST, now), '连载中', '长寿综艺下一集日期滞后仍算连载');
+  assert.equal(seriesStatusLabel('Returning Series', PAST, now), '已完结');
   assert.equal(seriesStatusLabel('Ended', null, now), '已完结');
   assert.equal(seriesStatusLabel('In Production', FUTURE, now), '连载中');
   assert.equal(seriesStatusLabel('In Production', PAST, now), '已完结');
-  assert.equal(isSeriesOngoing('returning series', null, now), true);
 });
 
 test('TMDB 详情两个接口都返回 nextEpisodeAirDate，即使 status 是 In Production', async () => {
