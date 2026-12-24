@@ -64,37 +64,56 @@ router.get('/:serverId/:itemId', async (req, res) => {
   }
 
   try {
-    const adapter = adapterFromServer(server, { logger });
-    let response;
-    if (server.type === 'fnos') {
-      // 飞牛影视：需要登录态 + 签名，交给适配器处理
-      if (!imgPath) {
-        res.status(404).end();
-        return;
-      }
-      response = await adapter.fetchImage(imgPath, { width });
-    } else {
-      // 首次访问时可能还没探测出 API 前缀
-      if (!adapter.apiBasePath) await adapter.detectApiBase();
-      const url = adapter.buildImageUrl(itemId, { type, tag, maxHeight });
-      response = await requestStream(url, {
-        headers: { ...adapter.authHeaders(), Accept: 'image/*' },
-        timeout: 20000,
-      });
-    }
-    const contentType = response.headers.get('content-type') || 'image/jpeg';
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (!buffer.length) {
+    if (server.type === 'fnos' && !imgPath) {
       res.status(404).end();
       return;
     }
-    cacheSet(key, { contentType, body: buffer });
-    res.set('Content-Type', contentType);
+    const adapter = adapterFromServer(server, { logger });
+    const loadImage = async () => {
+      let response;
+      if (server.type === 'fnos') {
+        // 飞牛影视：需要登录态 + 签名，交给适配器处理
+        response = await adapter.fetchImage(imgPath, { width });
+      } else {
+        // 首次访问时可能还没探测出 API 前缀
+        if (!adapter.apiBasePath) await adapter.detectApiBase();
+        const url = adapter.buildImageUrl(itemId, { type, tag, maxHeight });
+        response = await requestStream(url, {
+          headers: { ...adapter.authHeaders(), Accept: 'image/*' },
+          timeout: 20000,
+        });
+      }
+      const contentType = response.headers.get('content-type') || 'image/jpeg';
+      const body = Buffer.from(await response.arrayBuffer());
+      return body.length ? { contentType, body } : null;
+    };
+
+    // 媒体列表一次会并发加载几十张封面，上游偶发瞬时连接失败不应直接让浏览器永久显示占位
+    let result = null;
+    for (let attempt = 0; attempt < 2 && !result; attempt++) {
+      try {
+        result = await loadImage();
+      } catch (error) {
+        if (attempt === 0 && error.kind === 'network') {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (!result) {
+      res.status(404).end();
+      return;
+    }
+    cacheSet(key, result);
+    res.set('Content-Type', result.contentType);
     res.set('Cache-Control', 'private, max-age=86400');
     res.set('X-Image-Cache', 'miss');
-    res.end(buffer);
+    res.end(result.body);
   } catch (error) {
-    logger.debug('图片代理失败', { serverId, itemId, type, message: error.message });
+    logger.debug('图片代理失败', {
+      serverId, itemId, type, message: error.message, cause: error.cause || null,
+    });
     res.status(404).end();
   }
 });

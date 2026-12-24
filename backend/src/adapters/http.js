@@ -2,7 +2,7 @@ import { config } from '../config.js';
 import { logger as rootLogger } from '../utils/logger.js';
 
 export class UpstreamError extends Error {
-  constructor(message, { status, url, body, kind = 'http', retryable = false } = {}) {
+  constructor(message, { status, url, body, kind = 'http', retryable = false, cause = null } = {}) {
     super(message);
     this.name = 'UpstreamError';
     this.status = status;
@@ -10,6 +10,7 @@ export class UpstreamError extends Error {
     this.body = body;
     this.kind = kind;
     this.retryable = retryable;
+    this.cause = cause;
   }
 }
 
@@ -165,7 +166,11 @@ export async function requestStream(url, options = {}) {
     return response;
   } catch (error) {
     if (error instanceof UpstreamError) throw error;
-    throw new UpstreamError(`图片请求失败：${error.message}`, { url: safeUrl(url), kind: 'network' });
+    throw new UpstreamError(`图片请求失败：${error.message}`, {
+      url: safeUrl(url),
+      kind: 'network',
+      cause: error.cause?.code || error.cause?.message || null,
+    });
   } finally {
     clearTimeout(timer);
   }
