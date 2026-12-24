@@ -1,0 +1,31 @@
+# PanHub 开发镜像：预装前后端依赖，源码通过 bind mount 热更新
+# 用法：docker compose -f docker/dev/docker-compose.dev.yml up -d --build
+FROM node:22-bookworm-slim
+
+ENV NODE_ENV=development \
+    PANHUB_DATA_DIR=/app/data \
+    PANHUB_PORT=3000 \
+    TZ=Asia/Shanghai
+
+# 国内网络加速：apt 换阿里云 HTTP 源，npm 用 npmmirror
+RUN sed -i 's|http://deb.debian.org/debian|http://mirrors.aliyun.com/debian|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends python3 make g++ curl tini ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# 依赖装到 /opt/deps，避免被挂载的源码目录覆盖 node_modules
+WORKDIR /opt/deps/backend
+COPY backend/package.json backend/package-lock.json ./
+RUN npm ci --no-audit --no-fund --registry=https://registry.npmmirror.com
+
+WORKDIR /opt/deps/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund --registry=https://registry.npmmirror.com
+
+COPY docker/dev/entrypoint-dev.sh /usr/local/bin/entrypoint-dev.sh
+RUN chmod +x /usr/local/bin/entrypoint-dev.sh
+
+WORKDIR /app
+EXPOSE 3000
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["/usr/local/bin/entrypoint-dev.sh"]

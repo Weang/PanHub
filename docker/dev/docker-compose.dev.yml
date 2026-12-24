@@ -1,0 +1,44 @@
+# PanHub 开发容器（panhub-dev）：源码 bind mount + 自动重启 + 前端自动重建
+# 在 NAS 项目目录执行：docker compose --env-file .env -f docker/dev/docker-compose.dev.yml up -d --build
+# Mac 侧用 scripts/nas-dev.sh 自动同步代码并触发重载。
+services:
+  panhub-dev:
+    build:
+      context: ../..
+      dockerfile: docker/dev/Dockerfile.dev
+    image: panhub-dev:local
+    container_name: panhub-dev
+    restart: unless-stopped
+    ports:
+      - "18081:3000"
+    environment:
+      NODE_ENV: development
+      TZ: Asia/Shanghai
+      PANHUB_DATA_DIR: /app/data
+      PANHUB_PORT: 3000
+      PANHUB_LOG_LEVEL: debug
+      # 与生产共用固定密钥，便于解密初始化快照中的凭据；仅用于开发环境
+      PANHUB_SECRET: ${PANHUB_SECRET}
+      # 出站代理走 NAS 上的 Clash(mihomo)，内网地址豁免
+      HTTP_PROXY: http://192.168.101.182:7890
+      HTTPS_PROXY: http://192.168.101.182:7890
+      NO_PROXY: localhost,127.0.0.1,::1,192.168.101.182,.local
+      NODE_USE_ENV_PROXY: "1"
+    volumes:
+      # 路径相对于本 compose 文件所在目录 docker/dev/，即项目根目录
+      - ../../backend:/app/backend
+      - ../../frontend:/app/frontend
+      # 独立数据目录，与生产 data 隔离，避免调试清空/迁移影响正式数据
+      - ../../data:/app/data
+      - /vol00/ST12000NM0127:/media:rw
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -99,6 +99,19 @@ services:
 - **TMDB**：在 [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) 申请 v3 Key 或 v4 Token，填入「系统设置 → 元数据」。
 - **Webhook**：「系统设置 → Webhook 通知」填写目标地址（可选密钥与自定义请求头），点「测试入库通知」验证联动规则。
 - **本地开发**：`npm run install:all && npm run build && npm start`，访问 `http://127.0.0.1:3000`；开发模式 `npm run dev:backend` + `npm run dev:frontend`（5173）。
+- **Mac 开发 → NAS Docker 联调（`panhub-dev`）**：NAS 上以独立容器 `panhub-dev` 运行，端口 `18081`，数据目录与生产 `panhub` 隔离；Mac 侧监听源码变化，增量同步后自动重启容器（后端 `node --watch`、前端 `vite build --watch` 同时生效）。
+
+  ```bash
+  # 首次初始化：配置免密 SSH、创建 NAS 目录与独立数据快照、构建并启动 panhub-dev
+  ./scripts/nas-dev.sh init
+
+  # 开发时保持运行：Mac 代码一保存即同步并重启 http://NAS_IP:18081
+  ./scripts/nas-dev.sh watch
+
+  # 其他命令：sync（单次同步）/ logs / restart / status / shell / stop / start
+  ```
+
+  默认连接 `Weang@192.168.101.182`，NAS 目录 `/vol1/1000/docker/panhub-dev`，可用 `NAS_HOST`、`NAS_USER`、`NAS_DIR`、`DEV_PORT`、`NAS_PASSWORD` 环境变量覆盖。首次 `init` 会从生产目录复制 `.env`（固定密钥）与 `data` 快照到独立 dev 数据目录，之后两边互不影响；`Dockerfile.dev` 将依赖预装到 `/opt/deps` 并软链进挂载的源码目录，避免 `node_modules` 冲突。
 
 </details>
 
