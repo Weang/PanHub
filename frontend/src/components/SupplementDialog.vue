@@ -8,12 +8,17 @@
   >
     <div v-if="loading" class="ph-muted" style="padding: 16px 0">加载缺失集…</div>
     <template v-else-if="seasons.length">
-      <div class="supp-tip ph-muted">
-        默认勾选全部已播出缺失集（含中间漏掉的集），可按需取消；只会补齐勾选的集。
-      </div>
-      <div class="supp-tools">
-        <el-button link type="primary" size="small" @click="selectAll">全选</el-button>
-        <el-button link size="small" @click="clearAll">清空</el-button>
+      <div class="supp-head">
+        <div class="supp-tip ph-muted">
+          默认勾选全部已播出缺失集（含中间漏掉的集），特别篇仅在本地已有特别篇时默认勾选；可按需取消，只会补齐勾选的集。
+        </div>
+        <div class="supp-tools">
+          <el-checkbox
+            :model-value="allChecked"
+            :indeterminate="allIndeterminate"
+            @change="toggleAll"
+          >全选</el-checkbox>
+        </div>
       </div>
       <div v-for="season in seasons" :key="season.seasonNumber" class="supp-season">
         <div class="supp-season-head" @click="toggleSeasonExpand(season.seasonNumber)">
@@ -95,6 +100,13 @@ const expandedSeasons = ref(new Set());
 
 const dialogTitle = computed(() => (props.title ? `${props.title} · 选择要补齐的季集` : '选择要补齐的季集'));
 const selectedEpisodeCount = computed(() => selectedEpisodes.value.size);
+const totalEpisodeCount = computed(() => seasons.value.reduce((sum, season) => sum + season.missing.length, 0));
+const allChecked = computed(
+  () => totalEpisodeCount.value > 0 && selectedEpisodes.value.size >= totalEpisodeCount.value,
+);
+const allIndeterminate = computed(
+  () => selectedEpisodes.value.size > 0 && selectedEpisodes.value.size < totalEpisodeCount.value,
+);
 
 function epKey(seasonNumber, episodeNumber) {
   return `${Number(seasonNumber)}:${Number(episodeNumber)}`;
@@ -106,8 +118,19 @@ function coverOf(seasonNumber) {
   return props.seasonCoverMap?.[Number(seasonNumber)] || null;
 }
 
-/** 默认勾选全部已播出缺失集（含中间空洞，例如库里只有 1、3、已更新到 10 时勾选 2、4-10） */
+/** 默认勾选全部已播出缺失集（含中间空洞，例如库里只有 1、3、已更新到 10 时勾选 2、4-10）；
+ * 特别篇（S0）只有本地已有特别篇时才默认勾选，避免无特别篇的剧集默认去补 SP。 */
 function defaultSelectedKeys(list) {
+  const keys = new Set();
+  for (const season of list) {
+    if (Number(season.seasonNumber) === 0 && !(Number(season.availableEpisodeCount) > 0)) continue;
+    for (const ep of season.missing || []) keys.add(epKey(season.seasonNumber, ep.episodeNumber));
+  }
+  return keys;
+}
+
+/** 全选：包含特别篇在内的全部可补缺失集 */
+function allEpisodeKeys(list) {
   const keys = new Set();
   for (const season of list) {
     for (const ep of season.missing || []) keys.add(epKey(season.seasonNumber, ep.episodeNumber));
@@ -193,10 +216,14 @@ function toggleEpisode(seasonNumber, episodeNumber, checked) {
   selectedEpisodes.value = next;
 }
 function selectAll() {
-  selectedEpisodes.value = defaultSelectedKeys(seasons.value);
+  selectedEpisodes.value = allEpisodeKeys(seasons.value);
 }
 function clearAll() {
   selectedEpisodes.value = new Set();
+}
+function toggleAll(checked) {
+  if (checked) selectAll();
+  else clearAll();
 }
 
 async function confirm() {
@@ -228,8 +255,35 @@ async function confirm() {
 </script>
 
 <style scoped>
-.supp-tip { font-size: 14px; line-height: 1.5; }
-.supp-tools { display: flex; gap: 6px; margin-top: 4px; }
+.supp-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 4px 0 14px;
+}
+.supp-tip {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.supp-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 26px;
+  padding-right: 13px;
+  white-space: nowrap;
+}
+.supp-tools :deep(.el-checkbox) {
+  height: 26px;
+  margin-right: 0;
+}
+.supp-tools :deep(.el-checkbox__label) {
+  font-size: 14px;
+  padding-left: 8px;
+}
 /* 补缺失集选择弹窗 */
 .supp-season {
   border: 1px solid var(--ph-border);

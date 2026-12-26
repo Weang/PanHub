@@ -3,6 +3,7 @@ import { request, requestJson, UpstreamError } from '../http.js';
 import { Errors } from '../../utils/errors.js';
 import { normalizeTitle } from '../normalize.js';
 import { createLogger } from '../../utils/logger.js';
+import { applyReleaseSimToTmdbResponse } from '../../utils/releaseSim.js';
 
 const logger = createLogger({ module: 'tmdb' });
 
@@ -45,7 +46,8 @@ export class TmdbAdapter {
         retries,
         logger: this.logger,
       });
-      return data;
+      // [dev] 发布进度模拟（仅 NODE_ENV=development 且显式开启时生效，生产环境直接原样返回）
+      return applyReleaseSimToTmdbResponse(pathname, data);
     } catch (error) {
       if (error instanceof UpstreamError && (error.status === 401 || error.status === 403)) {
         throw Errors.upstreamAuth('TMDB 认证失败：请检查 API Key / Read Access Token 是否正确');

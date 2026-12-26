@@ -169,22 +169,29 @@ test('缺陷3：预定触发任务立即返回，不阻塞队列 worker；轮询
   assert.equal(reservationRepo.getReservation(reservation.id).status, 'running');
 
   // 本地未出现：保持 running，不误判失败
-  assert.deepEqual(checkRunningReservations({ now: Date.now() }), { done: 0, failed: 0 });
+  assert.deepEqual(checkRunningReservations({ now: Date.now() }), { done: 0, noResource: 0 });
   assert.equal(reservationRepo.getReservation(reservation.id).status, 'running');
 
-  // 本地出现且有文件：补建追更规则并标记完成
+  // 本地出现且有文件 + 存在未来未播集（连载中）：加入追更并标记完成、移出预定列表
   const localId = insertSeries({ tmdbId: '930010', title: '预定轮询剧', fileCount: 1 });
-  assert.deepEqual(checkRunningReservations({ now: Date.now() }), { done: 1, failed: 0 });
+  getDb()
+    .prepare(
+      `INSERT INTO episode (media_item_id, season_number, episode_number, air_date, source, aired)
+       VALUES (?, 1, 2, '2099-01-01', 'tmdb', 0)`,
+    )
+    .run(localId);
+  assert.deepEqual(checkRunningReservations({ now: Date.now() }), { done: 1, noResource: 0 });
   assert.equal(reservationRepo.getReservation(reservation.id).status, 'done');
   assert.ok(getDb().prepare('SELECT 1 FROM follow_rule WHERE media_item_id = ?').get(localId));
+  assert.ok(!reservationRepo.listReservations().some((item) => item.id === reservation.id), '找到资源后应移出预定列表');
 });
 
-test('缺陷3：预定超过等待时间仍未入库时标记失败', () => {
+test('缺陷3：预定超过等待时间仍未入库时标记暂未找到资源，不提示失败', () => {
   const reservation = reservationRepo.createReservation({ tmdbId: '930011', type: 'movie', title: '超时预定', releaseDate: dueDateKey() });
   reservationRepo.markRunning(reservation.id, null);
   const now = Date.now() + 21 * 60000;
-  assert.deepEqual(checkRunningReservations({ now }), { done: 0, failed: 1 });
+  assert.deepEqual(checkRunningReservations({ now }), { done: 0, noResource: 1 });
   const row = reservationRepo.getReservation(reservation.id);
-  assert.equal(row.status, 'failed');
-  assert.match(row.last_error, /超时/);
+  assert.equal(row.status, 'no_resource');
+  assert.equal(row.last_error, null);
 });

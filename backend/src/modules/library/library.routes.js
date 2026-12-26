@@ -13,7 +13,7 @@ router.post('/', (req, res) => {
   created(res, { ...result.server, probeTaskId: result.probeTaskId, syncTaskId: result.syncTaskId });
 });
 
-// 进入影视库/缺失剧集/自动追更页面时触发：同步所有开启自动同步的服务器
+// 手动「同步媒体服务器」：同步所有启用中的服务器
 router.post('/sync-all', (req, res) => {
   ok(res, service.syncAllServers(), 202);
 });

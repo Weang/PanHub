@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="下载管理" description="查看「添加入库」时勾选下载到本地的记录。入库任务整理完成后，下载由独立任务在后台执行，可在此查看进度。">
+    <PageHeader title="下载管理" description="查看「添加入库」时勾选下载到本地的记录，同一部剧集/电影的多次下载会归到一个分组。入库任务整理完成后，下载由独立任务在后台执行，可在此查看进度。">
       <template #actions>
         <el-button type="primary" @click="$router.push('/resource-search')">
           <el-icon><Search /></el-icon>
@@ -17,139 +17,144 @@
           type="button"
           class="type-tab"
           :class="{ 'is-active': activeTab === tab.key }"
-          @click="activeTab = tab.key"
+          @click="selectTab(tab.key)"
         >{{ tab.label }}</button>
       </div>
-      <span class="ph-muted" style="font-size: 14.5px">共 {{ total }} 条下载记录</span>
+      <span class="ph-muted" style="font-size: 14.5px">共 {{ totalGroups }} 个分组 · {{ totalRuns }} 条下载记录</span>
     </div>
 
     <div class="ph-card" style="margin-top: 14px">
       <el-table
         v-loading="loading"
-        :data="visibleRuns"
+        :data="groups"
         size="small"
-        row-key="id"
+        row-key="key"
         :expand-row-keys="expandedKeys"
-        :row-class-name="runRowClass"
-        @row-click="onRowClick"
-        @expand-change="onExpandChange"
+        :row-class-name="groupRowClass"
+        @row-click="onGroupRowClick"
+        @expand-change="onGroupExpandChange"
       >
         <el-table-column type="expand">
-          <template #default="{ row }">
-            <div class="file-progress-title">文件下载进度（{{ (row.fileStates || []).length }}）</div>
-            <el-table :data="row.fileStates || []" size="small" class="file-progress-table" row-key="fid">
-              <el-table-column label="文件" min-width="220">
-                <template #default="{ row: file }">
-                  <div class="file-name" :title="file.destPath || file.name">{{ file.name || '—' }}</div>
-                </template>
-              </el-table-column>
-              <el-table-column label="状态" width="100">
-                <template #default="{ row: file }">
-                  <el-tag :type="fileStatusTag(file.status)" size="small" effect="light">{{ fileStatusText(file.status) }}</el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="进度" min-width="180">
-                <template #default="{ row: file }">
-                  <el-progress
-                    v-if="file.total > 0 && ['downloading', 'completed'].includes(file.status)"
-                    :percentage="filePercent(file)"
-                    :status="file.status === 'completed' ? 'success' : undefined"
-                  />
-                  <span v-else class="ph-muted">—</span>
-                </template>
-              </el-table-column>
-              <el-table-column label="大小" width="120" align="right">
-                <template #default="{ row: file }">
-                  <span class="ph-muted">{{ file.total > 0 ? formatBytes(file.total) : '—' }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column label="操作" width="90" align="center">
-                <template #default="{ row: file }">
-                  <el-button
-                    v-if="canPauseFile(row, file)"
-                    size="small"
-                    plain
-                    :loading="fileActionKey === `${row.id}:${file.fid}`"
-                    @click.stop="pauseFile(row, file)"
-                  >暂停</el-button>
-                  <el-button
-                    v-else-if="canResumeFile(row, file)"
-                    size="small"
-                    type="primary"
-                    plain
-                    :loading="fileActionKey === `${row.id}:${file.fid}`"
-                    @click.stop="resumeFile(row, file)"
-                  >继续</el-button>
-                  <span v-else class="ph-muted">—</span>
-                </template>
-              </el-table-column>
-            </el-table>
+          <template #default="{ row: group }">
+            <div class="group-files" @click.stop>
+              <div class="group-files-title">文件下载进度（{{ groupFiles(group).length }}）</div>
+              <el-table :data="groupFiles(group)" size="small" class="file-progress-table" :row-key="fileRowKey">
+                <el-table-column label="文件" min-width="220">
+                  <template #default="{ row: file }">
+                    <div class="file-name" :title="file.destPath || file.name">{{ file.name || '—' }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="状态" width="100">
+                  <template #default="{ row: file }">
+                    <el-tag :type="fileStatusTag(file.status)" size="small" effect="light">{{ fileStatusText(file.status) }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="进度" min-width="180">
+                  <template #default="{ row: file }">
+                    <el-progress
+                      v-if="file.total > 0 && ['downloading', 'completed'].includes(file.status)"
+                      :percentage="filePercent(file)"
+                      :status="file.status === 'completed' ? 'success' : undefined"
+                    />
+                    <span v-else class="ph-muted">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="大小" width="120" align="right">
+                  <template #default="{ row: file }">
+                    <span class="ph-muted">{{ file.total > 0 ? formatBytes(file.total) : '—' }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="90" align="center">
+                  <template #default="{ row: file }">
+                    <el-button
+                      v-if="canPauseFile(file)"
+                      size="small"
+                      plain
+                      :loading="fileActionKey === `${file.runId}:${file.fid}`"
+                      @click.stop="pauseFile(group, file)"
+                    >暂停</el-button>
+                    <el-button
+                      v-else-if="canResumeFile(file)"
+                      size="small"
+                      type="primary"
+                      plain
+                      :loading="fileActionKey === `${file.runId}:${file.fid}`"
+                      @click.stop="resumeFile(group, file)"
+                    >继续</el-button>
+                    <span v-else class="ph-muted">—</span>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column label="影视" min-width="200">
-          <template #default="{ row }">
-            <div class="run-title">{{ row.title || `TMDB ${row.tmdbId}` }}</div>
-            <div class="ph-muted run-sub">{{ row.type === 'series' ? '电视剧' : '电影' }}<template v-if="row.year"> · {{ row.year }}</template></div>
+        <el-table-column label="影视" min-width="140">
+          <template #default="{ row: group }">
+            <div class="run-title">{{ group.title || `TMDB ${group.tmdbId}` }}</div>
+            <div class="ph-muted run-sub">
+              {{ group.type === 'series' ? '电视剧' : '电影' }}
+              <template v-if="group.runs.length > 1"> · {{ group.runs.length }} 次下载</template>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="statusTag(row.status)" size="small" effect="light">{{ statusText(row.status) }}</el-tag>
+          <template #default="{ row: group }">
+            <el-tag :type="statusTag(group.status)" size="small" effect="light">{{ statusText(group.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="下载进度" width="120" align="center">
-          <template #default="{ row }">{{ row.downloadedFiles ?? 0 }} / {{ row.totalFiles ?? 0 }}</template>
+        <el-table-column label="下载进度" width="90" align="center">
+          <template #default="{ row: group }">{{ group.downloadedFiles ?? 0 }} / {{ group.totalFiles ?? 0 }}</template>
         </el-table-column>
-        <el-table-column label="下载速度" width="110" align="center">
-          <template #default="{ row }">
-            <span v-if="row.status === 'running'" class="run-speed">{{ speedText(row) }}</span>
+        <el-table-column label="下载速度" width="96" align="center">
+          <template #default="{ row: group }">
+            <span v-if="hasRunning(group)" class="run-speed">{{ groupSpeedText(group) }}</span>
             <span v-else class="ph-muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="删除网盘文件" width="120" align="center">
-          <template #default="{ row }">{{ row.deletedCloudFiles ?? 0 }}</template>
+        <el-table-column label="删除网盘" width="96" align="center">
+          <template #default="{ row: group }">{{ group.deletedCloudFiles ?? 0 }}</template>
         </el-table-column>
-        <el-table-column label="本地目录" min-width="200">
-          <template #default="{ row }"><span class="ph-muted">{{ row.localDir || '—' }}</span></template>
+        <el-table-column label="本地目录" min-width="140">
+          <template #default="{ row: group }"><span class="ph-muted" :title="group.localDir || ''">{{ group.localDir || '—' }}</span></template>
         </el-table-column>
-        <el-table-column label="创建时间" width="160">
-          <template #default="{ row }"><span class="ph-muted">{{ formatDateTime(row.createdAt) }}</span></template>
+        <el-table-column label="创建时间" width="140">
+          <template #default="{ row: group }"><span class="ph-muted">{{ formatDateTime(group.createdAt) }}</span></template>
         </el-table-column>
         <el-table-column label="操作" width="150" align="center" fixed="right">
-          <template #default="{ row }">
+          <template #default="{ row: group }">
             <div class="row-actions">
               <el-button
-                v-if="['pending', 'running'].includes(row.status)"
+                v-if="hasPausable(group)"
                 size="small"
                 plain
-                :loading="rowActionId === row.id && rowActionType === 'pause'"
-                @click.stop="pauseRun(row)"
+                :loading="groupActionKey === `${group.key}:pause`"
+                @click.stop="pauseGroup(group)"
               >暂停</el-button>
               <el-button
-                v-else-if="row.status === 'paused'"
+                v-if="hasPaused(group)"
                 type="primary"
                 size="small"
                 plain
-                :loading="rowActionId === row.id && rowActionType === 'resume'"
-                @click.stop="resumeRun(row)"
+                :loading="groupActionKey === `${group.key}:resume`"
+                @click.stop="resumeGroup(group)"
               >继续</el-button>
               <el-button
-                v-if="['pending', 'running', 'paused'].includes(row.status)"
+                v-if="hasCancellable(group)"
                 type="danger"
                 size="small"
                 plain
-                :loading="cancellingId === row.id"
-                @click.stop="cancelRun(row)"
+                :loading="groupActionKey === `${group.key}:cancel`"
+                @click.stop="cancelGroup(group)"
               >取消</el-button>
               <el-button
-                v-else-if="row.status === 'cancelled'"
+                v-if="hasCancelled(group)"
                 type="danger"
                 size="small"
                 plain
-                :loading="deletingId === row.id"
-                @click.stop="deleteRun(row)"
+                :loading="groupActionKey === `${group.key}:delete`"
+                @click.stop="deleteGroup(group)"
               >删除</el-button>
-              <span v-else class="ph-muted">—</span>
+              <span v-if="!hasGroupActions(group)" class="ph-muted">—</span>
             </div>
           </template>
         </el-table-column>
@@ -162,10 +167,10 @@
         </template>
       </el-table>
 
-      <div v-if="runs.length" class="load-more">
+      <div v-if="groups.length" class="load-more">
         <span v-if="loadingMore" class="ph-muted">加载中…</span>
-        <span v-else-if="hasMore" class="ph-muted">还有更多记录，点击加载更多</span>
-        <span v-else class="ph-muted">已加载全部 {{ total }} 条</span>
+        <span v-else-if="hasMore" class="ph-muted">还有更多分组，点击加载更多</span>
+        <span v-else class="ph-muted">已加载全部 {{ totalGroups }} 个分组</span>
         <el-button v-if="hasMore && !loadingMore" size="small" text type="primary" @click="loadMore">加载更多</el-button>
       </div>
     </div>
@@ -173,7 +178,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Download, Search } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -189,26 +194,17 @@ const statusTabs = [
 ];
 
 const activeTab = ref('all');
-const runs = ref([]);
-const cancellingId = ref(null);
-const deletingId = ref(null);
-const rowActionId = ref(null);
-const rowActionType = ref('');
+const groups = ref([]);
+const groupActionKey = ref('');
 const fileActionKey = ref('');
 const expandedKeys = ref([]);
-const total = ref(0);
+const totalGroups = ref(0);
+const totalRuns = ref(0);
 const page = ref(1);
 const loading = ref(true);
 const loadingMore = ref(false);
 const hasMore = ref(false);
-const pageSize = 50;
-
-const visibleRuns = computed(() => {
-  if (activeTab.value === 'active') return runs.value.filter((item) => ['pending', 'running', 'paused'].includes(item.status));
-  if (activeTab.value === 'completed') return runs.value.filter((item) => item.status === 'completed' || item.status === 'partial');
-  if (activeTab.value === 'failed') return runs.value.filter((item) => item.status === 'failed');
-  return runs.value;
-});
+const pageSize = 30;
 
 function statusTag(status) {
   return { pending: 'info', running: 'warning', paused: 'info', completed: 'success', partial: 'warning', failed: 'danger', cancelled: 'info' }[status] || 'info';
@@ -226,13 +222,61 @@ function fileStatusTag(status) {
   return { pending: 'info', downloading: 'warning', paused: 'info', completed: 'success', failed: 'danger', cancelled: 'info' }[status] || 'info';
 }
 
-function canPauseFile(run, file) {
-  return ['pending', 'running'].includes(run.status) && ['pending', 'downloading'].includes(file.status);
+function hasRunning(group) {
+  return group.runs.some((run) => run.status === 'running');
 }
 
-function canResumeFile(run, file) {
+function hasPausable(group) {
+  return group.runs.some((run) => ['pending', 'running'].includes(run.status));
+}
+
+function hasPaused(group) {
+  return group.runs.some((run) => run.status === 'paused');
+}
+
+function hasCancellable(group) {
+  return group.runs.some((run) => ['pending', 'running', 'paused'].includes(run.status));
+}
+
+function hasCancelled(group) {
+  return group.runs.some((run) => run.status === 'cancelled');
+}
+
+function hasGroupActions(group) {
+  return hasPausable(group) || hasPaused(group) || hasCancellable(group) || hasCancelled(group);
+}
+
+function findRun(group, runId) {
+  return (group.runs || []).find((run) => run.id === runId) || null;
+}
+
+/** 把分组下所有下载记录的文件进度合并成一个列表（不再区分下载批次） */
+function groupFiles(group) {
+  const files = [];
+  for (const run of group.runs || []) {
+    (run.fileStates || []).forEach((state, index) => {
+      files.push({
+        ...state,
+        runId: run.id,
+        runStatus: run.status,
+        fileIndex: index,
+      });
+    });
+  }
+  return files;
+}
+
+function fileRowKey(file) {
+  return `${file.runId}:${file.fid}:${file.fileIndex}`;
+}
+
+function canPauseFile(file) {
+  return ['pending', 'running'].includes(file.runStatus) && ['pending', 'downloading'].includes(file.status);
+}
+
+function canResumeFile(file) {
   return file.status === 'paused'
-    && (run.status === 'paused' || ['pending', 'running'].includes(run.status));
+    && (file.runStatus === 'paused' || ['pending', 'running'].includes(file.runStatus));
 }
 
 function filePercent(file) {
@@ -240,61 +284,44 @@ function filePercent(file) {
   return Math.min(100, Math.round((file.received / file.total) * 100));
 }
 
-function speedText(row) {
-  const speed = Number(row.speedBps) || 0;
+function groupSpeedText(group) {
+  const speed = Number(group.speedBps) || 0;
   if (speed <= 0) return '测速中…';
   return `${formatBytes(speed)}/s`;
 }
 
-async function cancelRun(row) {
-  try {
-    await ElMessageBox.confirm(
-      `取消后「${row.title || `TMDB ${row.tmdbId}`}」的下载会停止，本地已下载文件将被清理，并撤销这次入库。确定继续吗？`,
-      '取消下载',
-      { type: 'warning', confirmButtonText: '确定取消', cancelButtonText: '返回' },
-    );
-  } catch {
-    return;
-  }
-  cancellingId.value = row.id;
-  try {
-    const result = await api.downloads.cancel(row.id);
-    const updated = result?.data || result;
-    const idx = runs.value.findIndex((item) => item.id === row.id);
-    if (idx >= 0) runs.value[idx] = { ...runs.value[idx], ...updated };
-    ElMessage.success('已取消下载并撤销入库');
-  } catch (error) {
-    ElMessage.error(error.message || '取消失败');
-  } finally {
-    cancellingId.value = null;
-  }
+function selectTab(key) {
+  if (activeTab.value === key) return;
+  activeTab.value = key;
+  expandedKeys.value = [];
+  load(true);
 }
 
-function runRowClass({ row }) {
-  return expandedKeys.value.includes(row.id) ? 'run-row is-expanded' : 'run-row';
+function groupRowClass({ row }) {
+  return expandedKeys.value.includes(row.key) ? 'run-row is-expanded' : 'run-row';
 }
 
-function onExpandChange(row, expandedRows) {
+function onGroupExpandChange(row, expandedRows) {
   if (Array.isArray(expandedRows)) {
-    expandedKeys.value = expandedRows.map((item) => item.id);
+    expandedKeys.value = expandedRows.map((item) => item.key);
   } else {
     expandedKeys.value = expandedRows
-      ? [...new Set([...expandedKeys.value, row.id])]
-      : expandedKeys.value.filter((id) => id !== row.id);
+      ? [...new Set([...expandedKeys.value, row.key])]
+      : expandedKeys.value.filter((key) => key !== row.key);
   }
 }
 
-function onRowClick(row, column, event) {
+function onGroupRowClick(row, column, event) {
   // 箭头本身由表格展开逻辑处理，这里只响应行其他区域的点击
   if (event?.target?.closest?.('.el-table__expand-icon')) return;
-  if (expandedKeys.value.includes(row.id)) {
-    expandedKeys.value = expandedKeys.value.filter((id) => id !== row.id);
+  if (expandedKeys.value.includes(row.key)) {
+    expandedKeys.value = expandedKeys.value.filter((key) => key !== row.key);
   } else {
-    expandedKeys.value = [...expandedKeys.value, row.id];
+    expandedKeys.value = [...expandedKeys.value, row.key];
   }
 }
 
-// 把接口返回的最新下载记录原地同步到当前行
+// 把接口返回的最新下载记录原地同步到当前行，避免整表重渲染
 function applyRunUpdate(row, updated) {
   if (!updated) return;
   for (const key of ['status', 'downloadedFiles', 'deletedCloudFiles', 'message', 'error', 'speedBps', 'receivedBytes', 'totalBytes', 'finishedAt', 'updatedAt']) {
@@ -303,40 +330,16 @@ function applyRunUpdate(row, updated) {
   patchFileStates(row, updated.fileStates);
 }
 
-async function pauseRun(row) {
-  rowActionId.value = row.id;
-  rowActionType.value = 'pause';
-  try {
-    const result = await api.downloads.pauseRun(row.id);
-    applyRunUpdate(row, result);
-    ElMessage.success('已暂停下载');
-  } catch (error) {
-    ElMessage.error(error.message || '暂停失败');
-  } finally {
-    rowActionId.value = null;
-    rowActionType.value = '';
-  }
+async function refreshSilently() {
+  await load(true, { silent: true });
 }
 
-async function resumeRun(row) {
-  rowActionId.value = row.id;
-  rowActionType.value = 'resume';
+async function pauseFile(group, file) {
+  const run = findRun(group, file.runId);
+  if (!run) return;
+  fileActionKey.value = `${file.runId}:${file.fid}`;
   try {
-    const result = await api.downloads.resumeRun(row.id);
-    applyRunUpdate(row, result);
-    ElMessage.success('已继续下载');
-  } catch (error) {
-    ElMessage.error(error.message || '继续失败');
-  } finally {
-    rowActionId.value = null;
-    rowActionType.value = '';
-  }
-}
-
-async function pauseFile(run, file) {
-  fileActionKey.value = `${run.id}:${file.fid}`;
-  try {
-    const result = await api.downloads.pauseFile(run.id, file.fid);
+    const result = await api.downloads.pauseFile(file.runId, file.fid);
     applyRunUpdate(run, result);
   } catch (error) {
     ElMessage.error(error.message || '暂停文件失败');
@@ -345,11 +348,14 @@ async function pauseFile(run, file) {
   }
 }
 
-async function resumeFile(run, file) {
-  fileActionKey.value = `${run.id}:${file.fid}`;
+async function resumeFile(group, file) {
+  const run = findRun(group, file.runId);
+  if (!run) return;
+  fileActionKey.value = `${file.runId}:${file.fid}`;
   try {
-    const result = await api.downloads.resumeFile(run.id, file.fid);
+    const result = await api.downloads.resumeFile(file.runId, file.fid);
     applyRunUpdate(run, result);
+    await refreshSilently();
   } catch (error) {
     ElMessage.error(error.message || '继续文件失败');
   } finally {
@@ -357,49 +363,124 @@ async function resumeFile(run, file) {
   }
 }
 
-async function deleteRun(row) {
+async function pauseGroup(group) {
+  const targets = group.runs.filter((run) => ['pending', 'running'].includes(run.status));
+  if (!targets.length) return;
+  groupActionKey.value = `${group.key}:pause`;
+  try {
+    for (const run of targets) {
+      const result = await api.downloads.pauseRun(run.id);
+      applyRunUpdate(run, result);
+    }
+    ElMessage.success('已暂停该分组下载');
+    await refreshSilently();
+  } catch (error) {
+    ElMessage.error(error.message || '暂停失败');
+  } finally {
+    groupActionKey.value = '';
+  }
+}
+
+async function resumeGroup(group) {
+  const targets = group.runs.filter((run) => run.status === 'paused');
+  if (!targets.length) return;
+  groupActionKey.value = `${group.key}:resume`;
+  try {
+    for (const run of targets) {
+      const result = await api.downloads.resumeRun(run.id);
+      applyRunUpdate(run, result);
+    }
+    ElMessage.success('已继续该分组下载');
+    await refreshSilently();
+  } catch (error) {
+    ElMessage.error(error.message || '继续失败');
+  } finally {
+    groupActionKey.value = '';
+  }
+}
+
+async function cancelGroup(group) {
+  const targets = group.runs.filter((run) => ['pending', 'running', 'paused'].includes(run.status));
+  if (!targets.length) return;
+  try {
+    const tip = targets.length > 1
+      ? `取消后「${group.title || `TMDB ${group.tmdbId}`}」该分组下 ${targets.length} 个进行/暂停中的下载会停止，本地已下载文件将被清理，并撤销对应入库。确定继续吗？`
+      : `取消后「${group.title || `TMDB ${group.tmdbId}`}」的下载会停止，本地已下载文件将被清理，并撤销这次入库。确定继续吗？`;
+    await ElMessageBox.confirm(tip, '取消下载', { type: 'warning', confirmButtonText: '确定取消', cancelButtonText: '返回' });
+  } catch {
+    return;
+  }
+  groupActionKey.value = `${group.key}:cancel`;
+  try {
+    for (const run of targets) {
+      const result = await api.downloads.cancel(run.id);
+      applyRunUpdate(run, result);
+    }
+    ElMessage.success('已取消该分组下载并撤销入库');
+    await refreshSilently();
+  } catch (error) {
+    ElMessage.error(error.message || '取消失败');
+  } finally {
+    groupActionKey.value = '';
+  }
+}
+
+async function deleteGroup(group) {
+  const targets = group.runs.filter((run) => run.status === 'cancelled');
+  if (!targets.length) return;
   try {
     await ElMessageBox.confirm(
-      `确定删除这条已取消的下载记录吗？`,
+      targets.length > 1 ? `确定删除该分组下 ${targets.length} 条已取消的下载记录吗？` : '确定删除这条已取消的下载记录吗？',
       '删除下载记录',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '返回' },
     );
   } catch {
     return;
   }
-  deletingId.value = row.id;
+  groupActionKey.value = `${group.key}:delete`;
   try {
-    await api.downloads.remove(row.id);
-    runs.value = runs.value.filter((item) => item.id !== row.id);
-    total.value = Math.max(0, total.value - 1);
-    hasMore.value = runs.value.length < total.value;
+    for (const run of targets) {
+      await api.downloads.remove(run.id);
+    }
     ElMessage.success('已删除下载记录');
+    await refreshSilently();
   } catch (error) {
     ElMessage.error(error.message || '删除失败');
   } finally {
-    deletingId.value = null;
+    groupActionKey.value = '';
   }
 }
 
-async function load(reset = true) {
-  if (reset) loading.value = true;
-  else loadingMore.value = true;
+function cleanupExpandedState() {
+  const keys = new Set(groups.value.map((group) => group.key));
+  expandedKeys.value = expandedKeys.value.filter((key) => keys.has(key));
+}
+
+async function load(reset = true, { silent = false } = {}) {
+  if (reset) {
+    if (!silent) loading.value = true;
+  } else {
+    loadingMore.value = true;
+  }
   const nextPage = reset ? 1 : page.value + 1;
   try {
-    const result = await api.downloads.runs({ page: nextPage, pageSize });
+    const result = await api.downloads.groups({ page: nextPage, pageSize, tab: activeTab.value });
     const items = Array.isArray(result?.items) ? result.items : [];
-    runs.value = reset ? items : [...runs.value, ...items];
-    total.value = Number(result?.total) || 0;
+    groups.value = reset ? items : [...groups.value, ...items];
+    totalGroups.value = Number(result?.total) || 0;
+    totalRuns.value = Number(result?.totalRuns) || 0;
     page.value = nextPage;
-    hasMore.value = runs.value.length < total.value;
+    hasMore.value = groups.value.length < totalGroups.value;
+    if (reset) cleanupExpandedState();
   } catch {
     if (reset) {
-      runs.value = [];
-      total.value = 0;
+      groups.value = [];
+      totalGroups.value = 0;
+      totalRuns.value = 0;
       hasMore.value = false;
     }
   } finally {
-    loading.value = false;
+    if (!silent) loading.value = false;
     loadingMore.value = false;
   }
 }
@@ -427,28 +508,54 @@ function patchFileStates(target, nextStates) {
   });
 }
 
-function patchRuns(items) {
-  const byId = new Map(items.map((item) => [item.id, item]));
-  for (const run of runs.value) {
-    const next = byId.get(run.id);
-    if (!next) continue;
-    for (const key of ['status', 'downloadedFiles', 'deletedCloudFiles', 'message', 'error', 'speedBps', 'receivedBytes', 'totalBytes', 'finishedAt', 'updatedAt']) {
-      if (next[key] !== undefined && run[key] !== next[key]) run[key] = next[key];
-    }
-    patchFileStates(run, next.fileStates);
+function patchRun(run, next) {
+  for (const key of ['status', 'downloadedFiles', 'deletedCloudFiles', 'message', 'error', 'speedBps', 'receivedBytes', 'totalBytes', 'finishedAt', 'updatedAt']) {
+    if (next[key] !== undefined && run[key] !== next[key]) run[key] = next[key];
   }
+  patchFileStates(run, next.fileStates);
+}
+
+/** 轮询同步分组数据，返回结构是否变化（如批次完成/被过滤，需要整页重载） */
+function patchGroups(items) {
+  const byKey = new Map(items.map((item) => [item.key, item]));
+  let structureChanged = false;
+  groups.value.forEach((group, index) => {
+    const next = byKey.get(group.key);
+    if (!next) {
+      // 超出轮询页的旧分组不处理；页内的说明该分组已不在当前页签结果中
+      if (index < items.length) structureChanged = true;
+      return;
+    }
+    const sameRuns = group.runs.length === next.runs.length
+      && group.runs.every((run, runIndex) => run.id === next.runs[runIndex].id);
+    if (!sameRuns) {
+      structureChanged = true;
+      return;
+    }
+    for (const key of ['status', 'totalFiles', 'downloadedFiles', 'deletedCloudFiles', 'speedBps', 'receivedBytes', 'totalBytes', 'localDir', 'createdAt', 'updatedAt']) {
+      if (next[key] !== undefined && group[key] !== next[key]) group[key] = next[key];
+    }
+    if (Array.isArray(next.localDirs)) group.localDirs = next.localDirs;
+    group.runs.forEach((run, runIndex) => patchRun(run, next.runs[runIndex]));
+  });
+  return structureChanged;
 }
 
 async function pollActive() {
-  if (polling) return;
-  const hasActive = runs.value.some((item) => ['pending', 'running'].includes(item.status));
-  if (!hasActive || !runs.value.length) return;
+  if (polling || loading.value) return;
+  const hasActive = groups.value.some((group) => group.runs.some((run) => ['pending', 'running'].includes(run.status)));
+  if (!hasActive || !groups.value.length) return;
   polling = true;
   try {
-    const count = Math.min(Math.max(runs.value.length, 1), 100);
-    const result = await api.downloads.runs({ page: 1, pageSize: count });
+    const count = Math.min(Math.max(groups.value.length, 1), 100);
+    const result = await api.downloads.groups({ page: 1, pageSize: count, tab: activeTab.value });
     const items = Array.isArray(result?.items) ? result.items : [];
-    if (items.length) patchRuns(items);
+    if (!items.length) {
+      if (groups.value.length) await refreshSilently();
+      return;
+    }
+    const structureChanged = patchGroups(items);
+    if (structureChanged) await refreshSilently();
   } catch {
     // 轮询失败不打断页面
   } finally {
@@ -508,8 +615,9 @@ onBeforeUnmount(() => {
 .run-speed { font-size: 12.5px; color: var(--ph-accent); }
 .row-actions { display: inline-flex; align-items: center; gap: 4px; }
 .row-actions .el-button + .el-button { margin-left: 0; }
-.file-progress-title { padding: 6px 24px 4px; font-size: 13.5px; font-weight: 600; color: var(--ph-text-2); }
-.file-progress-table { margin: 0 24px 14px; width: calc(100% - 48px); }
+.group-files { padding: 4px 0 8px; }
+.group-files-title { padding: 4px 24px 6px; font-size: 13px; font-weight: 600; color: var(--ph-text-2); }
+.file-progress-table { margin: 0 24px 8px; width: calc(100vw - 320px); max-width: calc(100% - 48px); }
 .file-name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .load-more { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; font-size: 13.5px; }
 </style>

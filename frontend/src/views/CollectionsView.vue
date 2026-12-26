@@ -287,10 +287,9 @@ onMounted(load);
   overflow: hidden;
   background: var(--ph-panel);
   cursor: pointer;
-  transition: transform 0.15s ease, border-color 0.15s ease;
+  transition: border-color 0.15s ease;
 }
 .collection-card:hover {
-  transform: translateY(-2px);
   border-color: var(--ph-accent);
 }
 .collection-cover {

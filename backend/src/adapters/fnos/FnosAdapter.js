@@ -118,6 +118,8 @@ export function extractMediaFile(raw = {}) {
   const guessed = fileName ? qualityFromFileName(fileName) : null;
   const audioCodec = stream.audio_type && String(stream.audio_type) !== 'null' ? String(stream.audio_type) : null;
   const videoCodec = raw.video_codec || raw.videoCodec || guessed?.codec || null;
+  const addedAtRaw = raw.added_at || raw.DateCreated || raw.date_created || null;
+  const addedDate = addedAtRaw ? new Date(addedAtRaw) : null;
   return {
     path: path || fileName,
     sizeBytes: toNumber(raw.size ?? raw.size_bytes),
@@ -127,7 +129,8 @@ export function extractMediaFile(raw = {}) {
     width: null,
     height: null,
     resolution: resolution || guessed?.resolution || null,
-    addedAt: raw.ts ? new Date(Number(raw.ts) * 1000).toISOString() : null,
+    // 飞牛 TrimMedia 的 ts 不是入库时间（多为 0 或播放进度），入库时间取 8005 Jellyfin 接口的 DateCreated
+    addedAt: addedDate && !Number.isNaN(addedDate.getTime()) ? addedDate.toISOString() : null,
   };
 }
 
@@ -556,9 +559,12 @@ export class FnosAdapter extends MediaServerAdapter {
     // 从飞牛 8005 Jellyfin 接口补真实路径（TrimMedia 接口不返回）
     await this.jellyfinPaths.ensureLoaded();
     for (const raw of pageResult.items) {
-      if (raw.path || raw.file_path) continue;
-      const path = this.jellyfinPaths.moviePath(raw.title);
-      if (path) { raw.file_path = path; raw.path = path; }
+      const entry = this.jellyfinPaths.movieEntry
+        ? this.jellyfinPaths.movieEntry(raw.title)
+        : { path: this.jellyfinPaths.moviePath?.(raw.title) || null, addedAt: null };
+      if (!entry) continue;
+      if (!raw.path && !raw.file_path && entry.path) { raw.file_path = entry.path; raw.path = entry.path; }
+      if (entry.addedAt) raw.added_at = entry.addedAt;
     }
     const items = pageResult.items.map((raw) => this.normalizeMovie(raw)).filter(Boolean);
     const fetched = fetchedBefore + pageResult.items.length;
@@ -615,22 +621,28 @@ export class FnosAdapter extends MediaServerAdapter {
         const episodeNumber = toNumber(raw.episode_number);
         if (episodeNumber === null) return null;
         const duration = toNumber(raw.duration);
-        if (!raw.path && !raw.file_path) {
-          // TrimMedia 的 episode/list 对很多集不返回 title（只有前几集有），
-          // 必须同时用剧名 + 季 + 集去匹配 Jellyfin 索引，否则会显示「服务器未返回路径」。
-          const path = this.jellyfinPaths.episodePath({
-            seriesTitle,
-            episodeTitle: raw.title || '',
-            seasonNumber: toNumber(raw.season_number) ?? seasonNumber,
-            episodeNumber,
-          });
-          if (path) { raw.file_path = path; raw.path = path; }
+        const season = toNumber(raw.season_number) ?? seasonNumber;
+        // TrimMedia 的 episode/list 对很多集不返回 title（只有前几集有），
+        // 必须同时用剧名 + 季 + 集去匹配 Jellyfin 索引，否则会显示「服务器未返回路径」。
+        // 同时从 Jellyfin 条目补入库时间（DateCreated）。
+        const pathParams = {
+          seriesTitle,
+          episodeTitle: raw.title || '',
+          seasonNumber: season,
+          episodeNumber,
+        };
+        const entry = this.jellyfinPaths.episodeEntry
+          ? this.jellyfinPaths.episodeEntry(pathParams)
+          : { path: this.jellyfinPaths.episodePath(pathParams), addedAt: null };
+        if (entry) {
+          if (!raw.path && !raw.file_path && entry.path) { raw.file_path = entry.path; raw.path = entry.path; }
+          if (entry.addedAt) raw.added_at = entry.addedAt;
         }
         return {
           kind: 'episode',
           externalId: String(raw.guid),
           seriesExternalId: raw.ancestor_guid ? String(raw.ancestor_guid) : null,
-          seasonNumber: toNumber(raw.season_number) ?? seasonNumber,
+          seasonNumber: season,
           episodeNumber,
           title: raw.title || null,
           overview: raw.overview || null,

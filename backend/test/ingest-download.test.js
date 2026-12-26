@@ -91,6 +91,7 @@ test('添加入库：转存到临时目录就地整理 → 下载到本地 → �
   assert.equal(task.status, 'completed', task.error);
   // 入库任务整理完即结束；下载由独立 download.run 任务异步执行，等待它完成
   assert.ok(task.result?.downloadRunId, '入库结果应包含 downloadRunId（已添加到下载）');
+  assert.deepEqual(task.result?.scanTaskIds || [], [], '勾选下载时不应通知媒体库扫描');
   const downloadTask = await waitForDownloadTask(h, createdRun.body.data.run.id);
   assert.equal(downloadTask.status, 'completed', downloadTask.error);
 

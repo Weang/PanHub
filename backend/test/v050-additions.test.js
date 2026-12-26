@@ -68,17 +68,17 @@ after(async () => {
 
 /* ==================== 在线影音库分类 ==================== */
 
-test('分类选项：五个维度齐全，地区名称与聚合值正确', () => {
+test('分类选项：五个维度齐全，仅保留 TMDB，地区名称与聚合值正确', () => {
   const options = discover.discoverOptions();
-  assert.deepEqual(options.sources.map((item) => item.value), ['tmdb', 'douban']);
+  assert.deepEqual(options.sources.map((item) => item.value), ['tmdb']);
   assert.deepEqual(options.types.map((item) => item.value), ['movie', 'tv']);
   assert.deepEqual(options.sorts.map((item) => item.label), ['综合排序', '首播时间', '近期热度', '高分优先']);
 
-  assert.equal(options.genres.movie.find((item) => item.value === '878').tag, '科幻');
+  assert.ok(options.genres.movie.find((item) => item.value === '878' && item.label === '科幻'));
   // 剧集的科幻 genre id 与电影不同，不能混用
   assert.ok(options.genres.tv.find((item) => item.label === '科幻' && item.value === '10765'));
   assert.equal(options.genres.tv.some((item) => item.value === '878'), false);
-  assert.ok(options.doubanGenres.includes('武侠'));
+  assert.equal('doubanGenres' in options, false);
 
   assert.equal(options.regions.find((item) => item.label === '华语').value, 'CN|HK|TW');
   assert.ok(options.regions.find((item) => item.label === '中国香港'));
@@ -87,16 +87,15 @@ test('分类选项：五个维度齐全，地区名称与聚合值正确', () =>
 
   // 兼容旧版下拉的键仍在
   assert.ok(options.tmdb.movie.length > 0);
-  assert.ok(options.douban.movie.includes('热门'));
+  assert.equal('douban' in options, false);
 });
 
 test('年代标签映射为真实日期区间，非法值返回 null', () => {
   const decade = discover.decadeInfo('2020s');
-  assert.equal(decade.tag, '2020年代');
   assert.equal(decade.from, 2020);
   assert.equal(decade.to, 2029);
   assert.equal(discover.decadeInfo('2024').to, 2024);
-  assert.equal(discover.decadeInfo('1990s').tag, '90年代');
+  assert.equal(discover.decadeInfo('1990s').to, 1999);
   assert.equal(discover.decadeInfo('不存在'), null);
 });
 

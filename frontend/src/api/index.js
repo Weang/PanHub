@@ -17,7 +17,7 @@ export const api = {
     test: (id) => http.post(`/libraries/${id}/test`),
     testConfig: (payload) => http.post('/libraries/test-config', payload),
     sync: (id, payload = {}) => http.post(`/libraries/${id}/sync`, payload),
-    /** 进入媒体库/缺失/追更页面时触发：同步所有开启自动同步的媒体服务器 */
+    /** 手动「同步媒体服务器」：同步所有启用中的媒体服务器 */
     syncAll: () => http.post('/libraries/sync-all'),
     scan: (id, libraryExternalId) => http.post(`/libraries/${id}/scan`, { libraryExternalId }),
     libraries: (id) => http.get(`/libraries/${id}/libraries`),
@@ -48,6 +48,8 @@ export const api = {
     pending: (params) => http.get('/media/pending', { params }),
     detail: (id) => http.get(`/media/${id}`),
     episodes: (id, season) => http.get(`/media/${id}/episodes`, { params: season === null ? {} : { season } }),
+    /** 只同步该影视所属的媒体库（mediaItemId，或 tmdbId + type） */
+    refreshLibrary: (payload) => http.post('/media/refresh', payload),
     years: (type) => http.get('/media/years', { params: type ? { type } : {} }),
   },
 
@@ -61,14 +63,14 @@ export const api = {
     types: () => http.get('/tasks/types'),
   },
 
-  /** 在线影音库：TMDB 热门/分类 + 豆瓣热门 */
+  /** 在线影音库（TMDB） */
   discover: {
     options: () => http.get('/discover/options'),
     feed: (params) => http.get('/discover/feed', { params }),
     search: (params) => http.get('/discover/search', { params }),
     tmdbDetail: (params) => http.get('/discover/tmdb-detail', { params }),
+    tmdbRelated: (params) => http.get('/discover/tmdb-related', { params }),
     tmdbSeason: (params) => http.get('/discover/tmdb-season', { params }),
-    doubanCover: (q) => http.get('/discover/douban-cover', { params: { q } }),
   },
 
   resources: {
@@ -97,6 +99,7 @@ export const api = {
   /** 本地下载中心：入库/追更勾选下载后由独立任务异步执行 */
   downloads: {
     activeCount: () => http.get('/downloads/active-count'),
+    groups: (params) => http.get('/downloads/groups', { params }),
     runs: (params) => http.get('/downloads/runs', { params }),
     detail: (id) => http.get(`/downloads/runs/${id}`),
     cancel: (id) => http.post(`/downloads/runs/${id}/cancel`, {}),
@@ -166,6 +169,7 @@ export const api = {
 
   follow: {
     rules: (params) => http.get('/follow/rules', { params }),
+    suggestions: (params) => http.get('/follow/suggestions', { params }),
     rule: (id) => http.get(`/follow/rules/${id}`),
     createRule: (payload) => http.post('/follow/rules', payload),
     updateRule: (id, payload) => http.put(`/follow/rules/${id}`, payload),

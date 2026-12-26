@@ -1,6 +1,6 @@
 {
   "name": "panhub",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "private": true,
   "description": "PanHub — NAS 媒体库智能中枢：聚合 Emby / Jellyfin / 飞牛影视，TMDB 缺失检测、网盘搜转存、规则入库与自动追更",
   "scripts": {

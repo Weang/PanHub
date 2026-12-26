@@ -420,3 +420,40 @@ test('不同名字幕：无可识别季集则跳过', async () => {
   assert.equal(r.skipped.length, 1);
   assert.match(r.decisions.find((d) => d.name === '乱码字幕.srt').detail, /无法识别季集/);
 });
+
+test('保底入库：只有分辨率未知的夸克资源时，保底选出一个，明确低于下限的仍排除', () => {
+  const items = [
+    resource({ id: 1, title: '沙丘3 Dune: Part Three (2026)', resolution: null, matchScore: 0.9 }),
+    resource({ id: 2, title: '沙丘3 720p', resolution: '720p', matchScore: 0.5 }),
+    resource({ id: 3, title: '沙丘3 百度网盘', cloudType: 'baidu', resolution: null, matchScore: 1 }),
+  ];
+  const picked = pickResource(items, { type: 'movie', minResolution: '1080p', year: 2026 });
+  assert.ok(picked.best, '搜到夸克资源时应保底选出一个');
+  assert.equal(picked.best.item.id, 1);
+  assert.equal(picked.fallback, true);
+  assert.match(picked.fallbackReason, /保底/);
+  assert.equal(picked.reason, null);
+  assert.equal(picked.total, 1, '保底池只包含年份兼容且分辨率未知的夸克资源');
+});
+
+test('保底入库仍遵守搜寻偏好硬过滤：只有杜比视界资源时不选', () => {
+  const noDv = { resolution1080p: false, resolution4k: false, dolbyVision: false, hdr: false, highFps: false, highBitrate: false };
+  const items = [
+    resource({ id: 1, title: '沙丘3 杜比视界 4K', resolution: '2160p', matchScore: 1 }),
+  ];
+  const picked = pickResource(items, { type: 'movie', minResolution: '1080p', year: 2026, qualityPrefs: noDv });
+  assert.equal(picked.best, null);
+  assert.equal(picked.fallback, false);
+  assert.match(picked.reason, /搜寻偏好|杜比视界/);
+});
+
+test('保底入库：剧集也能放宽分辨率选到多集候选', () => {
+  const items = [
+    resource({ id: 1, title: '示例剧 全10集', resolution: null, matchScore: 0.8, isSeasonPack: false }),
+  ];
+  const picked = pickResource(items, { type: 'series', minResolution: '1080p', year: 2026 });
+  assert.ok(picked.best);
+  assert.equal(picked.best.item.id, 1);
+  assert.equal(picked.fallback, true);
+  assert.equal(picked.needsShareCheck, true);
+});

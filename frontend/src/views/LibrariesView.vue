@@ -65,10 +65,6 @@
               同步：{{ fromNow(server.lastSyncAt) }}
             </span>
             <span class="ph-chip">
-              <el-icon><Refresh /></el-icon>
-              {{ server.syncEnabled ? '进入页面自动同步' : '仅手动同步' }}
-            </span>
-            <span class="ph-chip">
               {{ server.authMode === 'password' ? `账号 ${server.username || '未配置'}` : `Key ${server.apiKeyMask || '未配置'}` }}
             </span>
           </div>
@@ -305,7 +301,7 @@ async function openCreate() {
   if (!configured) {
     try {
       await ElMessageBox.confirm(
-        '尚未配置 TMDB API Key。媒体库同步后需要依靠 TMDB 匹配元数据、检测缺失剧集并自动追更，请先到「系统设置 → 元数据（TMDB）」填写 API Key 或 Read Access Token。',
+        '尚未配置 TMDB API Key。媒体库同步后需要依靠 TMDB 匹配元数据、检测缺失剧集与待追更列表，请先到「系统设置 → 元数据（TMDB）」填写 API Key 或 Read Access Token。',
         '请先配置 TMDB',
         {
           type: 'warning',

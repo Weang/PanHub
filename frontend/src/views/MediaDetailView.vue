@@ -1,7 +1,28 @@
 <template>
   <div class="detail-page">
-    <div v-if="loading" class="ph-card pad">
-      <el-skeleton :rows="10" animated />
+    <!-- 首屏骨架：核心详情返回前先展示页面结构，避免整页空白 -->
+    <div v-if="loading" class="ph-card pad detail-skeleton">
+      <el-skeleton animated>
+        <template #template>
+          <div class="sk-hero">
+            <el-skeleton-item variant="image" class="sk-poster" />
+            <div class="sk-hero-main">
+              <el-skeleton-item variant="text" style="width: 120px; height: 22px" />
+              <el-skeleton-item variant="h1" style="width: 46%; margin-top: 16px" />
+              <el-skeleton-item variant="text" style="width: 28%; margin-top: 12px" />
+              <el-skeleton-item variant="text" style="width: 52%; margin-top: 12px" />
+              <div class="sk-actions">
+                <el-skeleton-item variant="button" style="width: 128px; height: 40px" />
+                <el-skeleton-item variant="button" style="width: 128px; height: 40px" />
+              </div>
+            </div>
+          </div>
+          <el-skeleton-item variant="text" style="width: 96px; height: 20px; margin-top: 28px" />
+          <el-skeleton-item variant="text" style="margin-top: 14px" />
+          <el-skeleton-item variant="text" style="width: 88%; margin-top: 8px" />
+          <el-skeleton-item variant="text" style="width: 64%; margin-top: 8px" />
+        </template>
+      </el-skeleton>
     </div>
 
     <template v-else-if="detail">
@@ -21,7 +42,7 @@
               <span v-if="inLibrary" class="hero-chip ok">已入库</span>
               <span v-else-if="ingestPending" class="hero-chip warn">已转存 · 待媒体库刷新</span>
               <span v-else class="hero-chip warn">未入库</span>
-              <span v-if="isSeries && local?.missingEpisodeCount" class="hero-chip danger">
+              <span v-if="inLibrary && isSeries && local?.missingEpisodeCount" class="hero-chip danger">
                 缺 {{ local.missingEpisodeCount }} 集
               </span>
               <span v-if="isSeries && pendingEpisodeCount" class="hero-chip warn">
@@ -41,16 +62,6 @@
               <span v-for="genre in genres" :key="genre" class="dot-item">{{ genre }}</span>
               <span v-if="rating" class="rating">★ {{ rating.toFixed(1) }}</span>
               <span v-if="voteCount" class="ph-muted" style="font-size: 14px">({{ voteCount }} 人评分)</span>
-              <a
-                v-for="link in externalLinks"
-                :key="link.href"
-                class="hero-ext-link"
-                :href="link.href"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <el-icon><Link /></el-icon>{{ link.label }}
-              </a>
             </div>
 
             <p v-if="tagline" class="hero-tagline">{{ tagline }}</p>
@@ -67,10 +78,10 @@
                   <span>已预订（点击取消）</span>
                 </el-button>
                 <span v-if="isSeries" class="ph-muted" style="font-size: 14px; align-self: center">
-                  上映播出后自动搜寻入库并追更
+                  上映播出后自动搜寻入库，连载中会自动加入追更
                 </span>
               </template>
-              <!-- 未入库（含已转存待媒体库刷新）：不限制操作，可重新入库 / 追更 / 补缺失集 -->
+              <!-- 未入库（含已转存待媒体库刷新）：可重新入库 / 追更 / 刷新媒体库，不显示缺失 -->
               <template v-else-if="!inLibrary">
                 <el-button type="primary" size="large" @click="openIngest(isOngoing)">
                   <el-icon><Plus /></el-icon>
@@ -87,13 +98,9 @@
                   <el-icon><Star /></el-icon>
                   <span>{{ hasFollowRule ? '追更中' : '添加追更' }}</span>
                 </el-button>
-                <el-button
-                  v-if="local && isSeries && (local.missingEpisodeCount || pendingEpisodeCount)"
-                  size="large"
-                  @click="openSupplementDialog"
-                >
-                  <el-icon><Warning /></el-icon>
-                  <span>补缺失集</span>
+                <el-button v-if="canRefreshLibrary" size="large" :loading="refreshingLibrary" @click="refreshLibrary">
+                  <el-icon v-if="!refreshingLibrary"><Refresh /></el-icon>
+                  <span>刷新媒体库</span>
                 </el-button>
                 <span
                   v-if="ingestPending && detail.ingestPending.downloading"
@@ -130,6 +137,10 @@
                   <el-icon><Warning /></el-icon>
                   <span>补缺失集</span>
                 </el-button>
+                <el-button v-if="canRefreshLibrary" size="large" :loading="refreshingLibrary" @click="refreshLibrary">
+                  <el-icon v-if="!refreshingLibrary"><Refresh /></el-icon>
+                  <span>刷新媒体库</span>
+                </el-button>
               </template>
             </div>
           </div>
@@ -156,12 +167,12 @@
           </section>
 
           <!-- 演员 -->
-          <section v-if="cast.length" class="block">
+          <section v-if="cast.length || tmdbLoading" class="block">
             <div class="block-head">
               <h2 class="block-title">演员阵容</h2>
-              <span class="ph-muted" style="font-size: 14px">共 {{ cast.length }} 位</span>
+              <span v-if="cast.length" class="ph-muted" style="font-size: 14px">共 {{ cast.length }} 位</span>
             </div>
-            <div class="cast-row">
+            <div v-if="cast.length" class="cast-row">
               <div v-for="person in cast" :key="person.id" class="cast-card">
                 <div class="cast-avatar">
                   <div class="cast-avatar-fallback">{{ (person.name || '?').slice(0, 1) }}</div>
@@ -169,6 +180,16 @@
                 </div>
                 <div class="cast-name" :title="person.name">{{ person.name }}</div>
                 <div v-if="person.character" class="cast-role" :title="person.character">{{ person.character }}</div>
+              </div>
+            </div>
+            <div v-else class="cast-row">
+              <div v-for="n in 8" :key="n" class="cast-card">
+                <el-skeleton animated>
+                  <template #template>
+                    <el-skeleton-item variant="circle" class="sk-cast-avatar" />
+                    <el-skeleton-item variant="text" style="width: 72%; margin-top: 8px" />
+                  </template>
+                </el-skeleton>
               </div>
             </div>
           </section>
@@ -180,13 +201,22 @@
               <div class="head-right">
                 <span class="ph-muted" style="font-size: 14px">
                   {{ seasons.length }} 季 · {{ totalEpisodes }} 集已入库
-                  <template v-if="local?.missingEpisodeCount"> · <b class="danger-text">缺 {{ local.missingEpisodeCount }} 集</b></template>
+                  <template v-if="inLibrary && local?.missingEpisodeCount"> · <b class="danger-text">缺 {{ local.missingEpisodeCount }} 集</b></template>
                   <template v-if="pendingEpisodeCount"> · <b class="pending-text">待刷新 {{ pendingEpisodeCount }} 集</b></template>
                 </span>
                 <el-checkbox v-if="showSpecialToggle" v-model="showSpecials" @change="onToggleSpecials">显示特别篇</el-checkbox>
               </div>
             </div>
-            <div v-if="!seasons.length" class="ph-muted">该剧集还没有季/集数据，请先同步媒体服务器。</div>
+            <div v-if="!seasons.length && tmdbLoading" class="season-skeleton">
+              <el-skeleton animated>
+                <template #template>
+                  <div class="sk-season-tabs">
+                    <el-skeleton-item v-for="n in 4" :key="n" variant="image" class="sk-season-tab" />
+                  </div>
+                </template>
+              </el-skeleton>
+            </div>
+            <div v-else-if="!seasons.length" class="ph-muted">该剧集还没有季/集数据，请先同步媒体服务器。</div>
             <template v-else>
               <div class="season-tabs">
                 <button
@@ -204,12 +234,22 @@
                   <span class="season-tab-text">
                     <span>{{ seasonLabel(season.seasonNumber) }}</span>
                     <span class="season-count">{{ season.availableEpisodeCount }}/{{ season.airedEpisodeCount || season.knownEpisodeCount }}</span>
-                    <span v-if="season.missingEpisodeCount" class="season-missing">缺 {{ season.missingEpisodeCount }}</span>
+                    <span v-if="inLibrary && season.missingEpisodeCount" class="season-missing">缺 {{ season.missingEpisodeCount }}</span>
                     <span v-if="season.pendingEpisodeCount" class="season-pending">待刷新 {{ season.pendingEpisodeCount }}</span>
                   </span>
                 </button>
               </div>
-              <div v-if="episodesLoading" class="ph-muted" style="padding: 16px 0">加载集列表中…</div>
+              <div v-if="episodesLoading" class="episode-grid" aria-label="加载集列表中">
+                <div v-for="n in 6" :key="`sk-${n}`" class="episode-cell skeleton-cell">
+                  <el-skeleton animated>
+                    <template #template>
+                      <el-skeleton-item variant="image" style="width: 100%; aspect-ratio: 16 / 9; border-radius: 9px" />
+                      <el-skeleton-item variant="text" style="width: 78%; margin-top: 8px" />
+                      <el-skeleton-item variant="text" style="width: 46%; margin-top: 4px" />
+                    </template>
+                  </el-skeleton>
+                </div>
+              </div>
               <div v-else-if="episodes.length" class="episode-grid">
                 <div
                   v-for="episode in episodes"
@@ -221,14 +261,14 @@
                   <div class="episode-cover">
                     <img v-if="episodeCover(episode)" :src="episodeCover(episode)" :alt="episode.title || '剧照'" loading="lazy" />
                     <div v-else class="episode-cover-fallback">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</div>
-                    <span v-if="episode.status === 'missing'" class="episode-tag missing">缺失</span>
+                    <span v-if="inLibrary && episode.status === 'missing'" class="episode-tag missing">缺失</span>
                     <span v-else-if="episode.status === 'transfer_pending'" class="episode-tag pending">待刷新</span>
                     <span v-else-if="episode.status === 'unaired'" class="episode-tag">未播出</span>
                   </div>
                   <div class="episode-line">
                     <span class="episode-code">{{ episodeCode(episode.seasonNumber, episode.episodeNumber) }}</span>
-                    <span class="episode-name" :class="{ 'is-missing': episode.status === 'missing' }" :title="episode.title">
-                      {{ episode.status === 'missing' ? '缺失' : (episode.title || '未命名') }}
+                    <span class="episode-name" :class="{ 'is-missing': inLibrary && episode.status === 'missing' }" :title="episode.title">
+                      {{ inLibrary && episode.status === 'missing' ? '缺失' : (episode.title || '未命名') }}
                     </span>
                   </div>
                   <div class="episode-air">{{ episode.airDate || '播出时间未知' }}</div>
@@ -263,11 +303,11 @@
           </section>
 
           <!-- 推荐：同国家 + 同类型的热门条目 -->
-          <section v-if="recommendations.length" class="block">
+          <section v-if="recommendations.length || relatedLoading || tmdbLoading" class="block">
             <div class="block-head">
               <h2 class="block-title">推荐</h2>
             </div>
-            <div class="poster-row">
+            <div v-if="recommendations.length" class="poster-row">
               <div v-for="item in recommendations" :key="`rec-${item.type}-${item.tmdbId}`" class="mini-poster" @click="openTmdb(item)">
                 <div class="mini-poster-frame">
                   <div class="mini-poster-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
@@ -278,6 +318,17 @@
                 <div class="mini-year">{{ item.year || '年份未知' }}</div>
               </div>
             </div>
+            <div v-else class="poster-row">
+              <div v-for="n in 6" :key="`sk-rec-${n}`" class="mini-poster">
+                <el-skeleton animated>
+                  <template #template>
+                    <el-skeleton-item variant="image" class="sk-mini-poster" />
+                    <el-skeleton-item variant="text" style="width: 82%; margin-top: 8px" />
+                    <el-skeleton-item variant="text" style="width: 44%; margin-top: 4px" />
+                  </template>
+                </el-skeleton>
+              </div>
+            </div>
           </section>
 
         </div>
@@ -286,8 +337,13 @@
         <aside class="body-side">
           <div class="info-card">
             <div class="info-row">
-              <span class="info-label">ID</span>
-              <span class="info-value">{{ tmdb?.tmdbId || detail.item.tmdbId || '—' }}</span>
+              <span class="info-label">TMDB ID</span>
+              <span class="info-value">
+                <a v-if="tmdbUrl" :href="tmdbUrl" target="_blank" rel="noopener noreferrer" class="tmdb-id-link">
+                  {{ tmdbIdText }}
+                </a>
+                <template v-else>—</template>
+              </span>
             </div>
             <div class="info-row">
               <span class="info-label">原始标题</span>
@@ -299,7 +355,7 @@
             </div>
             <div class="info-row">
               <span class="info-label">上映日期</span>
-              <span class="info-value">{{ tmdb?.releaseDate || '—' }}</span>
+              <span class="info-value">{{ releaseDate || '—' }}</span>
             </div>
             <div v-if="tmdb?.digitalReleaseDate" class="info-row">
               <span class="info-label">数字发行</span>
@@ -336,7 +392,7 @@
               <span class="info-label">所在服务器</span>
               <span class="info-value">{{ detail.fileGroups.length }} 台</span>
             </div>
-            <div v-if="isSeries" class="info-row">
+            <div v-if="inLibrary && isSeries" class="info-row">
               <span class="info-label">完整度</span>
               <span class="info-value">{{ completenessText }}</span>
             </div>
@@ -389,30 +445,36 @@
           <span class="ph-chip accent">{{ episodeCode(activeEpisode.seasonNumber, activeEpisode.episodeNumber) }}</span>
           <span v-if="activeEpisode.airDate" class="ph-chip">播出 {{ activeEpisode.airDate.slice(0, 10) }}</span>
           <span v-if="activeEpisode.runtimeMinutes" class="ph-chip">{{ activeEpisode.runtimeMinutes }} 分钟</span>
-          <span class="ph-chip" :class="{ danger: activeEpisode.status === 'missing', success: activeEpisode.status === 'available' }">
+          <span
+            v-if="inLibrary || activeEpisode.status !== 'missing'"
+            class="ph-chip"
+            :class="{ danger: activeEpisode.status === 'missing', success: activeEpisode.status === 'available' }"
+          >
             {{ STATUS_TEXT[activeEpisode.status] || '状态未知' }}
           </span>
         </div>
         <p v-if="activeEpisode.overview" class="ph-muted" style="font-size: 15px; line-height: 1.7">
           {{ activeEpisode.overview }}
         </p>
-        <div class="ph-divider" />
-        <strong style="font-size: 15px">入库文件</strong>
-        <div v-if="!activeEpisode.availability.length" class="ph-muted" style="font-size: 14.5px; margin-top: 8px">
-          没有任何媒体服务器入库这一集。
-        </div>
-        <div v-for="file in activeEpisode.availability" :key="`${file.serverId}-${file.externalItemId}`" class="file-item">
-          <div class="ph-row wrap" style="gap: 8px">
-            <span class="ph-chip accent">{{ file.serverName }}</span>
-            <span v-if="file.resolution" class="ph-chip">{{ file.resolution }}</span>
-            <span v-if="file.videoCodec" class="ph-chip">{{ file.videoCodec }}</span>
-            <span v-if="file.audioCodec" class="ph-chip">{{ file.audioCodec }}</span>
-            <span v-if="file.sizeBytes" class="ph-chip">{{ formatBytes(file.sizeBytes) }}</span>
+        <template v-if="inLibrary">
+          <div class="ph-divider" />
+          <strong style="font-size: 15px">入库文件</strong>
+          <div v-if="!activeEpisode.availability.length" class="ph-muted" style="font-size: 14.5px; margin-top: 8px">
+            没有任何媒体服务器入库这一集。
           </div>
-          <div class="ph-mono" style="margin-top: 6px; font-size: 14.5px; color: var(--ph-text-3); word-break: break-all">
-            {{ file.path || '服务器未返回路径' }}
+          <div v-for="file in activeEpisode.availability" :key="`${file.serverId}-${file.externalItemId}`" class="file-item">
+            <div class="ph-row wrap" style="gap: 8px">
+              <span class="ph-chip accent">{{ file.serverName }}</span>
+              <span v-if="file.resolution" class="ph-chip">{{ file.resolution }}</span>
+              <span v-if="file.videoCodec" class="ph-chip">{{ file.videoCodec }}</span>
+              <span v-if="file.audioCodec" class="ph-chip">{{ file.audioCodec }}</span>
+              <span v-if="file.sizeBytes" class="ph-chip">{{ formatBytes(file.sizeBytes) }}</span>
+            </div>
+            <div class="ph-mono" style="margin-top: 6px; font-size: 14.5px; color: var(--ph-text-3); word-break: break-all">
+              {{ file.path || '服务器未返回路径' }}
+            </div>
           </div>
-        </div>
+        </template>
       </template>
     </el-drawer>
 
@@ -504,7 +566,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { ArrowRight, Back, Clock, Link, Plus, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
+import { ArrowRight, Back, Clock, Plus, Refresh, Star, VideoPlay, Warning } from '@element-plus/icons-vue';
 import EmptyState from '../components/EmptyState.vue';
 import TaskStatusTag from '../components/TaskStatusTag.vue';
 import SupplementDialog from '../components/SupplementDialog.vue';
@@ -515,6 +577,7 @@ import { episodeCode, formatBytes, formatDateTime, seasonLabel, linkifyLog, isSe
 import { getLastAccountId, rememberAccount } from '../utils/preference.js';
 import { readCachedTmdbDetail, readCachedTmdbSeason, readCachedTmdbTitle } from '../utils/detailCache.js';
 import { openInNewTab, openUrlInNewTab } from '../utils/discoverOpen.js';
+import { advancePending, taskIdsFromSyncResult } from '../utils/autoSync.js';
 import { onServerEvent } from '../stores/app.js';
 
 const route = useRoute();
@@ -523,6 +586,11 @@ const router = useRouter();
 const loading = ref(true);
 const detail = ref(null);
 const tmdb = ref(null);
+// TMDB 增强信息（演职/推荐/完整季结构）后台加载中：用于本地先展示骨架占位
+const tmdbLoading = ref(false);
+// 热门分层推荐/类似单独接口，仍在后台加载时推荐区保持骨架
+const relatedLoading = ref(false);
+const relatedInflight = new Set();
 const posterFailed = ref(false);
 const selectedSeason = ref(null);
 const showSpecials = ref(false);
@@ -544,6 +612,8 @@ const taskDrawerVisible = ref(false);
 const subscribing = ref(false);
 // 补缺失集选择弹窗（与追更检查共用）
 const supplementDialog = ref(false);
+// 刷新该剧所属媒体库（只同步这一部剧所在的电影/剧集库）
+const refreshingLibrary = ref(false);
 const seasonCoverMap = computed(() => {
   const map = {};
   for (const item of tmdb.value?.seasonList || []) {
@@ -605,6 +675,44 @@ const pendingEpisodeCount = computed(() => {
   if (!local.value) return 0;
   return Number(detail.value?.item?.pendingEpisodeCount || 0);
 });
+/** 有已转存待刷新内容（含整部刚入库未被服务器扫到）时才显示刷新媒体库按钮 */
+const canRefreshLibrary = computed(() => isSeries.value && (pendingEpisodeCount.value > 0 || ingestPending.value));
+
+async function refreshLibrary() {
+  if (refreshingLibrary.value) return;
+  refreshingLibrary.value = true;
+  try {
+    const payload = local.value?.id
+      ? { mediaItemId: local.value.id }
+      : { tmdbId: tmdbId.value, type: isSeries.value ? 'series' : 'movie' };
+    const result = await api.media.refreshLibrary(payload);
+    const ids = taskIdsFromSyncResult(result);
+    const libraryCount = Number(result?.libraryCount || result?.data?.libraryCount || 0);
+    if (!ids.length) {
+      ElMessage.info('该媒体库已有同步任务在执行，完成后会自动刷新');
+      return;
+    }
+    ElMessage.success(`已开始同步所属媒体库${libraryCount ? `（${libraryCount} 个）` : ''}`);
+    let pending = new Set(ids);
+    for (let tick = 0; tick < 900 && pending.size; tick += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const idList = [...pending];
+      const details = await Promise.all(idList.map((id) => api.tasks.detail(id).catch(() => null)));
+      const map = new Map();
+      idList.forEach((id, index) => {
+        const task = details[index]?.task || details[index]?.data?.task;
+        if (task) map.set(id, task);
+      });
+      pending = advancePending(pending, map);
+    }
+    await load();
+    ElMessage.success('媒体库同步完成');
+  } catch (error) {
+    ElMessage.error(error?.message || '刷新媒体库失败');
+  } finally {
+    refreshingLibrary.value = false;
+  }
+}
 
 // 下一集播出日期：TMDB 完整详情 → tmdb-title → 本地元数据，三级兜底
 const nextEpisodeAirDate = computed(
@@ -706,24 +814,12 @@ const crewGroups = computed(() => {
   return [...groups.entries()].map(([label, names]) => ({ label, names }));
 });
 
-const externalLinks = computed(() => {
-  const links = [];
-  if (tmdb.value?.tmdbId) {
-    links.push({
-      label: 'TheMovieDB',
-      href: `https://www.themoviedb.org/${isSeries.value ? 'tv' : 'movie'}/${tmdb.value.tmdbId}`,
-    });
-  }
-  // TMDB 不提供豆瓣条目 ID，按标题打开豆瓣搜索（不伪造具体条目链接）
-  const name = String(title.value || '').trim();
-  if (name) {
-    links.push({
-      label: '豆瓣',
-      href: `https://search.douban.com/movie/subject_search?search_text=${encodeURIComponent(name)}`,
-    });
-  }
-  return links;
-});
+const tmdbIdText = computed(() => String(tmdb.value?.tmdbId || detail.value?.item?.tmdbId || '').trim());
+const tmdbUrl = computed(() =>
+  tmdbIdText.value
+    ? `https://www.themoviedb.org/${isSeries.value ? 'tv' : 'movie'}/${tmdbIdText.value}`
+    : null,
+);
 
 const allSeasons = computed(() => detail.value?.seasons || []);
 // 本地特别篇季（season 0）：真实入库集数 episodeCount / availableEpisodeCount 都为 0 视为「本地没有」
@@ -746,7 +842,6 @@ const seasons = computed(() =>
     ? allSeasons.value
     : allSeasons.value.filter((season) => Number(season.seasonNumber) !== 0),
 );
-const doubanCoverUrl = ref('');
 const totalEpisodes = computed(() => seasons.value.reduce((sum, season) => sum + (season.availableEpisodeCount || 0), 0));
 const completenessText = computed(() => {
   const value = detail.value?.item?.completeness;
@@ -776,27 +871,15 @@ function statusDot(status) {
   return STATUS_DOT[status] || 'unknown';
 }
 
-/** 季封面：TMDB season poster → 媒体服务器封面 → 豆瓣兜底 */
+/** 季封面：TMDB season poster → 媒体服务器封面 */
 function seasonCover(season) {
   const fromTmdb = (tmdb.value?.seasonList || []).find((item) => item.seasonNumber === season?.seasonNumber)?.posterUrl;
-  return fromTmdb || season?.posterUrl || doubanCoverUrl.value || null;
+  return fromTmdb || season?.posterUrl || null;
 }
 
-/** 集封面：TMDB still → 豆瓣兜底（豆瓣没有单集剧照，用剧集海报） */
+/** 集封面：TMDB still */
 function episodeCover(episode) {
-  return episode?.stillUrl || doubanCoverUrl.value || null;
-}
-
-async function loadDoubanFallback() {
-  if (!isSeries.value) return;
-  const name = String(title.value || '').trim();
-  if (!name) return;
-  try {
-    const result = await api.discover.doubanCover(name);
-    doubanCoverUrl.value = result.coverUrl || '';
-  } catch {
-    doubanCoverUrl.value = '';
-  }
+  return episode?.stillUrl || null;
 }
 
 const drawerTitle = computed(() => {
@@ -897,9 +980,11 @@ async function reserve() {
       title: title.value,
       posterUrl: posterUrl.value,
       releaseDate: releaseDate.value,
+      overview: overview.value,
+      genres: genres.value,
     });
     await loadReservations();
-    ElMessage.success('已预定，上映播出后将自动搜寻入库' + (isSeries.value ? '并追更' : ''));
+    ElMessage.success('已预定，找到资源后将自动移出预定并入库');
   } catch (error) {
     ElMessage.error(error.message);
   } finally {
@@ -1017,7 +1102,13 @@ function startPolling(taskId) {
       if (['completed', 'failed', 'cancelled'].includes(activeTask.value?.status)) {
         stopPolling();
         if (activeTask.value.status === 'completed') {
-          ElMessage.success('任务完成，媒体库扫描已通知');
+          const result = activeTask.value.result || {};
+          // 勾选下载 / 本地剧集：文件不落网盘正式目录，后台不会通知媒体库刷新
+          if (result.downloadRunId || result.localDownload) {
+            ElMessage.success('任务完成，已添加到下载，可在下载中心查看');
+          } else {
+            ElMessage.success('任务完成，媒体库扫描已通知');
+          }
           setTimeout(load, 1500);
         }
       }
@@ -1053,6 +1144,10 @@ function mapTmdbSeasonEpisodes(result, seasonNumber, pendingIngest) {
     seasonNumber,
     episodeNumber: episode.episodeNumber,
     title: episode.title,
+    overview: episode.overview || null,
+    stillUrl: episode.stillUrl || null,
+    airDate: episode.airDate,
+    runtimeMinutes: episode.runtimeMinutes || null,
     status: episode.airDate && episode.airDate > today ? 'unaired' : (pendingIngest ? 'transfer_pending' : 'missing'),
     airDate: episode.airDate,
     availability: [],
@@ -1064,6 +1159,7 @@ async function loadEpisodes(seasonNumber, { silent = false } = {}) {
   if (seasonNumber === null || seasonNumber === undefined) return;
   const requestId = ++seasonSeq;
   const isCurrent = () => requestId === seasonSeq && Number(selectedSeason.value) === Number(seasonNumber);
+  if (!silent) episodesLoading.value = true;
 
   if (!detail.value?.item?.id) {
     // 本地无条目（纯 TMDB 模式）：拉 TMDB 预期集；已转存待刷新的集标为 transfer_pending 而不是缺失
@@ -1157,7 +1253,7 @@ function buildSyntheticTmdbDetail(info, full) {
     airedEpisodeCount: season.episodeCount,
     knownEpisodeCount: season.episodeCount,
     availableEpisodeCount: 0,
-    missingEpisodeCount: pendingIngest ? 0 : season.episodeCount,
+    missingEpisodeCount: 0,
     pendingEpisodeCount: pendingIngest ? season.episodeCount : 0,
   }));
   return {
@@ -1223,42 +1319,75 @@ async function applyTmdbModeDetail(info, full, seq, { keepSeason = false, silent
   applySyntheticTmdbDetail(info, full, { keepSeason });
 }
 
+/** 热门分层推荐/类似：独立接口后台加载，回来后替换 TMDB 原生推荐（慢或失败都不影响详情主体） */
+async function fetchTmdbRelated(seq, tmdbId, tmdbType) {
+  if (!tmdbId) return;
+  const inflightKey = `${seq}:${tmdbType}:${tmdbId}`;
+  if (relatedInflight.has(inflightKey)) return;
+  relatedInflight.add(inflightKey);
+  relatedLoading.value = true;
+  try {
+    const related = await api.discover.tmdbRelated({ tmdbId, type: tmdbType });
+    if (seq !== loadSeq || !related) return;
+    const current = tmdb.value;
+    if (!current || String(current.tmdbId || '') !== String(tmdbId)) return;
+    const recommended = Array.isArray(related.recommended) ? related.recommended : [];
+    const similar = Array.isArray(related.similar) ? related.similar : [];
+    if (!recommended.length && !similar.length) return;
+    tmdb.value = {
+      ...current,
+      recommendations: recommended.length ? recommended : current.recommendations,
+      similar: similar.length ? similar : current.similar,
+    };
+  } catch {
+    // 热门推荐失败不影响详情页
+  } finally {
+    relatedInflight.delete(inflightKey);
+    if (seq === loadSeq) relatedLoading.value = false;
+  }
+}
+
 /** TMDB 模式的静默刷新：拿到最新 tmdb-title / tmdb-detail 后静默更新页面与缓存 */
 async function revalidateTmdbMode({ kind, tmdbId, seq, info: cachedInfo, full: cachedFull }) {
-  const [titleResult, fullResult] = await Promise.allSettled([
-    api.resources.tmdbTitle({ tmdbId, type: kind }),
-    api.discover.tmdbDetail({ tmdbId, type: tmdbDetailType(kind) }),
-  ]);
-  if (seq !== loadSeq) return;
-
-  const info = titleResult.status === 'fulfilled' ? titleResult.value : cachedInfo;
-  const full = fullResult.status === 'fulfilled' ? fullResult.value : cachedFull;
-  if (titleResult.status !== 'fulfilled' && fullResult.status !== 'fulfilled') return;
-
-  const nextTmdb = full ? { ...full, local: info?.local ?? null } : info;
-  if (nextTmdb) tmdb.value = nextTmdb;
-
-  const localIdBefore = detail.value?.item?.id || null;
-  const localIdAfter = info?.local?.mediaItemId || null;
-  const pendingBefore = Boolean(detail.value?.ingestPending);
-  const pendingAfter = Boolean(info?.ingestPending);
-
-  if (String(localIdBefore ?? '') !== String(localIdAfter ?? '')) {
-    // 本地是否入库发生变化：按新数据重建结构，保留用户当前选中的季
-    await applyTmdbModeDetail(info, full, seq, { keepSeason: true, silent: true });
+  try {
+    const [titleResult, fullResult] = await Promise.allSettled([
+      api.resources.tmdbTitle({ tmdbId, type: kind }),
+      api.discover.tmdbDetail({ tmdbId, type: tmdbDetailType(kind) }),
+    ]);
     if (seq !== loadSeq) return;
-    if (!localIdAfter && selectedSeason.value !== null && selectedSeason.value !== undefined) {
-      // 从本地条目切回纯 TMDB 结构时，重新加载当前季的 TMDB 预期集
-      loadEpisodes(selectedSeason.value, { silent: true });
+
+    const info = titleResult.status === 'fulfilled' ? titleResult.value : cachedInfo;
+    const full = fullResult.status === 'fulfilled' ? fullResult.value : cachedFull;
+    if (titleResult.status !== 'fulfilled' && fullResult.status !== 'fulfilled') return;
+
+    const nextTmdb = full ? { ...full, local: info?.local ?? null } : info;
+    if (nextTmdb) tmdb.value = nextTmdb;
+    if (fullResult.status === 'fulfilled' && full) fetchTmdbRelated(seq, tmdbId, tmdbDetailType(kind));
+
+    const localIdBefore = detail.value?.item?.id || null;
+    const localIdAfter = info?.local?.mediaItemId || null;
+    const pendingBefore = Boolean(detail.value?.ingestPending);
+    const pendingAfter = Boolean(info?.ingestPending);
+
+    if (String(localIdBefore ?? '') !== String(localIdAfter ?? '')) {
+      // 本地是否入库发生变化：按新数据重建结构，保留用户当前选中的季
+      await applyTmdbModeDetail(info, full, seq, { keepSeason: true, silent: true });
+      if (seq !== loadSeq) return;
+      if (!localIdAfter && selectedSeason.value !== null && selectedSeason.value !== undefined) {
+        // 从本地条目切回纯 TMDB 结构时，重新加载当前季的 TMDB 预期集
+        loadEpisodes(selectedSeason.value, { silent: true });
+      }
+      return;
     }
-    return;
-  }
-  if (!localIdAfter) {
-    // 纯 TMDB 模式：静默更新季结构与待刷新状态
-    applySyntheticTmdbDetail(info, full, { keepSeason: true });
-    if ((pendingBefore !== pendingAfter || fullResult.status === 'fulfilled') && selectedSeason.value !== null && selectedSeason.value !== undefined) {
-      loadEpisodes(selectedSeason.value, { silent: true });
+    if (!localIdAfter) {
+      // 纯 TMDB 模式：静默更新季结构与待刷新状态
+      applySyntheticTmdbDetail(info, full, { keepSeason: true });
+      if ((pendingBefore !== pendingAfter || fullResult.status === 'fulfilled') && selectedSeason.value !== null && selectedSeason.value !== undefined) {
+        loadEpisodes(selectedSeason.value, { silent: true });
+      }
     }
+  } finally {
+    if (seq === loadSeq) tmdbLoading.value = false;
   }
 }
 
@@ -1289,26 +1418,47 @@ async function loadTmdbMode(seq) {
     };
     await applyTmdbModeDetail(info, cachedFull, seq, { keepSeason: false });
     if (seq !== loadSeq) return;
+    loading.value = false;
+    tmdbLoading.value = !cachedInfo || !cachedFull;
+    fetchTmdbRelated(seq, tmdbId, tmdbDetailType(kind));
     // 再静默拉取 TMDB 最新数据，拿到后更新页面（后端同步写回数据库缓存）
     revalidateTmdbMode({ kind, tmdbId, seq, info, full: cachedFull });
     return;
   }
 
-  const [titleResult, fullResult] = await Promise.allSettled([
-    api.resources.tmdbTitle({ tmdbId, type: kind }),
-    api.discover.tmdbDetail({ tmdbId, type: tmdbDetailType(kind) }),
-  ]);
+  // 无缓存：先只请求轻量影视详情（tmdb-title）让页面尽快显示，完整详情（演职/推荐/完整季结构）后台再补
+  const info = await api.resources.tmdbTitle({ tmdbId, type: kind });
   if (seq !== loadSeq) return;
-  if (titleResult.status !== 'fulfilled') throw titleResult.reason;
-  const info = titleResult.value;
-  const full = fullResult.status === 'fulfilled' ? fullResult.value : null;
-  await applyTmdbModeDetail(info, full, seq, { keepSeason: false });
+  await applyTmdbModeDetail(info, null, seq, { keepSeason: false });
+  if (seq !== loadSeq) return;
+  loading.value = false;
+  tmdbLoading.value = true;
+  (async () => {
+    try {
+      const full = await api.discover.tmdbDetail({ tmdbId, type: tmdbDetailType(kind) });
+      if (seq !== loadSeq) return;
+      if (detail.value?.item?.id) {
+        // 本地已有条目：只补充 TMDB 增强信息，不重复拉本地详情与分集
+        tmdb.value = { ...full, local: info?.local ?? null };
+      } else {
+        await applyTmdbModeDetail(info, full, seq, { keepSeason: true });
+      }
+      fetchTmdbRelated(seq, tmdbId, tmdbDetailType(kind));
+    } catch {
+      // 增强信息失败不影响基础展示
+    } finally {
+      if (seq === loadSeq) tmdbLoading.value = false;
+    }
+  })();
 }
 
 async function loadLocalMode(seq) {
   const result = await api.media.detail(route.params.id);
   if (seq !== loadSeq) return;
   detail.value = result;
+  // 核心详情已返回：立即结束整页骨架，其余数据（TMDB 增强、分集、合集、预定）全部后台加载
+  loading.value = false;
+
   const firstSeason = firstRegularSeason(result.seasons);
   if (result.item.type === 'series' && firstSeason) {
     selectedSeason.value = firstSeason.seasonNumber;
@@ -1316,27 +1466,26 @@ async function loadLocalMode(seq) {
   }
   if (!result.item.tmdbId) return;
   const tmdbType = result.item.type === 'series' ? 'tv' : 'movie';
-  // 优先读本地数据库里的 TMDB 缓存，再静默刷新（后端自动写回数据库）
-  const cached = await readCachedTmdbDetail(tmdbType, result.item.tmdbId);
-  if (seq !== loadSeq) return;
-  const applyFresh = (fresh) => {
-    if (seq !== loadSeq) return;
-    tmdb.value = fresh;
-  };
-  if (cached) {
-    tmdb.value = cached;
-    api.discover.tmdbDetail({ tmdbId: result.item.tmdbId, type: tmdbType })
-      .then(applyFresh)
-      .catch(() => {});
-    return;
-  }
-  // 首次没有缓存：TMDB 详情是增强信息，失败不影响本地数据展示
-  try {
-    const fresh = await api.discover.tmdbDetail({ tmdbId: result.item.tmdbId, type: tmdbType });
-    applyFresh(fresh);
-  } catch {
-    if (seq === loadSeq) tmdb.value = null;
-  }
+  tmdbLoading.value = true;
+  // 先读本地数据库缓存立即展示，再后台请求 TMDB 完整详情刷新（失败不影响页面）
+  (async () => {
+    try {
+      const cached = await readCachedTmdbDetail(tmdbType, result.item.tmdbId);
+      if (seq !== loadSeq) return;
+      if (cached) {
+        tmdb.value = cached;
+        fetchTmdbRelated(seq, result.item.tmdbId, tmdbType);
+      }
+      const fresh = await api.discover.tmdbDetail({ tmdbId: result.item.tmdbId, type: tmdbType });
+      if (seq !== loadSeq) return;
+      tmdb.value = fresh;
+      if (!cached) fetchTmdbRelated(seq, result.item.tmdbId, tmdbType);
+    } catch {
+      // 增强信息失败不影响本地数据展示
+    } finally {
+      if (seq === loadSeq) tmdbLoading.value = false;
+    }
+  })();
 }
 
 async function load() {
@@ -1345,11 +1494,12 @@ async function load() {
   loading.value = true;
   posterFailed.value = false;
   tmdb.value = null;
+  tmdbLoading.value = false;
+  relatedLoading.value = false;
   detail.value = null;
   selectedSeason.value = null;
   episodes.value = [];
   episodesLoading.value = false;
-  doubanCoverUrl.value = '';
   try {
     if (isTmdbMode.value) {
       // TMDB 条目：本地可能没有记录，用 tmdb-title 的本地匹配 + tmdb-detail 的完整信息组装成同一份 detail
@@ -1358,7 +1508,6 @@ async function load() {
       await loadLocalMode(seq);
     }
     if (seq !== loadSeq) return;
-    if (isSeries.value) loadDoubanFallback();
     // 所属合集：加载成员海报（不阻塞详情页主体）
     if (movieCollection.value?.id) loadCollectionMembers();
     else collectionItems.value = [];
@@ -1377,7 +1526,7 @@ onMounted(async () => {
   // 媒体库同步完成后刷新详情页：让「已入库待媒体库刷新」在文件真正入库后自动消失。
   // 只监听 library.synced（同步完成的明确信号），且仅当前尚未在库时刷新，避免频繁 load。
   unsubscribeEvents = onServerEvent((type) => {
-    if (type === 'library.synced' && !inLibrary.value) load();
+    if (type === 'library.synced' && (!inLibrary.value || pendingEpisodeCount.value > 0)) load();
   });
 });
 watch(() => [route.params.id, route.params.tmdbId, route.params.type], load);
@@ -1529,21 +1678,6 @@ onBeforeUnmount(() => {
 .hero-meta .rating {
   color: var(--ph-warn);
   font-weight: 600;
-}
-.hero-ext-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 8px;
-  border: 1px solid var(--ph-border);
-  border-radius: 6px;
-  color: var(--ph-accent);
-  text-decoration: none;
-  font-size: 14.5px;
-  transition: background 0.15s ease;
-}
-.hero-ext-link:hover {
-  background: var(--ph-accent-soft);
 }
 .hero-tagline {
   font-size: 17px;
@@ -1753,10 +1887,6 @@ onBeforeUnmount(() => {
   border-radius: 9px;
   overflow: hidden;
   background: var(--ph-panel-3);
-  transition: transform 0.15s ease;
-}
-.mini-poster:hover .mini-poster-frame {
-  transform: translateY(-2px);
 }
 .mini-poster-frame img {
   position: absolute;
@@ -1829,6 +1959,14 @@ onBeforeUnmount(() => {
   font-weight: 550;
   text-align: right;
   word-break: break-word;
+}
+.tmdb-id-link {
+  color: var(--ph-accent);
+  text-decoration: none;
+  font-weight: 600;
+}
+.tmdb-id-link:hover {
+  text-decoration: underline;
 }
 .info-row.path-row {
   align-items: flex-start;
@@ -1933,10 +2071,6 @@ onBeforeUnmount(() => {
   flex: none;
   width: 190px;
   cursor: pointer;
-  transition: transform 0.15s ease;
-}
-.episode-cell:hover {
-  transform: translateY(-2px);
 }
 .episode-cover {
   position: relative;
@@ -2195,4 +2329,58 @@ onBeforeUnmount(() => {
 .log-time { color: var(--ph-text-3); flex: none; font-family: var(--ph-mono); }
 .log-msg { word-break: break-word; }
 .log-link { color: var(--ph-accent); text-decoration: underline; }
+
+/* 详情页骨架占位 */
+.detail-skeleton {
+  min-height: 420px;
+}
+.sk-hero {
+  display: flex;
+  gap: 24px;
+  align-items: flex-end;
+}
+.sk-poster {
+  width: 196px;
+  flex: 0 0 auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+}
+.sk-hero-main {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 4px;
+}
+.sk-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+.sk-cast-avatar {
+  width: 82px;
+  height: 82px;
+  margin: 0 auto;
+  display: block;
+}
+.sk-mini-poster {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 9px;
+}
+.sk-season-tabs {
+  display: flex;
+  gap: 10px;
+  overflow: hidden;
+}
+.sk-season-tab {
+  width: 158px;
+  height: 74px;
+  flex: 0 0 auto;
+  border-radius: 9px;
+}
+.skeleton-cell {
+  cursor: default;
+}
+.skeleton-cell:hover {
+  transform: none;
+}
 </style>

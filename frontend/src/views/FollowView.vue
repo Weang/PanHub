@@ -1,8 +1,7 @@
 <template>
   <div>
-    <PageHeader title="自动追更" description="为连载中的剧集开启追更：定时检查已播出的缺失集，搜索并转存合适资源，再重新同步媒体库确认入库。">
+    <PageHeader title="自动追更" description="为连载中的剧集开启追更：定时检查已播出的缺失集，搜索并转存合适资源，再重新同步媒体库确认入库。添加媒体服务器后只会列出缺失与待追更，不会自动搜索或转存。">
       <template #actions>
-        <span v-if="autoSyncing" class="ph-muted" style="font-size: 14.5px">自动同步中…</span>
         <el-button type="primary" @click="openCreate">
           <el-icon><Plus /></el-icon><span>新建追更</span>
         </el-button>
@@ -19,7 +18,19 @@
         <template v-else-if="rules.length || pendingRules.length">
           <div class="follow-grid">
             <div v-for="pending in pendingRules" :key="pending.id" class="follow-card">
-              <MediaPoster :item="posterOfPending(pending)" hide-sub @click="openPendingDetail(pending)" />
+              <MediaPoster :item="posterOfPending(pending)" hide-sub @click="openPendingDetail(pending)">
+                <template #actions>
+                  <div class="hover-actions">
+                    <el-button
+                      size="small"
+                      type="danger"
+                      plain
+                      :loading="cancellingPending === pending.runId"
+                      @click.stop="cancelPending(pending)"
+                    >取消追更</el-button>
+                  </div>
+                </template>
+              </MediaPoster>
               <div class="follow-status">
                 <el-tag type="warning" size="small" effect="dark">待同步</el-tag>
                 <span class="ph-muted">{{ pending.movedFiles ? '文件已整理' : '入库处理中' }}</span>
@@ -27,32 +38,16 @@
               <div class="follow-meta">
                 媒体库同步后自动开始追更 · {{ fromNow(pending.createdAt) }}
               </div>
-              <div class="follow-actions">
-                <el-button size="small" @click="openPendingDetail(pending)">详情</el-button>
-                <el-button
-                  size="small"
-                  type="danger"
-                  plain
-                  :loading="cancellingPending === pending.runId"
-                  @click="cancelPending(pending)"
-                >取消追更</el-button>
-              </div>
             </div>
             <div v-for="rule in rules" :key="rule.id" class="follow-card">
-              <MediaPoster :item="posterOf(rule)" hide-sub @click="openLocal(rule)" />
-              <div class="follow-status">
-                <el-tag :type="rule.enabled ? 'success' : 'info'" size="small" effect="dark">
-                  {{ rule.enabled ? '已启用' : '已停用' }}
-                </el-tag>
-                <span class="ph-muted">缺 {{ rule.mediaItem?.missingEpisodes || 0 }} 集</span>
-              </div>
-              <div class="follow-meta">
-                上次检查：{{ rule.lastCheckedAt ? fromNow(rule.lastCheckedAt) : '从未' }}
-              </div>
-              <div class="follow-actions">
-                <el-button size="small" type="primary" plain @click="runRule(rule)">立即检查</el-button>
-                <el-button size="small" type="danger" plain @click="removeRule(rule)">取消追更</el-button>
-              </div>
+              <MediaPoster :item="posterOf(rule)" hide-sub @click="openLocal(rule)">
+                <template #actions>
+                  <div class="hover-actions">
+                    <el-button size="small" type="primary" plain :loading="checkingRuleId === rule.id" @click.stop="runRule(rule)">立即检查</el-button>
+                    <el-button size="small" type="danger" plain @click.stop="removeRule(rule)">取消追更</el-button>
+                  </div>
+                </template>
+              </MediaPoster>
             </div>
           </div>
           <div class="list-foot">
@@ -71,6 +66,48 @@
           :icon="List"
           title="还没有追更"
           description="点击右上角「新建追更」，为一部连载中的剧集开启自动追更。"
+        />
+      </div>
+    </section>
+
+    <section class="ph-card" style="margin-top: 14px">
+      <div class="ph-card-head">
+        <span class="ph-card-title"><el-icon><List /></el-icon>待追更</span>
+        <span class="ph-muted" style="font-size: 14px">连载中但尚未加入追更的剧集；加入后只会建立规则，不会立即搜索或转存</span>
+      </div>
+      <div class="ph-card-body">
+        <div v-if="suggestionsLoading" class="ph-muted" style="padding: 16px 0">加载中…</div>
+        <template v-else-if="suggestions.length">
+          <div class="follow-grid">
+            <div v-for="item in suggestions" :key="item.id" class="follow-card">
+              <MediaPoster :item="item" hide-sub @click="openMedia(item.id)">
+                <template #actions>
+                  <div class="hover-actions">
+                    <el-button
+                      size="small"
+                      type="primary"
+                      plain
+                      :loading="addingSuggestionId === item.id"
+                      @click.stop="addSuggestion(item)"
+                    >加入追更</el-button>
+                  </div>
+                </template>
+              </MediaPoster>
+            </div>
+          </div>
+          <div class="list-foot">
+            <el-button v-if="suggestionsHasMore" size="small" :loading="suggestionsLoadingMore" @click="loadSuggestions({ append: true })">
+              加载更多待追更（{{ suggestions.length }}/{{ suggestionsTotal }}）
+            </el-button>
+            <span v-else class="ph-muted">已显示全部 {{ suggestionsTotal }} 部待追更</span>
+            <span v-if="suggestionsError" class="ph-muted">{{ suggestionsError }} · <el-button link size="small" @click="loadSuggestions()">重试</el-button></span>
+          </div>
+        </template>
+        <EmptyState
+          v-else
+          :icon="List"
+          title="暂无待追更剧集"
+          :description="suggestionsError || '当前没有连载中且尚未加入追更的剧集。'"
         />
       </div>
     </section>
@@ -239,14 +276,46 @@
       </template>
     </el-drawer>
 
-    <!-- 追更检查与「补缺失集」共用同一季集勾选弹窗与同一条任务链路 -->
-    <SupplementDialog
-      v-model="supplementDialog"
-      :media-item-id="supplementTarget?.mediaItemId"
-      :rule-id="supplementTarget?.ruleId"
-      :title="supplementTarget?.title"
-      @submitted="onSupplementSubmitted"
-    />
+    <el-drawer v-model="taskDrawer" :title="taskDrawerTitle" size="min(640px, 94vw)">
+      <template v-if="taskDetail">
+        <div class="ph-row wrap" style="gap: 8px">
+          <TaskStatusTag :status="taskDetail.status" />
+        </div>
+        <div style="margin: 16px 0 6px">
+          <el-progress
+            :percentage="taskDetail.progress"
+            :status="taskDetail.status === 'failed' ? 'exception' : taskDetail.status === 'completed' ? 'success' : undefined"
+          />
+        </div>
+        <div class="ph-muted" style="font-size: 14.5px">{{ taskDetail.currentStep || '—' }}</div>
+
+        <div v-if="taskDetail.error" class="task-error-box">{{ taskDetail.error }}</div>
+        <div v-if="taskDetail.result?.message" class="task-result-box">{{ taskDetail.result.message }}</div>
+
+        <div class="supp-result">
+          <div class="supp-result-title">
+            本次补齐的集
+            <span v-if="supplementedEpisodes.length" class="ph-muted" style="font-weight: 400">（{{ supplementedEpisodes.length }} 集）</span>
+          </div>
+          <div v-if="supplementedEpisodes.length" class="supp-result-list">
+            <span
+              v-for="ep in supplementedEpisodes"
+              :key="`${ep.seasonNumber}:${ep.episodeNumber}`"
+              class="ph-chip accent"
+            >
+              {{ episodeCode(ep.seasonNumber, ep.episodeNumber) }}<template v-if="ep.title"> · {{ ep.title }}</template>
+            </span>
+          </div>
+          <div v-else class="ph-muted" style="font-size: 14px">
+            {{ isTaskActive ? '正在查找最新已上映且未入库的集…' : '本次没有补齐任何集' }}
+          </div>
+        </div>
+
+        <div class="ph-divider" />
+        <TaskLogPanel :logs="taskLogs" />
+      </template>
+      <div v-else class="ph-muted" style="padding: 16px 0">加载中…</div>
+    </el-drawer>
 
     <el-drawer v-model="historyVisible" title="运行记录" size="min(680px, 94vw)">
       <div v-if="historyLoading" class="ph-muted" style="padding: 16px 0">加载中…</div>
@@ -284,11 +353,11 @@ import {
 import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import MediaPoster from '../components/MediaPoster.vue';
-import SupplementDialog from '../components/SupplementDialog.vue';
+import TaskStatusTag from '../components/TaskStatusTag.vue';
+import TaskLogPanel from '../components/TaskLogPanel.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
-import { useAutoSync } from '../composables/useAutoSync.js';
-import { fromNow } from '../utils/format.js';
+import { episodeCode, fromNow } from '../utils/format.js';
 import { openInNewTab } from '../utils/discoverOpen.js';
 import {
   buildSeriesListParams,
@@ -300,11 +369,10 @@ import {
 const router = useRouter();
 const RULES_PAGE_SIZE = 50;
 const SERIES_PAGE_SIZE = 200;
+const SUGGESTIONS_PAGE_SIZE = 60;
 
 const loading = ref(true);
 const saving = ref(false);
-const supplementDialog = ref(false);
-const supplementTarget = ref(null);
 const rules = ref([]);
 const pendingRules = ref([]);
 const cancellingPending = ref(null);
@@ -320,6 +388,13 @@ const seriesLoadingMore = ref(false);
 const seriesError = ref('');
 const seriesQuery = ref('');
 const searchInput = ref('');
+const suggestions = ref([]);
+const suggestionsPage = ref(0);
+const suggestionsTotal = ref(0);
+const suggestionsLoading = ref(true);
+const suggestionsLoadingMore = ref(false);
+const suggestionsError = ref('');
+const addingSuggestionId = ref(null);
 
 const dialogVisible = ref(false);
 const editing = ref(null);
@@ -332,6 +407,23 @@ const supplementing = ref(false);
 const historyVisible = ref(false);
 const historyLoading = ref(false);
 const history = ref([]);
+
+// 立即检查：不弹选择框，直接入队补缺并打开右侧任务详情
+const checkingRuleId = ref(null);
+const taskDrawer = ref(false);
+const taskDetail = ref(null);
+const taskLogs = ref([]);
+const activeStatuses = ['pending', 'running', 'searching', 'filtering', 'transferring', 'organizing', 'syncing'];
+const isTaskActive = computed(() => activeStatuses.includes(taskDetail.value?.status));
+const supplementedEpisodes = computed(() => {
+  const list = taskDetail.value?.result?.supplementedEpisodes;
+  return Array.isArray(list) ? list : [];
+});
+const taskDrawerTitle = computed(() => {
+  const task = taskDetail.value;
+  if (!task) return '追更任务详情';
+  return task.title ? `${task.typeLabel || '任务详情'} · ${task.title}` : (task.typeLabel || '任务详情');
+});
 
 function emptyForm() {
   return {
@@ -378,7 +470,10 @@ function posterOf(rule) {
   };
 }
 function openLocal(rule) {
-  openInNewTab(router, `/media/${rule.mediaItemId}`);
+  openMedia(rule.mediaItemId);
+}
+function openMedia(mediaItemId) {
+  openInNewTab(router, `/media/${mediaItemId}`);
 }
 
 /** 待同步追更条目：还没有本地条目，详情走 TMDB 路由 */
@@ -436,6 +531,45 @@ const pickerSeries = computed(() => filterPickerSeries(seriesOptions.value, {
 const pickerSelection = computed(() => selectionState(pickerSeries.value, form.mediaItemIds));
 const rulesHasMore = computed(() => rules.value.length < rulesTotal.value);
 const seriesHasMore = computed(() => seriesOptions.value.length < seriesTotal.value);
+const suggestionsHasMore = computed(() => suggestions.value.length < suggestionsTotal.value);
+
+async function loadSuggestions({ append = false, merge = false } = {}) {
+  const targetPage = append ? suggestionsPage.value + 1 : 1;
+  if (append) suggestionsLoadingMore.value = true;
+  else if (!merge) suggestionsLoading.value = true;
+  suggestionsError.value = '';
+  try {
+    const data = await api.follow.suggestions({ page: targetPage, pageSize: SUGGESTIONS_PAGE_SIZE });
+    suggestions.value = append || merge ? mergeById(suggestions.value, data.items) : data.items.slice();
+    suggestionsPage.value = Math.max(targetPage, Math.ceil(suggestions.value.length / SUGGESTIONS_PAGE_SIZE));
+    suggestionsTotal.value = Number(data.total) || 0;
+    return true;
+  } catch (error) {
+    suggestionsError.value = error?.message || '待追更列表加载失败';
+    if (!append && !merge) suggestions.value = [];
+    return false;
+  } finally {
+    suggestionsLoading.value = false;
+    suggestionsLoadingMore.value = false;
+  }
+}
+
+async function addSuggestion(item) {
+  if (addingSuggestionId.value !== null) return;
+  addingSuggestionId.value = item.id;
+  try {
+    await api.follow.createRule({ mediaItemId: item.id });
+    // 已加入追更后立即从待追更列表移除，避免刷新合并分页时残留旧卡片
+    suggestions.value = suggestions.value.filter((entry) => entry.id !== item.id);
+    suggestionsTotal.value = Math.max(0, suggestionsTotal.value - 1);
+    ElMessage.success('已加入追更，不会自动搜索或转存；可在「正在追更」中点击「立即检查」手动补缺');
+    await load({ refresh: true, silent: true });
+  } catch (error) {
+    ElMessage.error(error?.message || '加入追更失败');
+  } finally {
+    addingSuggestionId.value = null;
+  }
+}
 
 async function loadRules({ append = false, merge = false } = {}) {
   const targetPage = append ? rulesPage.value + 1 : 1;
@@ -485,25 +619,34 @@ async function loadSeries({ append = false, merge = false } = {}) {
 }
 
 async function load({ refresh = false, silent = false } = {}) {
-  // 静默刷新（点击按钮后、SSE 推送、自动同步完成）不切换整页 loading，
+  // 静默刷新（点击按钮后、SSE 推送）不切换整页 loading，
   // 避免列表短暂被「加载中」替换造成页面闪烁
   if (!silent) loading.value = true;
   try {
-    const [rulesOk, seriesOk] = await Promise.all([
+    const [rulesOk, seriesOk, suggestionsOk] = await Promise.all([
       loadRules({ merge: refresh }),
       loadSeries({ merge: refresh }),
+      loadSuggestions({ merge: refresh }),
     ]);
     await loadPending();
-    if (!refresh && !silent && (!rulesOk || !seriesOk)) {
-      ElMessage.error([!rulesOk && rulesError.value, !seriesOk && seriesError.value].filter(Boolean).join('；'));
+    // 待追更列表合并分页时，已被建立追更规则的剧集不再保留在建议列表中
+    const trackedIds = new Set(rules.value.map((rule) => rule.mediaItemId));
+    if (trackedIds.size && suggestions.value.some((entry) => trackedIds.has(entry.id))) {
+      const before = suggestions.value.length;
+      suggestions.value = suggestions.value.filter((entry) => !trackedIds.has(entry.id));
+      suggestionsTotal.value = Math.max(0, suggestionsTotal.value - (before - suggestions.value.length));
+    }
+    if (!refresh && !silent && (!rulesOk || !seriesOk || !suggestionsOk)) {
+      ElMessage.error(
+        [!rulesOk && rulesError.value, !seriesOk && seriesError.value, !suggestionsOk && suggestionsError.value]
+          .filter(Boolean)
+          .join('；'),
+      );
     }
   } finally {
     if (!silent) loading.value = false;
   }
 }
-
-// 进入页面自动同步；完成后刷新规则与剧集列表（保留已加载分页）
-const { trigger: triggerAutoSync, syncing: autoSyncing } = useAutoSync(() => load({ refresh: true, silent: true }));
 
 let searchTimer = null;
 function onSearchInput(value) {
@@ -621,18 +764,48 @@ async function removeRule(rule) {
   }
 }
 
-function runRule(rule) {
-  supplementTarget.value = {
-    mediaItemId: rule.mediaItemId,
-    ruleId: rule.id,
-    title: rule.mediaItem?.title || `剧集 #${rule.mediaItemId}`,
-  };
-  supplementDialog.value = true;
+async function refreshTaskDetail(id) {
+  if (!id) return;
+  try {
+    const detail = await api.tasks.detail(id);
+    // 抽屉可能已切换到别的任务，忽略过期响应
+    if (!taskDrawer.value || taskDetail.value?.id !== id) return;
+    taskDetail.value = detail.task;
+    taskLogs.value = detail.logs || [];
+  } catch {
+    // 任务刚创建尚未落库或已被清理时不打断页面
+  }
 }
 
-async function onSupplementSubmitted(result) {
-  ElMessage.success(result.deduplicated ? '已有补集任务在执行' : '补集任务已入队');
-  await load({ refresh: true, silent: true });
+let taskDetailTimer = null;
+function scheduleTaskDetailRefresh() {
+  if (taskDetailTimer) return;
+  taskDetailTimer = setTimeout(() => {
+    taskDetailTimer = null;
+    if (taskDrawer.value && taskDetail.value?.id) refreshTaskDetail(taskDetail.value.id);
+  }, 500);
+}
+
+async function runRule(rule) {
+  if (checkingRuleId.value !== null) return;
+  checkingRuleId.value = rule.id;
+  try {
+    // 立即检查：直接补全部已上映缺失集（含中间空洞），不再弹季集勾选框
+    const result = await api.follow.supplementOneshot({
+      mediaItemId: rule.mediaItemId,
+      ruleId: rule.id,
+    });
+    taskDetail.value = result.task || null;
+    taskLogs.value = [];
+    taskDrawer.value = true;
+    if (result.deduplicated) ElMessage.info('该剧已有检查任务在执行，已打开任务详情');
+    await refreshTaskDetail(result.task?.id);
+    await load({ refresh: true, silent: true });
+  } catch (error) {
+    ElMessage.error(error?.message || '立即检查失败');
+  } finally {
+    checkingRuleId.value = null;
+  }
 }
 
 async function openPreview(rule) {
@@ -691,15 +864,22 @@ function scheduleRefresh() {
 
 onMounted(() => {
   load();
-  triggerAutoSync();
-  unsubscribe = onServerEvent((type) => {
-    if (type === 'task.updated' || type === 'library.synced') scheduleRefresh();
+  unsubscribe = onServerEvent((type, data) => {
+    if (type === 'task.updated') {
+      if (taskDrawer.value && taskDetail.value?.id && data?.id === taskDetail.value.id) {
+        scheduleTaskDetailRefresh();
+      }
+      scheduleRefresh();
+    } else if (type === 'library.synced') {
+      scheduleRefresh();
+    }
   });
 });
 
 onBeforeUnmount(() => {
   if (unsubscribe) unsubscribe();
   if (timer) clearTimeout(timer);
+  if (taskDetailTimer) clearTimeout(taskDetailTimer);
   if (searchTimer) clearTimeout(searchTimer);
 });
 </script>
@@ -834,16 +1014,7 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.follow-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.follow-actions .el-button {
-  margin: 0;
-  padding: 5px 8px;
-  font-size: 14px;
-}
+/* 封面 hover 按钮样式统一在公共样式 .poster-hover-actions 中维护 */
 /* 新建追更：多选剧集封面卡片 */
 .follow-dialog .el-dialog__body,
 .follow-form {
@@ -925,10 +1096,9 @@ onBeforeUnmount(() => {
   cursor: pointer;
   background: var(--ph-panel);
   outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .series-pick:hover {
-  transform: translateY(-2px);
   border-color: var(--ph-border-strong);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
 }
@@ -944,7 +1114,6 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 .series-pick.locked:hover {
-  transform: none;
   box-shadow: none;
   border-color: var(--ph-accent);
 }
@@ -1023,7 +1192,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 2px 0 0;
+  margin-top: 16px;
+  padding: 0;
   font-size: 14px;
 }
 .list-foot:empty {
@@ -1063,6 +1233,40 @@ onBeforeUnmount(() => {
 .option-field {
   display: flex;
   flex-direction: column;
+  gap: 6px;
+}
+.task-error-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--ph-danger-soft);
+  color: var(--ph-danger);
+  font-size: 14.5px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+.task-result-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--ph-warn-soft, var(--ph-panel-2));
+  color: var(--ph-warn, var(--ph-text-2));
+  font-size: 14.5px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+.supp-result {
+  margin-top: 16px;
+}
+.supp-result-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ph-text);
+  margin-bottom: 8px;
+}
+.supp-result-list {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 @media (max-width: 640px) {

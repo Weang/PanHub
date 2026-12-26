@@ -127,6 +127,56 @@ export function listRuns({ page = 1, pageSize = 20 } = {}) {
   return { items: rows.map(hydrate), total, page: Number(page) || 1, pageSize: limit };
 }
 
+/** 同一部剧/电影的分组键：优先 TMDB ID，缺失时退化为单条记录（不误合并同名条目） */
+const GROUP_KEY_SQL = "CASE WHEN tmdb_id IS NOT NULL AND tmdb_id <> '' THEN type || ':' || tmdb_id ELSE type || ':run:' || id END";
+
+function groupKeyOfRow(row) {
+  return row.tmdb_id ? `${row.type}:${row.tmdb_id}` : `${row.type}:run:${row.id}`;
+}
+
+/**
+ * 按剧集/电影分组列出下载记录：每组包含该影视的全部分组内下载批次（runs）。
+ * 分页按分组计，支持按下载状态过滤（先过滤批次再分组，聚合值只统计命中过滤的批次）。
+ */
+export function listRunGroups({ page = 1, pageSize = 20, statuses = null } = {}) {
+  const db = getDb();
+  const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
+  const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
+  const list = Array.isArray(statuses) ? statuses.filter(Boolean) : [];
+  const where = list.length ? `WHERE status IN (${list.map(() => '?').join(',')})` : '';
+  const totalRuns = db.prepare(`SELECT COUNT(*) AS count FROM download_run ${where}`).get(...list).count;
+  const total = db
+    .prepare(`SELECT COUNT(*) AS count FROM (SELECT 1 FROM download_run ${where} GROUP BY ${GROUP_KEY_SQL})`)
+    .get(...list).count;
+  const groupRows = db
+    .prepare(
+      `SELECT ${GROUP_KEY_SQL} AS group_key, MAX(id) AS max_id
+       FROM download_run ${where}
+       GROUP BY group_key
+       ORDER BY max_id DESC
+       LIMIT ? OFFSET ?`,
+    )
+    .all(...list, limit, offset);
+  if (!groupRows.length) return { groups: [], total, totalRuns, page: Number(page) || 1, pageSize: limit };
+  const keys = groupRows.map((row) => row.group_key);
+  const runsWhere = `${where ? `${where} AND` : 'WHERE'} ${GROUP_KEY_SQL} IN (${keys.map(() => '?').join(',')})`;
+  const rows = db
+    .prepare(`SELECT * FROM download_run ${runsWhere} ORDER BY id DESC`)
+    .all(...list, ...keys);
+  const byKey = new Map(keys.map((key) => [key, []]));
+  for (const row of rows) {
+    const key = groupKeyOfRow(row);
+    if (byKey.has(key)) byKey.get(key).push(hydrate(row));
+  }
+  return {
+    groups: groupRows.map((row) => ({ key: row.group_key, runs: byKey.get(row.group_key) || [] })),
+    total,
+    totalRuns,
+    page: Number(page) || 1,
+    pageSize: limit,
+  };
+}
+
 function parseJson(value) {
   if (!value) return null;
   try {

@@ -17,7 +17,6 @@ test('未开启自动同步时添加媒体服务器也会立即同步一次', as
         username: 'fnos',
         password: 'fnos-pass',
         syncEnabled: false,
-        autoFollowOngoing: false,
       },
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));

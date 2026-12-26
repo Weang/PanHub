@@ -125,6 +125,11 @@ test('追更检查与补缺失集共用同一条单任务链路，并按勾选�
   assert.equal(task.result.kind, 'follow');
   assert.equal(task.result.beforeMissing, 8);
   assert.equal(task.result.pendingEpisodes, 8, '中间空洞 E2 与 E4-E10 都应补齐');
+  assert.deepEqual(
+    task.result.supplementedEpisodes.map((ep) => [ep.seasonNumber, ep.episodeNumber]),
+    [[1, 2], [1, 4], [1, 5], [1, 6], [1, 7], [1, 8], [1, 9], [1, 10]],
+  );
+  assert.equal(task.result.supplementedEpisodes[0].title, '第 2 集');
   assert.equal(task.result.confirmTaskId, undefined, '统一链路不再派生 follow.confirm');
   assert.equal(task.result.transferTaskId, undefined, '统一链路不再派生 transfer.run');
 
@@ -141,6 +146,28 @@ test('追更检查与补缺失集共用同一条单任务链路，并按勾选�
   const updatedRule = followRepo.getRule(rule.id);
   assert.ok(updatedRule.lastCheckedAt, '统一链路应更新追更规则的检查时间');
   assert.equal(updatedRule.lastStatus, 'completed');
+});
+
+test('立即检查不传 targets：直接补全部已上映缺失集，并在任务结果返回补齐的集', async () => {
+  const title = '立即检查示例剧';
+  const id = insertExampleSeries(title);
+  await setupEnv(title, [2, 4, 5, 6, 7, 8, 9, 10]);
+  const rule = followRepo.createRule({ mediaItemId: id, keyword: title });
+
+  const enqueue = await h.api('/api/follow/supplement-oneshot', {
+    method: 'POST',
+    body: { mediaItemId: id, ruleId: rule.id },
+  });
+  assert.equal(enqueue.status, 202, JSON.stringify(enqueue.body));
+  const task = await h.waitForTask(enqueue.body.data.task.id, { timeout: 40000 });
+  assert.equal(task.status, 'completed', JSON.stringify(task.error));
+  assert.equal(task.result.kind, 'follow');
+  assert.equal(task.result.beforeMissing, 8);
+  assert.deepEqual(
+    task.result.supplementedEpisodes.map((ep) => [ep.seasonNumber, ep.episodeNumber]),
+    [[1, 2], [1, 4], [1, 5], [1, 6], [1, 7], [1, 8], [1, 9], [1, 10]],
+  );
+  assert.equal(task.result.supplementedEpisodes[0].title, '第 2 集');
 });
 
 test('follow.run 规则执行与 /api/follow/check 手动检查均透传勾选集到统一链路', async () => {
@@ -168,4 +195,33 @@ test('follow.run 规则执行与 /api/follow/check 手动检查均透传勾选�
   assert.equal(runTask.result.beforeMissing, 2, '只补齐勾选的 E2、E4');
   assert.equal(runTask.result.pendingEpisodes, 2);
   assert.equal(runTask.result.confirmTaskId, undefined);
+});
+
+test('未填搜索关键词时优先用中文标题，中文标题为空才回退原始标题', async () => {
+  const db = getDb();
+  const insertItem = (title, originalTitle) => Number(
+    db.prepare(
+      `INSERT INTO media_item (type, title, original_title, year, match_key, metadata_state, tmdb_id)
+       VALUES ('series', ?, ?, 2025, ?, 'matched', ?)`,
+    ).run(title, originalTitle, `series|kw-${title}`, `tmdb-kw-${title}`).lastInsertRowid,
+  );
+
+  const cnFirst = insertItem('嗜血法医：杀魔复生', 'Dexter: Resurrection');
+  const cnPreview = await h.api(`/api/follow/preview?mediaItemId=${cnFirst}`);
+  assert.equal(cnPreview.status, 200, JSON.stringify(cnPreview.body));
+  assert.equal(cnPreview.body.data.keyword, '嗜血法医：杀魔复生');
+
+  // 自定义关键词优先级最高
+  const custom = insertItem('中文名测试剧', 'English Test Show');
+  const rule = followRepo.createRule({ mediaItemId: custom, keyword: '手动关键词' });
+  const customPreview = await h.api(`/api/follow/preview?mediaItemId=${custom}`);
+  assert.equal(customPreview.status, 200, JSON.stringify(customPreview.body));
+  assert.equal(customPreview.body.data.keyword, '手动关键词');
+  assert.equal(rule.keyword, '手动关键词');
+
+  // 中文标题为空时回退原始标题
+  const noTitle = insertItem('', 'Fallback Original Title');
+  const fallbackPreview = await h.api(`/api/follow/preview?mediaItemId=${noTitle}`);
+  assert.equal(fallbackPreview.status, 200, JSON.stringify(fallbackPreview.body));
+  assert.equal(fallbackPreview.body.data.keyword, 'Fallback Original Title');
 });

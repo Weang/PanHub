@@ -1,9 +1,14 @@
 import { Router } from 'express';
-import { cancelDownload, countActiveRuns, deleteRun, getRun, listRuns, pauseFile, pauseRun, resumeFile, resumeRun } from './download.service.js';
+import { cancelDownload, countActiveRuns, deleteRun, getRun, listRunGroups, listRuns, pauseFile, pauseRun, resumeFile, resumeRun } from './download.service.js';
 import { ok } from '../../utils/respond.js';
 import { Errors } from '../../utils/errors.js';
 
 const router = Router();
+
+/** 下载管理：按剧集/电影分组列表（每组内含多个下载批次） */
+router.get('/groups', (req, res) => {
+  ok(res, listRunGroups(req.query || {}));
+});
 
 /** 下载中心：异步下载任务列表 */
 router.get('/runs', (req, res) => {
@@ -41,8 +46,8 @@ router.post('/runs/:id/files/:fid/resume', (req, res) => {
 });
 
 /** 取消整个剧集/电影的下载，并撤销关联入库 */
-router.post('/runs/:id/cancel', (req, res) => {
-  ok(res, cancelDownload(req.params.id));
+router.post('/runs/:id/cancel', async (req, res) => {
+  ok(res, await cancelDownload(req.params.id));
 });
 
 /** 删除已取消的下载记录 */

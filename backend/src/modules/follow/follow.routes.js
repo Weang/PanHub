@@ -4,6 +4,7 @@ import {
   createRule,
   deleteRule,
   getRule,
+  listFollowSuggestions,
   listPendingFollow,
   listRules,
   listRuns,
@@ -19,6 +20,11 @@ const router = Router();
 /* 固定路径必须先于 /:id，避免被当成 id 匹配 */
 router.get('/rules', (req, res) => {
   ok(res, listRules(req.query));
+});
+
+/** 待追更列表：连载中但尚未加入追更的剧集（只展示，不自动转存） */
+router.get('/suggestions', (req, res) => {
+  ok(res, listFollowSuggestions(req.query));
 });
 
 router.post('/rules', (req, res) => {
@@ -146,6 +152,7 @@ router.post('/supplement-oneshot', (req, res) => {
       ...(body.ruleId ? { ruleId: Number(body.ruleId) } : {}),
       // 用户勾选的季/集；不传则补全部缺失
       targets: Array.isArray(body.targets) ? body.targets : null,
+      ...(body.includePending !== undefined ? { includePending: Boolean(body.includePending) } : {}),
       preference: body.preference && typeof body.preference === 'object' ? body.preference : null,
     },
     priority: 5,

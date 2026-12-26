@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/PanHub-v1.0.2-6366f1?style=for-the-badge" alt="PanHub">
+  <img src="https://img.shields.io/badge/PanHub-v1.1.0-6366f1?style=for-the-badge" alt="PanHub">
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows-0ea5e9?style=for-the-badge" alt="Platforms">
   <img src="https://img.shields.io/badge/Vue%203%20%C2%B7%20Node%2022%20%C2%B7%20SQLite-10b981?style=for-the-badge" alt="Stack">
   <img src="https://img.shields.io/github/stars/Weang/PanHub?style=for-the-badge&color=f59e0b" alt="Stars">
@@ -44,7 +44,7 @@ flowchart LR
 | **缺失检测** | TMDB 补全海报、评分与季集，按「已播出」精准计算缺失与完整度，不猜测 |
 | **一键添加入库** | PanSou 搜盘 → 自动选优 → 夸克转存 → 纯规则重命名 → 移入正式目录 → 通知扫描 |
 | **自动补集与追更** | 缺失驱动，以「缺失数下降」确认入库；同剧同资源只用一次 |
-| **电影合集与榜单** | 按 TMDB 归类合集与缺失清单，内置 TMDB / 豆瓣在线榜单 |
+| **电影合集与榜单** | 按 TMDB 归类合集与缺失清单，内置 TMDB 在线榜单 |
 | **Webhook 通知** | 入库成功后推送署名事件（HMAC-SHA256），可联动 LitePan 等外部工具（如刷新其 STRM），支持一键测试 |
 | **持久化任务队列** | 异步执行、实时进度、失败重试与重启恢复；凭据加密落盘 |
 

@@ -106,6 +106,22 @@ test('元数据扫描：电影与剧集全部匹配到 TMDB，并补齐季集与
   assert.equal(movies.body.data.items[0].tmdbId, '438631');
   assert.match(movies.body.data.items[0].posterUrl, /^https:\/\/img\.test\/t\/p\/w500\//);
   assert.equal(movies.body.data.items[0].metadataState, 'matched');
+  assert.equal(movies.body.data.items[0].releaseDate, '2021-09-15');
+
+  // 发行时间排序：sort=year 按 release_date 倒序（不是只按年份）
+  const byRelease = await h.api('/api/media?type=movie&sort=year');
+  assert.deepEqual(
+    byRelease.body.data.items.map((item) => item.title),
+    ['沙丘', '流浪地球', 'Inception'],
+  );
+  // 同一年份下按具体日期排序：把 Inception 改为 2021-12-31（同年晚于沙丘）
+  const { getDb } = await import('../src/database/client.js');
+  const db = getDb();
+  const original = db.prepare("SELECT release_date FROM media_item WHERE title = 'Inception'").get().release_date;
+  db.prepare("UPDATE media_item SET release_date = '2021-12-31' WHERE title = 'Inception'").run();
+  const reordered = await h.api('/api/media?type=movie&sort=year');
+  assert.equal(reordered.body.data.items[0].title, 'Inception');
+  db.prepare("UPDATE media_item SET release_date = ? WHERE title = 'Inception'").run(original);
 });
 
 test('缺失检测：TMDB 有 4 集、媒体库只有 3 集 → 精确识别 S01E04 缺失', async () => {

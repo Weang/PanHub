@@ -1,7 +1,6 @@
 import { taskQueue } from './task.queue.js';
 import { runLibrarySync } from '../library/sync.service.js';
 import * as libraryService from '../library/library.service.js';
-import * as libraryRepo from '../library/library.repository.js';
 import { Errors } from '../../utils/errors.js';
 import { runMetadataScan } from '../metadata/metadata.service.js';
 import { runMissingScan, recomputeAllStats } from '../missing/missing.service.js';
@@ -18,7 +17,7 @@ import {
 import { refreshAllCollections, syncCollectionsFromLibrary } from '../collection/collection.service.js';
 import { runIngest } from '../ingest/ingest.service.js';
 import { runDownload } from '../download/download.service.js';
-import { runReservation } from '../reservation/reservation.service.js';
+import { runReservation, settleReservationForIngestTask } from '../reservation/reservation.service.js';
 
 /** 让子流程（媒体库同步、元数据扫描）的 0-100 进度映射到整条任务的指定区间 */
 function withProgressRange(ctx, from, to) {
@@ -35,16 +34,14 @@ function withProgressRange(ctx, from, to) {
 /** 注册任务处理器：所有耗时操作统一在任务队列中执行 */
 export function registerTaskHandlers(queue = taskQueue) {
   queue.register('library.sync', async (ctx) => {
-    // 媒体库同步 + TMDB 元数据刷新 + 缺失检测 + 自动追更合并为同一条任务：
+    // 媒体库同步 + TMDB 元数据刷新 + 缺失检测合并为同一条任务：
     // 同步完成后直接拉取元数据（匹配连载状态/季集/播出日期），再自动重算缺失，
-    // 并按服务器「自动追更」开关为连载中的剧集建立追更规则，不再另起 metadata.scan 任务。
+    // 只列出缺失剧集与待追更剧集（不自动建规则、不自动搜索/转存），不再另起 metadata.scan 任务。
     const summary = await runLibrarySync(withProgressRange(ctx, 2, 70));
     const result = { ...summary };
 
     if (!getTmdbSettings().apiKey) {
-      if (libraryRepo.listAutoFollowServerIds().length > 0) {
-        ctx.log('warn', '尚未配置 TMDB API Key，已跳过元数据刷新、缺失检测与自动追更；请到「系统设置 → 元数据（TMDB）」配置');
-      }
+      ctx.log('warn', '尚未配置 TMDB API Key，已跳过元数据刷新与缺失检测；请到「系统设置 → 元数据（TMDB）」配置');
       return result;
     }
 
@@ -58,7 +55,7 @@ export function registerTaskHandlers(queue = taskQueue) {
       });
     } catch (error) {
       if (error?.code === 'TASK_CANCELLED') throw error;
-      ctx.log('warn', `元数据刷新失败，已跳过缺失检测与自动追更：${error.message}`);
+      ctx.log('warn', `元数据刷新失败，已跳过缺失检测：${error.message}`);
       return result;
     }
 
@@ -223,12 +220,26 @@ export function registerTaskHandlers(queue = taskQueue) {
   });
 
   // 添加入库：搜索 → 自动选优 → 转存临时目录 → 整理重命名 → 移动到正式目录
-  queue.register('ingest.run', async (ctx) => runIngest(ctx, ctx.task.payload || {}));
+  queue.register('ingest.run', async (ctx) => {
+    const result = await runIngest(ctx, ctx.task.payload || {});
+    try {
+      // 找到资源（整理出文件）立即结算对应预定：移出预定列表，连载中剧集加入追更
+      const settled = settleReservationForIngestTask({
+        taskId: ctx.task.id,
+        runId: ctx.task.payload?.runId,
+        result,
+      });
+      if (settled.settled) ctx.log('info', '预定的入库任务已找到资源，已移出预定列表并处理追更');
+    } catch (error) {
+      ctx.log('warn', `结算预定失败：${error.message}`);
+    }
+    return result;
+  });
 
   // 本地下载：入库整理完成后入队，异步下载到本地并清理网盘暂存文件
   queue.register('download.run', async (ctx) => runDownload(ctx, ctx.task.payload || {}));
 
-  // 预定到期：自动搜寻入库并立即返回；入库完成后的追更规则由调度器轮询补建
+  // 预定到期：自动搜寻入库并立即返回；找到资源后由入库任务收尾/调度器轮询结算并移出预定列表
   queue.register('reservation.run', async (ctx) => runReservation(ctx.task.payload || {}, ctx));
 
   return queue;

@@ -567,12 +567,11 @@ a {
   overflow: hidden;
   background: var(--ph-panel);
   border: 1px solid var(--ph-border);
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
   display: flex;
   flex-direction: column;
 }
 .poster-card:hover {
-  transform: translateY(-3px);
   box-shadow: var(--ph-shadow);
   border-color: var(--ph-border-strong);
 }
@@ -644,6 +643,91 @@ a {
   gap: 6px;
   white-space: nowrap;
   overflow: hidden;
+}
+
+/* 海报 hover 浮层操作按钮：暗色玻璃质感，适配所有封面 hover 按钮 */
+.poster-hover-actions .hover-actions {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+.poster-hover-actions .el-button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  color: #fff;
+  background-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  --el-button-text-color: #fff;
+  --el-button-bg-color: rgba(255, 255, 255, 0.14);
+  --el-button-border-color: rgba(255, 255, 255, 0.22);
+  --el-button-hover-text-color: #fff;
+  --el-button-hover-bg-color: rgba(255, 255, 255, 0.26);
+  --el-button-hover-border-color: rgba(255, 255, 255, 0.42);
+  --el-button-active-text-color: #fff;
+  --el-button-active-bg-color: rgba(255, 255, 255, 0.2);
+  --el-button-active-border-color: rgba(255, 255, 255, 0.42);
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease,
+    transform 0.12s ease, color 0.16s ease, filter 0.16s ease;
+}
+.poster-hover-actions .el-button:hover {
+  background-color: rgba(255, 255, 255, 0.26);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: #fff;
+  transform: translateY(-1px);
+}
+.poster-hover-actions .el-button:active {
+  background-color: rgba(255, 255, 255, 0.2);
+  transform: scale(0.97);
+}
+.poster-hover-actions .el-button.el-button--primary {
+  color: #fff;
+  background: linear-gradient(135deg, #8172ff, #6353ee);
+  border-color: transparent;
+  box-shadow: 0 4px 14px rgba(99, 83, 238, 0.38);
+}
+.poster-hover-actions .el-button.el-button--primary:hover {
+  color: #fff;
+  background: linear-gradient(135deg, #8172ff, #6353ee);
+  border-color: transparent;
+  filter: brightness(1.08);
+  box-shadow: 0 6px 18px rgba(99, 83, 238, 0.48);
+}
+.poster-hover-actions .el-button.el-button--danger {
+  color: #ffd9df;
+  background-color: rgba(226, 86, 122, 0.2);
+  border-color: rgba(240, 115, 103, 0.48);
+  box-shadow: none;
+  --el-button-text-color: #ffd9df;
+  --el-button-bg-color: rgba(226, 86, 122, 0.2);
+  --el-button-border-color: rgba(240, 115, 103, 0.48);
+  --el-button-hover-text-color: #fff;
+}
+.poster-hover-actions .el-button.el-button--danger:hover {
+  color: #fff;
+  background-color: #d0405f;
+  border-color: #d0405f;
+  box-shadow: 0 4px 14px rgba(208, 64, 95, 0.36);
+}
+.poster-hover-actions .el-button.is-loading::before {
+  border-radius: inherit;
+  background-color: rgba(8, 11, 18, 0.28);
+}
+.poster-hover-actions .el-button .el-icon {
+  font-size: 13px;
+}
+.poster-hover-actions .el-button [class*="el-icon"] + span {
+  margin-left: 4px;
 }
 
 /* ============ 剧集网格 ============ */

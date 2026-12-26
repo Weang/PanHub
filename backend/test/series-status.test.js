@@ -70,6 +70,7 @@ test('状态按未播集与 TMDB 排期二分：Returning Series 不再无条件
 
   // 本地已有未播集统计：严格按「存在 aired=0 且 air_date 在未来的集」判
   assert.equal(seriesStatusLabel('Returning Series', null, now, 0), '已完结', 'TMDB 状态未更新但无待播集');
+  assert.equal(seriesStatusLabel('Returning Series', FUTURE, now, 0), '连载中', '本地未播集尚未同步，但 TMDB 已有未来排期');
   assert.equal(seriesStatusLabel('Returning Series', PAST, now, 0), '已完结');
   assert.equal(seriesStatusLabel('Returning Series', null, now, 1), '连载中');
   assert.equal(seriesStatusLabel('Ended', FUTURE, now, 2), '连载中', '有确定未播集时以排期为准');

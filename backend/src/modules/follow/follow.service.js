@@ -16,6 +16,10 @@ import {
 import { runLibrarySync } from '../library/sync.service.js';
 import * as libraryService from '../library/library.service.js';
 import * as libraryRepo from '../library/library.repository.js';
+import { findLocalByTmdbId, getCachedTmdbTitle } from '../resource/tmdbSearch.service.js';
+import { runMetadataScan } from '../metadata/metadata.service.js';
+import { activeReleaseSimForMediaItem } from '../../utils/releaseSim.js';
+import { restoreReleaseSimForMediaItem } from '../dev/releaseSim.service.js';
 import { taskQueue } from '../task/task.queue.js';
 import { getSetting } from '../settings/settings.service.js';
 import { readQualityPreference, normalizePreference, preferenceRejectReason, qualityPreferenceBonus } from '../../utils/qualityPreference.js';
@@ -153,6 +157,14 @@ export function listRules(query = {}) {
   });
 }
 
+/** 待追更列表：连载中且尚未加入追更的剧集，仅用于展示，不会自动创建规则或转存 */
+export function listFollowSuggestions(query = {}) {
+  return repo.listFollowSuggestions({
+    page: query.page,
+    pageSize: query.pageSize,
+  });
+}
+
 export function getRule(id) {
   const rule = repo.getRule(id);
   if (!rule) throw Errors.notFound('追更规则不存在');
@@ -237,22 +249,28 @@ export function listRuns(query = {}) {
 
 /** 「入库并追更」的剧集在媒体库同步前，以虚拟规则形式展示在追更页 */
 export function listPendingFollow() {
-  return ingestRepo.listAutoFollowIngest().map((run) => ({
-    id: `pending-${run.id}`,
-    runId: run.id,
-    virtual: true,
-    mediaItemId: null,
-    tmdbId: run.tmdbId,
-    type: 'series',
-    title: run.title || `TMDB ${run.tmdbId}`,
-    year: run.year || null,
-    posterUrl: run.posterUrl || null,
-    enabled: true,
-    status: 'pending_sync',
-    runStatus: run.status,
-    movedFiles: run.movedFiles || 0,
-    createdAt: run.createdAt,
-  }));
+  return ingestRepo.listAutoFollowIngest().map((run) => {
+    // 待同步卡片尚无本地条目：从 TMDB 详情缓存补全简介与类型，供封面 hover 展示
+    const cached = getCachedTmdbTitle({ tmdbId: run.tmdbId, type: 'series' });
+    return {
+      id: `pending-${run.id}`,
+      runId: run.id,
+      virtual: true,
+      mediaItemId: null,
+      tmdbId: run.tmdbId,
+      type: 'series',
+      title: run.title || cached?.title || `TMDB ${run.tmdbId}`,
+      year: run.year || cached?.year || null,
+      posterUrl: run.posterUrl || cached?.posterUrl || null,
+      overview: cached?.overview || '',
+      genres: Array.isArray(cached?.genres) ? cached.genres : [],
+      enabled: true,
+      status: 'pending_sync',
+      runStatus: run.status,
+      movedFiles: run.movedFiles || 0,
+      createdAt: run.createdAt,
+    };
+  });
 }
 
 /** 用户在追更页取消尚未同步的追更意向；不影响入库任务本身 */
@@ -422,8 +440,13 @@ export async function attachShareDateInfo(items, { mediaItem = {}, episodeIndex 
   return items;
 }
 
+/**
+ * 补缺/追更的搜索关键词：规则自定义 > 中文标题 > 原始标题。
+ * 国内网盘资源多以中文剧名发布，优先用中文标题命中率更高；
+ * 中文标题为空（极少数条目）时再回退原始标题。
+ */
 function effectiveKeyword(rule, mediaItem) {
-  return String(rule?.keyword || mediaItem.original_title || mediaItem.title || '').trim();
+  return String(rule?.keyword || mediaItem.title || mediaItem.original_title || '').trim();
 }
 
 /**
@@ -706,9 +729,101 @@ export async function runSupplement(ctx) {
   });
 }
 
+/** 添加入库整理后比对 TMDB 集数发现缺失时自动补缺：媒体库尚未同步出本地条目时的最大尝试次数与重试间隔 */
+const INGEST_AUTO_SUPPLEMENT_MAX_ATTEMPTS = 4;
+const INGEST_AUTO_SUPPLEMENT_RETRY_DELAY_MS = 15000;
+
+/**
+ * 添加入库整理后自动发起的第二轮补缺（ingestAuto）：
+ * - 本地条目已存在（已有剧集补集/替换）：直接进入统一补缺链路；
+ * - 全新剧集：媒体库同步出本地条目并补齐元数据后才能计算缺失，
+ *   这里先主动同步所有启用服务器，仍无条目时延迟重排重试，不依赖用户手动打开页面触发同步。
+ */
+async function runIngestAutoSupplement(ctx, payload) {
+  const tmdbId = String(payload.tmdbId || '').trim();
+  if (!tmdbId) throw Errors.badRequest('任务参数缺少 tmdbId');
+  ctx.update({ status: 'running', progress: 4, step: '查找本地剧集条目' });
+
+  let local = payload.mediaItemId
+    ? { mediaItemId: Number(payload.mediaItemId) }
+    : findLocalByTmdbId(tmdbId, 'series');
+  let synced = false;
+  if (!local) {
+    const servers = libraryRepo.listServers().filter((server) => Number(server.enabled));
+    if (!servers.length) {
+      const message = '入库后检测到缺失集，但尚未添加可用的媒体服务器，无法计算缺失并自动补缺';
+      ctx.log('warn', message);
+      return { skipped: true, reason: 'no_media_server', message };
+    }
+    ctx.log('info', '本地尚无该剧集条目，先同步媒体库确认刚整理的文件', {
+      servers: servers.map((server) => server.name),
+    });
+    for (const server of servers) {
+      ctx.throwIfCancelled();
+      try {
+        await runLibrarySync(ctx, { serverId: Number(server.id) });
+        synced = true;
+      } catch (error) {
+        ctx.log('warn', `媒体库同步失败：${server.name} —— ${error.message}`);
+      }
+    }
+    ctx.throwIfCancelled();
+    local = findLocalByTmdbId(tmdbId, 'series');
+    if (!local) {
+      const attempt = Number(payload.autoAttempt) || 0;
+      if (attempt + 1 < INGEST_AUTO_SUPPLEMENT_MAX_ATTEMPTS) {
+        const nextAttempt = attempt + 1;
+        taskQueue.enqueue({
+          type: 'follow.supplement.oneshot',
+          payload: { ...payload, mediaItemId: null, autoAttempt: nextAttempt },
+          priority: 5,
+          dedupeKey: `ingest.auto-supplement:${tmdbId}:retry:${nextAttempt}`,
+          maxAttempts: 1,
+          availableAt: new Date(Date.now() + INGEST_AUTO_SUPPLEMENT_RETRY_DELAY_MS).toISOString(),
+        });
+        const message = `媒体库尚未同步到该剧集，${Math.round(INGEST_AUTO_SUPPLEMENT_RETRY_DELAY_MS / 1000)} 秒后自动重试（${nextAttempt + 1}/${INGEST_AUTO_SUPPLEMENT_MAX_ATTEMPTS}）`;
+        ctx.log('info', message);
+        return { skipped: true, reason: 'media_not_ready', message, retryScheduled: true };
+      }
+      const message = '媒体库多次同步后仍未出现该剧集，已跳过自动补缺；请确认媒体服务器扫描完成后再手动补缺';
+      ctx.log('warn', message);
+      return { skipped: true, reason: 'media_not_ready', message };
+    }
+  }
+  if (!local?.mediaItemId) {
+    return { skipped: true, reason: 'media_not_ready', message: '未找到本地剧集条目' };
+  }
+
+  // 本地条目还没有完成 TMDB 匹配（新同步出的条目 / 仅有媒体库分集）：先刷新该剧元数据，
+  // 否则分集 aired 与缺失计算没有依据
+  const beforeMeta = mediaRepo.getMediaItem(local.mediaItemId);
+  if (synced || beforeMeta?.metadata_state !== 'matched' || !mediaRepo.listEpisodes(local.mediaItemId).length) {
+    try {
+      ctx.update({ progress: 12, step: '刷新该剧 TMDB 分集' });
+      await runMetadataScan(ctx, { ids: [local.mediaItemId], force: false });
+    } catch (error) {
+      ctx.log('warn', `刷新剧集元数据失败：${error.message}`);
+    }
+  }
+  const item = mediaRepo.getMediaItem(local.mediaItemId);
+  if (item?.metadata_state === 'unmatched') {
+    const message = '该剧未能匹配 TMDB 元数据，无法比对缺失集，已跳过自动补缺';
+    ctx.log('warn', message);
+    return { skipped: true, reason: 'metadata_unmatched', message };
+  }
+
+  return runUnifiedSupplement(ctx, {
+    mediaItemId: local.mediaItemId,
+    rule: payload.ruleId ? repo.getRule(payload.ruleId) : repo.getRuleByMediaItem(local.mediaItemId),
+    kind: payload.kind || 'oneshot',
+    overrides: payload,
+  });
+}
+
 /** follow.supplement.oneshot：追更检查与「补缺失集」共用的统一入口。 */
 export async function runSupplementOneshot(ctx) {
   const payload = ctx.task.payload || {};
+  if (payload.ingestAuto) return runIngestAutoSupplement(ctx, payload);
   return runUnifiedSupplement(ctx, {
     mediaItemId: payload.mediaItemId,
     rule: payload.ruleId ? repo.getRule(payload.ruleId) : repo.getRuleByMediaItem(payload.mediaItemId),
@@ -781,6 +896,12 @@ export async function runUnifiedSupplement(ctx, { mediaItemId, rule = null, kind
   if (rule === null) rule = overrides.ruleId ? repo.getRule(overrides.ruleId) : repo.getRuleByMediaItem(id);
   if (kind === 'follow' && repo.hasActiveRun(id)) {
     return { skipped: true, reason: 'active_run', message: '该剧已有未完成的补集运行，跳过本轮以避免重复转存' };
+  }
+
+  // [dev] 发布进度模拟：用户点击「立即检查 / 补缺失集」触发补缺时，自动恢复正常播出进度并刷新元数据，
+  // 使原本模拟为未播出的集变为已播出缺失集，进入本次追更下载。生产环境不会命中。
+  if (activeReleaseSimForMediaItem(mediaItem)) {
+    await restoreReleaseSimForMediaItem(ctx, mediaItem);
   }
 
   // 手动补缺默认把「已转存待媒体库刷新」的集也纳入可选范围，支持重新补齐；
@@ -982,6 +1103,7 @@ export async function runUnifiedSupplement(ctx, { mediaItemId, rule = null, kind
   const MAX_ROUNDS = MAX_SUPPLEMENT_ROUNDS;
   const effectiveTransferIds = [];
   const organizedEpisodeKeys = new Set(); // 本轮实际整理成功并落盘的季集（season:episode）
+  const supplementedEpisodeMap = new Map(); // 本次真正补齐的集（去重，任务结果回传给前端展示）
   const transferTaskIds = [];
   let succeeded = 0;
   let totalFailed = 0;
@@ -1055,7 +1177,11 @@ export async function runUnifiedSupplement(ctx, { mediaItemId, rule = null, kind
       summary = await runTransferTask(ctx, { transferIds: freshIds, targetPath, onlyEpisodes, localDownload: isLocalSeries });
     }
     for (const episode of summary.organizedEpisodes || []) {
-      organizedEpisodeKeys.add(`${Number(episode.seasonNumber)}:${Number(episode.episodeNumber)}`);
+      const seasonNumber = Number(episode.seasonNumber);
+      const episodeNumber = Number(episode.episodeNumber);
+      const key = `${seasonNumber}:${episodeNumber}`;
+      organizedEpisodeKeys.add(key);
+      supplementedEpisodeMap.set(key, { seasonNumber, episodeNumber });
     }
     // 本地剧集：把本轮整理好的文件入队 download.run，下载到剧集所在本地文件夹
     if (isLocalSeries && (summary.downloadPlans || []).length) {
@@ -1114,6 +1240,22 @@ export async function runUnifiedSupplement(ctx, { mediaItemId, rule = null, kind
   }
   ctx.throwIfCancelled();
 
+  /** 本次补齐的季集（带集标题），供任务详情展示；按季、集升序 */
+  const buildSupplementedEpisodes = () => {
+    const titleByKey = new Map(
+      mediaRepo.listEpisodes(id).map((episode) => [
+        `${Number(episode.season_number)}:${Number(episode.episode_number)}`,
+        episode.title || null,
+      ]),
+    );
+    return [...supplementedEpisodeMap.values()]
+      .sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber)
+      .map((episode) => ({
+        ...episode,
+        title: titleByKey.get(`${episode.seasonNumber}:${episode.episodeNumber}`) || null,
+      }));
+  };
+
   if (!succeeded) {
     const message = totalFailed
       ? `转存 ${totalFailed} 个资源均未能识别影视`
@@ -1148,6 +1290,7 @@ export async function runUnifiedSupplement(ctx, { mediaItemId, rule = null, kind
       confirmed: false,
       localDownload: true,
       beforeMissing,
+      supplementedEpisodes: buildSupplementedEpisodes(),
       downloadRunIds: localDownloadRunIds,
       downloadFiles: localDownloadFiles,
       message,
@@ -1241,6 +1384,7 @@ export async function runUnifiedSupplement(ctx, { mediaItemId, rule = null, kind
     afterMissing: stat.missing,
     pendingEpisodes: marked,
     pendingLeft,
+    supplementedEpisodes: buildSupplementedEpisodes(),
     message,
   };
 }

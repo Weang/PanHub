@@ -262,7 +262,7 @@ test('端到端：添加入库成功后自动发送 ingest.completed Webhook', a
   received = [];
   const createdRun = await h.api('/api/ingest/run', {
     method: 'POST',
-    body: { tmdbId: '108545', type: 'series', downloadToLocal: true },
+    body: { tmdbId: '108545', type: 'series' },
   });
   assert.equal(createdRun.status, 200, JSON.stringify(createdRun.body));
   const task = await h.waitForTask(createdRun.body.data.task.id);
@@ -274,4 +274,70 @@ test('端到端：添加入库成功后自动发送 ingest.completed Webhook', a
   assert.equal(received[0].body.data.title, '三体');
   assert.equal(received[0].body.data.type, 'series');
   assert.ok(received[0].body.data.movedFiles >= 1);
+});
+
+test('勾选下载的添加入库：不通知媒体库刷新，也不发送 Webhook', async () => {
+  const { createMockTmdb } = await import('./mock-tmdb.js');
+  const { createMockPansou } = await import('./mock-pansou.js');
+  const { createMockQuark } = await import('./mock-quark.js');
+  const tmdb = await createMockTmdb({ apiKey: 'test-tmdb-key' });
+  const pansou = await createMockPansou({
+    fixtures: {
+      三体: [
+        {
+          title: '三体 全30集 S01 2023 1080p WEB-DL H264',
+          content: '三体 全30集',
+          datetime: '2026-12-11T09:50:28Z',
+          links: [{ type: 'quark', url: 'https://pan.quark.cn/s/threebody30', password: '' }],
+          images: [],
+        },
+      ],
+    },
+  });
+  const quark = await createMockQuark({
+    cookie: 'webhook-download-cookie',
+    share: {
+      shareId: 'threebody30',
+      passcode: '',
+      title: '三体 第一季',
+      items: [
+        { name: 'S01E01.mp4', size: 800 },
+        { name: 'S01E02.mp4', size: 810 },
+      ],
+    },
+  });
+  mockServers.push(tmdb, pansou, quark);
+
+  await h.api('/api/settings', {
+    method: 'PUT',
+    body: {
+      values: {
+        'tmdb.apiKey': 'test-tmdb-key',
+        'tmdb.baseUrl': tmdb.url,
+        'tmdb.imageBaseUrl': 'https://img.test/t/p',
+        'tmdb.language': 'zh-CN',
+        'pansou.baseUrl': pansou.url,
+        'quark.cookie': quark.cookie,
+        'quark.driveEndpoint': quark.endpoints.drive,
+        'quark.shareEndpoint': quark.endpoints.share,
+        'quark.accountEndpoint': quark.endpoints.account,
+        'ingest.notifyScan': true,
+        'local.tvDir': localRoot,
+        'webhook.enabled': true,
+        'webhook.url': receiverUrl,
+      },
+    },
+  });
+
+  received = [];
+  const createdRun = await h.api('/api/ingest/run', {
+    method: 'POST',
+    body: { tmdbId: '108545', type: 'series', downloadToLocal: true },
+  });
+  assert.equal(createdRun.status, 200, JSON.stringify(createdRun.body));
+  const task = await h.waitForTask(createdRun.body.data.task.id);
+  assert.equal(task.status, 'completed', task.error);
+  assert.ok(task.result?.downloadRunId, '应已添加到下载');
+  assert.deepEqual(task.result?.scanTaskIds || [], [], '勾选下载时不应通知媒体库扫描');
+  assert.equal(received.length, 0, '勾选下载时不应发送入库 Webhook');
 });

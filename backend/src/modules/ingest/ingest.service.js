@@ -2,7 +2,7 @@ import path from 'node:path';
 import * as repo from './ingest.repository.js';
 import * as transferRepo from '../transfer/transfer.repository.js';
 import { runTransferTask } from '../transfer/transfer.service.js';
-import { searchResources, previewShareFiles } from '../resource/resource.service.js';
+import { searchResources, previewShareFiles, getResourceDetail } from '../resource/resource.service.js';
 import { getTmdbTitle, findLocalByTmdbId, fetchTmdbEpisodes } from '../resource/tmdbSearch.service.js';
 import { ensureDirPath, adapterForAccount, resolveAccountPath, pickTransferAccount, requireTransferCloudAccount } from '../cloud/cloud.service.js';
 import * as cloudRepo from '../cloud/cloud.repository.js';
@@ -25,9 +25,11 @@ import { logSearchResult, resourceSearchHint } from '../../utils/searchLog.js';
 import { TEMP_STAGING_PATH } from '../../utils/tempDir.js';
 import { listDirAll } from '../../utils/cloudListing.js';
 import * as mediaRepo from '../media/media.repository.js';
+import { activeReleaseSimForTmdb, releaseSimEpisodeKeys } from '../../utils/releaseSim.js';
 import { startDownload } from '../download/download.service.js';
 import * as downloadRepo from '../download/download.repository.js';
 import { triggerIngestWebhook } from '../webhook/webhook.service.js';
+import { countUpcomingEpisodes } from '../../utils/seriesStatus.js';
 
 /**
  * 「添加入库」：从一个 TMDB 条目出发，全自动完成
@@ -41,6 +43,43 @@ import { triggerIngestWebhook } from '../webhook/webhook.service.js';
 
 const RESOLUTION_RANK = { '2160p': 4, '1080p': 3, '720p': 2, '480p': 1 };
 const CODEC_RANK = { H265: 2, H264: 1 };
+
+/** 整理阶段网盘接口失败后的额外重试次数（共 1 + 2 次请求） */
+const ORGANIZE_RETRY_TIMES = 2;
+const ORGANIZE_RETRY_BASE_DELAY_MS = 300;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 给网盘适配器套一层重试：整理阶段的每个接口（列目录、建目录、改名、移动、删除）
+ * 失败后都会重试两次，仍失败才把原始错误抛给调用方。
+ *
+ * 夸克在整理时连续 rename/move 偶尔会返回 HTTP 404 / message=illegal text
+ * 这类瞬时风控响应（单次失败但重试即可成功），此前 4xx 带业务 message 直接失败，
+ * 导致单集整理失败；这里统一在整理入口兜底重试。
+ */
+function withOrganizeRetry(adapter) {
+  if (!adapter || typeof adapter !== 'object') return adapter;
+  return new Proxy(adapter, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target);
+      if (typeof value !== 'function' || prop === 'constructor') return value;
+      return async (...args) => {
+        let lastError = null;
+        for (let attempt = 0; attempt <= ORGANIZE_RETRY_TIMES; attempt += 1) {
+          try {
+            return await value.apply(target, args);
+          } catch (error) {
+            lastError = error;
+            if (attempt >= ORGANIZE_RETRY_TIMES) throw error;
+            await sleep(ORGANIZE_RETRY_BASE_DELAY_MS * (attempt + 1));
+          }
+        }
+        throw lastError;
+      };
+    },
+  });
+}
 
 function resRank(value) {
   return RESOLUTION_RANK[String(value || '')] || 0;
@@ -120,11 +159,14 @@ export function pickResource(items = [], { type = 'movie', minResolution = '1080
   const prefs = qualityPrefs === null ? readQualityPreference() : qualityPrefs;
   let rejectedByPref = 0;
   let prefReason = null;
-  const usable = items.filter((item) => {
+  // 基础门槛：夸克 + 有分享链接 + 年份兼容（电影 ±1 / 剧集 ±8）
+  const isBaseCandidate = (item) => {
     if (String(item.cloudType || '').toLowerCase() !== 'quark') return false;
     if (!item.shareUrl) return false;
-    if (minResolution && resRank(item.resolution) < minRank) return false;
     if (!matchesYear(item, year, type)) return false;
+    return true;
+  };
+  const isPrefCompatible = (item) => {
     const reason = preferenceRejectReason(item, prefs);
     if (reason) {
       rejectedByPref += 1;
@@ -132,7 +174,25 @@ export function pickResource(items = [], { type = 'movie', minResolution = '1080
       return false;
     }
     return true;
+  };
+  let usable = items.filter((item) => {
+    if (!isBaseCandidate(item)) return false;
+    if (minResolution && resRank(item.resolution) < minRank) return false;
+    return isPrefCompatible(item);
   });
+  // 保底：严格筛选一个都没有（常见于新片资源标题没标注分辨率），但确实搜到了夸克资源时，
+  // 允许「分辨率未知」的资源作为保底候选；明确标了低于下限（如 720p）的仍不选，
+  // 且仍需满足年份兼容与搜寻偏好硬过滤。
+  let fallback = false;
+  if (!usable.length) {
+    const relaxed = items.filter(
+      (item) => isBaseCandidate(item) && resRank(item.resolution) === 0 && isPrefCompatible(item),
+    );
+    if (relaxed.length) {
+      usable = relaxed;
+      fallback = true;
+    }
+  }
   const noUsableReason = rejectedByPref && prefReason
     ? `候选资源均不符合搜寻偏好（${prefReason}）`
     : `没有找到符合最低分辨率（${minResolution}）的夸克资源`;
@@ -160,6 +220,10 @@ export function pickResource(items = [], { type = 'movie', minResolution = '1080
       best: scored[0] || null,
       alternatives: scored.slice(1, 5),
       total: singles.length,
+      fallback: fallback && scored.length > 0,
+      fallbackReason: fallback && scored.length > 0
+        ? `未找到符合最低分辨率（${minResolution}）的资源，已对分辨率未知的资源保底选择`
+        : null,
       reason: scored.length
         ? null
         : usable.length
@@ -188,12 +252,20 @@ export function pickResource(items = [], { type = 'movie', minResolution = '1080
       alternatives: [],
       total: 0,
       needsShareCheck: false,
+      fallback: false,
+      fallbackReason: null,
       reason: noUsableReason,
     };
   }
   // 剧集备选放宽到 12 个：搜索前列常有一批「标题像大包但分享里只有一个无法识别集号的视频」，
   // 需要逐个用分享文件清单校验跳过，备选太少会错过后面真正可用的多集资源。
   const MAX_SERIES_CANDIDATES = 12;
+  const fallbackInfo = {
+    fallback,
+    fallbackReason: fallback
+      ? `未找到符合最低分辨率（${minResolution}）的资源，已对分辨率未知的资源保底选择`
+      : null,
+  };
   if (packs.length) {
     return {
       best: packs[0],
@@ -202,6 +274,7 @@ export function pickResource(items = [], { type = 'movie', minResolution = '1080
       total: usable.length,
       reason: null,
       needsShareCheck: false,
+      ...fallbackInfo,
     };
   }
   return {
@@ -210,6 +283,7 @@ export function pickResource(items = [], { type = 'movie', minResolution = '1080
     total: usable.length,
     reason: null,
     needsShareCheck: true,
+    ...fallbackInfo,
   };
 }
 
@@ -237,6 +311,8 @@ export async function previewIngest({ tmdbId, type = 'movie', keyword = null } =
     candidates: picked.total,
     reason: picked.reason,
     needsShareCheck: Boolean(picked.needsShareCheck),
+    fallback: Boolean(picked.fallback),
+    fallbackReason: picked.fallbackReason || null,
     best: picked.best
       ? {
           resourceId: picked.best.item.id || null,
@@ -346,6 +422,97 @@ export function startIngest({
     },
     priority: 3,
     dedupeKey: `ingest.run:${tmdbId}:${normalizedType}`,
+    maxAttempts: 1,
+  });
+  return { run, task, deduplicated };
+}
+
+/**
+ * 转存确认后的入库任务：影视和资源都已由用户选定，跳过搜索与自动选优，
+ * 后续转存、整理、待同步标记、扫描通知与 Webhook 全部复用 runIngest。
+ */
+export function startConfirmedIngest({
+  tmdbId,
+  type = 'movie',
+  resourceId,
+  provider = 'quark',
+  cloudAccountId = null,
+  title = null,
+  year = null,
+  posterUrl = null,
+} = {}) {
+  const normalizedType = type === 'series' ? 'series' : 'movie';
+  if (!/^\d+$/.test(String(tmdbId || ''))) throw Errors.validation('TMDB ID 不合法');
+  const numericResourceId = Number(resourceId);
+  if (!Number.isInteger(numericResourceId) || numericResourceId <= 0) {
+    throw Errors.validation('请选择要转存的资源');
+  }
+  const resource = getResourceDetail(numericResourceId);
+  if (!resource?.shareUrl) throw Errors.validation('该资源缺少分享链接，无法转存');
+
+  let account = null;
+  let accountId = null;
+  if (cloudAccountId) {
+    account = cloudRepo.getAccount(Number(cloudAccountId));
+    if (!account) throw Errors.validation('指定的网盘账号不存在');
+    accountId = account.id;
+  } else {
+    account = pickTransferAccount(provider);
+    accountId = account.id;
+  }
+
+  const effectiveProvider = String(account?.provider || provider || 'quark').toLowerCase();
+  const meta = getCloudProviderMeta(effectiveProvider);
+  if (!meta) throw Errors.validation(`不支持的网盘类型：${effectiveProvider}`);
+  if (!meta.capabilities.transfer) {
+    throw Errors.unsupported(`${meta.label} 暂不支持转存：接口尚未接入，无法添加`);
+  }
+  const resourceProvider = String(resource.cloudType || '').toLowerCase() === 'panquark'
+    ? 'quark'
+    : String(resource.cloudType || '').toLowerCase();
+  if (resourceProvider && resourceProvider !== effectiveProvider) {
+    const resourceLabel = getCloudProviderMeta(resourceProvider)?.label || resourceProvider;
+    throw Errors.validation(`所选网盘账号与资源类型不一致：该资源为${resourceLabel}资源`);
+  }
+
+  if (repo.hasActiveRun(tmdbId, normalizedType)) {
+    throw Errors.conflict('该影视已有添加任务在执行，请稍后再试');
+  }
+
+  const run = repo.createRun({
+    tmdbId,
+    type: normalizedType,
+    title,
+    year,
+    posterUrl,
+    provider: meta.value,
+    cloudAccountId: accountId,
+    status: 'pending',
+    resourceId: numericResourceId,
+    candidates: 1,
+    selectedResource: {
+      title: resource.title,
+      resolution: resource.resolution,
+      codec: resource.codec,
+      sizeBytes: resource.sizeBytes,
+      isSeasonPack: resource.isSeasonPack,
+      shareUrl: resource.shareUrl,
+    },
+  });
+  const { task, deduplicated } = taskQueue.enqueue({
+    type: 'ingest.run',
+    payload: {
+      runId: run.id,
+      tmdbId: String(tmdbId),
+      type: normalizedType,
+      title,
+      provider: meta.value,
+      cloudAccountId: accountId,
+      downloadToLocal: false,
+      localDir: '',
+    },
+    priority: 3,
+    dedupeKey: `ingest.run:confirmed:${run.id}`,
     maxAttempts: 1,
   });
   return { run, task, deduplicated };
@@ -747,20 +914,37 @@ export async function organizeFiles(ctx, adapter, {
 }) {
   // stayInStaging（下载到本地链路）：只在临时转存目录内重命名，不移动到网盘正式目录，
   // 也不在整理阶段清理暂存——下载完成后由 downloadAndCleanCloud 统一删除本次转存的文件夹。
+  // 整理阶段的网盘接口统一走重试：失败后再重试两次，仍失败才报错
+  const cloud = withOrganizeRetry(adapter);
+
+  // 清理本次转存带入共享暂存目录的文件与顶层文件夹（仅限 ownedFids/topNames，不碰其它转存）。
+  // 无论最终整理出多少文件都要清理：moved=0（本轮全是非目标集/无法识别/已存在）时若跳过清理，
+  // 转存进去的文件会一直留在 /PanHub临时转存（例如补缺某轮选了不含缺失集的资源）。
+  const cleanupStaging = async (keepFids = new Set()) => {
+    if (stayInStaging || !tempFid || !files.length) return 0;
+    return cleanupTempLeftovers(cloud, tempFid, ctx, keepFids, {
+      ownedFids: new Set(files.map((file) => String(file.fid)).filter(Boolean)),
+      topNames: stagingTopNamesFromFiles(files),
+    });
+  };
+
   const videos = files.filter((f) => isVideoFile(f.name));
   if (!videos.length) {
-    return { moved: 0, skipped: files.length, folder: folderNameOf(title, year), reason: '临时目录里没有视频文件' };
+    const cleanedTemp = await cleanupStaging();
+    return { moved: 0, skipped: files.length, folder: folderNameOf(title, year), reason: '临时目录里没有视频文件', cleanedTemp };
   }
 
   // 纯规则识别：文件名季集号 / 播出日期 / 综艺期数 / 文件夹季号，识别不出就跳过不猜
   const { plan, skipped, folder, reason, decisions = [] } =
     buildOrganizePlan(files, { title, year, type, episodes, onlyEpisodes, ...organizeOptions });
   if (reason) {
-    return { moved: 0, skipped: files.length, folder, reason };
+    const cleanedTemp = await cleanupStaging();
+    return { moved: 0, skipped: files.length, folder, reason, cleanedTemp };
   }
 
   if (!plan.length) {
-    return { moved: 0, skipped: skipped.length, folder, reason: '没有可整理的文件（无法确定季集）' };
+    const cleanedTemp = await cleanupStaging();
+    return { moved: 0, skipped: skipped.length, folder, reason: '没有可整理的文件（无法确定季集）', cleanedTemp };
   }
 
   ctx.log('info', stayInStaging
@@ -776,7 +960,9 @@ export async function organizeFiles(ctx, adapter, {
   async function ensureTargetDir(relativeDir) {
     if (dirFids.has(relativeDir)) return dirFids.get(relativeDir);
     const segments = [...targetRoot.split('/').filter(Boolean), ...relativeDir.split('/').filter(Boolean)];
-    const result = await ensureDirPath(segments);
+    // 必须传入当前转存账号的 adapter：默认适配器可能指向另一个网盘账号，
+    // 目录建在别的账号里会导致后续 move 报「目标目录找不到」。
+    const result = await ensureDirPath(segments, cloud);
     dirFids.set(relativeDir, result.fid);
     return result.fid;
   }
@@ -787,7 +973,7 @@ export async function organizeFiles(ctx, adapter, {
     if (dirNameCache.has(toFid)) return dirNameCache.get(toFid);
     const names = new Set();
     try {
-      const listing = await listDirAll(adapter, toFid);
+      const listing = await listDirAll(cloud, toFid);
       for (const item of listing.items || []) {
         if (item.name) names.add(String(item.name).toLowerCase());
       }
@@ -827,10 +1013,10 @@ export async function organizeFiles(ctx, adapter, {
       // 先改名，再移动到目标目录：夸克 move 只搬 fid，不改名。
       // 下载链路（stayInStaging）只改名留在临时目录，下载到本地时才按 targetDir 落盘。
       if (entry.file.name !== entry.newName) {
-        await adapter.rename({ fid: entry.file.fid, name: entry.newName });
+        await cloud.rename({ fid: entry.file.fid, name: entry.newName });
       }
       if (!stayInStaging) {
-        await adapter.move({ fids: [entry.file.fid], toPdirFid: toFid });
+        await cloud.move({ fids: [entry.file.fid], toPdirFid: toFid });
         targetNamesForDir.add(String(entry.newName).toLowerCase()); // 防止本批次后续同名文件重复移入
       }
       movedFids.add(String(entry.file.fid));
@@ -848,12 +1034,7 @@ export async function organizeFiles(ctx, adapter, {
   // 整理后清理暂存目录：删除本次转存残留的所有未入库文件（花絮/重复集/非目标集/失败文件）。
   // 传入 movedFids 排除已成功整理的文件——夸克 move 异步生效时它们可能瞬时还在暂存列表里，绝不能误删。
   // 下载链路不在整理阶段清理：文件还要从临时目录下载，下载完成后再统一删除转存文件夹。
-  const cleanedTemp = moved > 0 && !stayInStaging
-    ? await cleanupTempLeftovers(adapter, tempFid, ctx, movedFids, {
-        ownedFids: new Set(files.map((file) => String(file.fid)).filter(Boolean)),
-        topNames: stagingTopNamesFromFiles(files),
-      })
-    : 0;
+  const cleanedTemp = await cleanupStaging(movedFids);
 
   // 逐文件对照：原网盘路径 → 整理后路径，供任务详情展示与回写 transfer_file
   // 按 fid 匹配失败/跳过状态；fid 缺失时退回文件名，避免同批次不同目录的同名文件互相误伤
@@ -950,6 +1131,69 @@ async function downloadAndCleanCloud(ctx, adapter, plan = [], localBase = '', st
   return { downloaded, deleted, failures };
 }
 
+/** 本地日期 YYYY-MM-DD（air_date 是无时区日期串，用本地时区判断是否已播出） */
+function localTodayStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * 入库整理后与 TMDB 已播集数比对，返回仍缺失的集（纯函数，便于单测）。
+ * - episodes：TMDB 全部分集 [{ seasonNumber, episodeNumber, airDate }]（含未播出集）
+ * - movedKeys：本次入库整理覆盖的季集集合（key 为 "季:集"）
+ * - existingKeys：本地已有文件或已转存待刷新的季集集合
+ * - includeSpecials：是否计入特别篇（第 0 季），与缺失统计口径一致
+ */
+export function findMissingAfterIngest({
+  episodes = [],
+  movedKeys = new Set(),
+  existingKeys = new Set(),
+  includeSpecials = false,
+  today = localTodayStr(),
+} = {}) {
+  const aired = [];
+  const seen = new Set();
+  for (const episode of episodes || []) {
+    const seasonNumber = Number(episode?.seasonNumber);
+    const episodeNumber = Number(episode?.episodeNumber);
+    if (!Number.isInteger(seasonNumber) || !Number.isInteger(episodeNumber)) continue;
+    if (!includeSpecials && seasonNumber === 0) continue;
+    const airDate = episode?.airDate ? String(episode.airDate).slice(0, 10) : '';
+    // 未播出（含无播出日期）不计入缺失，与缺失统计 aired 口径一致
+    if (!airDate || airDate > today) continue;
+    const key = `${seasonNumber}:${episodeNumber}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    aired.push({ key, seasonNumber, episodeNumber });
+  }
+  const missing = aired.filter((episode) => !movedKeys.has(episode.key) && !existingKeys.has(episode.key));
+  return {
+    airedTotal: aired.length,
+    missingKeys: missing.map((episode) => episode.key),
+    missingEpisodes: missing.map(({ seasonNumber, episodeNumber }) => ({ seasonNumber, episodeNumber })),
+  };
+}
+
+/** 把 "季:集" key 列表按季分组，输出补缺 targets 结构 */
+export function groupsFromEpisodeKeys(keys = []) {
+  const bySeason = new Map();
+  for (const raw of keys) {
+    const [season, episode] = String(raw).split(':').map(Number);
+    if (!Number.isInteger(season) || !Number.isInteger(episode)) continue;
+    if (!bySeason.has(season)) bySeason.set(season, []);
+    bySeason.get(season).push(episode);
+  }
+  return [...bySeason.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([seasonNumber, numbers]) => ({
+      seasonNumber,
+      episodeNumbers: [...new Set(numbers)].sort((a, b) => a - b),
+    }));
+}
+
 /* ---------------- 主任务 ---------------- */
 
 export async function runIngest(ctx, {
@@ -988,68 +1232,99 @@ export async function runIngest(ctx, {
       normalizedType === 'series'
         ? await fetchTmdbEpisodes({ tmdbId, type: normalizedType, seasons: detail.seasons })
         : [];
+    // 是否连载中：有未来未播集。拿不到任何分集数据时返回 null，由调用方退回本地/TMDB 缓存判断
+    const upcomingEpisodeCount =
+      normalizedType === 'series' && episodes.length ? countUpcomingEpisodes(episodes) : null;
 
-    // 1. 搜索 + 选优
-    ctx.update({ progress: 8, step: '搜索网盘资源' });
-    const searched = await searchResources({
-      keyword: detail.title,
-      source: getSetting('pansou.defaultSources') || 'all',
-      filters: {},
-      save: true,
-      maxSave: ingestSearchMax(),
-    });
-    logSearchResult(ctx, searched, '入库资源搜索');
-    ctx.update({ progress: 22, step: `筛选候选资源（共 ${searched.items?.length || 0} 条）` });
-
-    const picked = pickResource(searched.items || [], {
-      type: normalizedType,
-      minResolution: settings.minResolution,
-      year: detail.year,
-    });
-    if (!picked.best) {
+    // 1. 搜索 + 选优；用户确认后转存的场景资源已确定，跳过搜索和选优
+    let resource;
+    if (run.resourceId) {
+      resource = getResourceDetail(run.resourceId);
+      if (!resource?.shareUrl) throw Errors.validation('所选资源不存在或缺少分享链接');
       repo.updateRun(runId, {
-        status: 'skipped',
-        message: picked.reason,
-        candidates: picked.total,
-        finishedAt: new Date().toISOString(),
+        resourceId: resource.id,
+        candidates: 1,
+        selectedResource: {
+          title: resource.title,
+          resolution: resource.resolution,
+          codec: resource.codec,
+          sizeBytes: resource.sizeBytes,
+          isSeasonPack: resource.isSeasonPack,
+          shareUrl: resource.shareUrl,
+        },
       });
-      ctx.log('warn', `未找到可用资源：${picked.reason}${resourceSearchHint(detail.title)}`);
-      return { status: 'skipped', reason: picked.reason, candidates: picked.total };
-    }
-
-    // 选中的资源先验证分享内有视频文件，没有就依次换备选，避免转存一堆非视频文件白忙
-    ctx.update({ progress: 26, step: '检查候选资源是否含视频文件' });
-    const usablePick = await pickWithVideoFiles(picked, ctx, previewShareFiles, { type: normalizedType });
-    ctx.throwIfCancelled();
-    if (!usablePick) {
-      const message = normalizedType === 'series'
-        ? '候选中没有可转存的整季/多集视频资源（分享内仅零散单集或文件名无法识别集号）'
-        : '候选中均没有可转存的视频文件（分享内为空或只有非视频文件）';
-      repo.updateRun(runId, { status: 'skipped', message, candidates: picked.total, finishedAt: new Date().toISOString() });
-      ctx.log('warn', `${message}${resourceSearchHint(detail.title)}`);
-      return { status: 'skipped', reason: message, candidates: picked.total };
-    }
-    if (usablePick.shareCheck?.relaxed) {
-      ctx.log('info', `标题未标注整季，分享内识别到 ${usablePick.shareCheck.episodes} 集视频，确认可用`);
-    }
-    const resource = usablePick.item;
-    repo.updateRun(runId, {
-      resourceId: resource.id || null,
-      candidates: picked.total,
-      selectedResource: {
-        title: resource.title,
+      ctx.update({ progress: 22, step: '使用已确认的资源' });
+      ctx.log('info', `使用用户选定资源：${resource.title} ${resource.shareUrl}`.trim(), {
+        resourceId: resource.id,
         resolution: resource.resolution,
-        codec: resource.codec,
-        sizeBytes: resource.sizeBytes,
-        isSeasonPack: resource.isSeasonPack,
+        size: resource.sizeBytes,
         shareUrl: resource.shareUrl,
-      },
-    });
-    ctx.log('info', `已选中资源：${resource.title} ${resource.shareUrl || ''}`.trim(), {
-      resolution: resource.resolution,
-      size: resource.sizeBytes,
-      shareUrl: resource.shareUrl || null,
-    });
+      });
+    } else {
+      ctx.update({ progress: 8, step: '搜索网盘资源' });
+      const searched = await searchResources({
+        keyword: detail.title,
+        source: getSetting('pansou.defaultSources') || 'all',
+        filters: {},
+        save: true,
+        maxSave: ingestSearchMax(),
+      });
+      logSearchResult(ctx, searched, '入库资源搜索');
+      ctx.update({ progress: 22, step: `筛选候选资源（共 ${searched.items?.length || 0} 条）` });
+
+      const picked = pickResource(searched.items || [], {
+        type: normalizedType,
+        minResolution: settings.minResolution,
+        year: detail.year,
+      });
+      if (!picked.best) {
+        repo.updateRun(runId, {
+          status: 'skipped',
+          message: picked.reason,
+          candidates: picked.total,
+          finishedAt: new Date().toISOString(),
+        });
+        ctx.log('warn', `未找到可用资源：${picked.reason}${resourceSearchHint(detail.title)}`);
+        return { status: 'skipped', reason: picked.reason, candidates: picked.total };
+      }
+      if (picked.fallback) {
+        ctx.log('warn', `${picked.fallbackReason || '已放宽分辨率下限保底选择'}：${picked.best.item.title || ''}`.trim());
+      }
+
+      // 选中的资源先验证分享内有视频文件，没有就依次换备选，避免转存一堆非视频文件白忙
+      ctx.update({ progress: 26, step: '检查候选资源是否含视频文件' });
+      const usablePick = await pickWithVideoFiles(picked, ctx, previewShareFiles, { type: normalizedType });
+      ctx.throwIfCancelled();
+      if (!usablePick) {
+        const message = normalizedType === 'series'
+          ? '候选中没有可转存的整季/多集视频资源（分享内仅零散单集或文件名无法识别集号）'
+          : '候选中均没有可转存的视频文件（分享内为空或只有非视频文件）';
+        repo.updateRun(runId, { status: 'skipped', message, candidates: picked.total, finishedAt: new Date().toISOString() });
+        ctx.log('warn', `${message}${resourceSearchHint(detail.title)}`);
+        return { status: 'skipped', reason: message, candidates: picked.total };
+      }
+      if (usablePick.shareCheck?.relaxed) {
+        ctx.log('info', `标题未标注整季，分享内识别到 ${usablePick.shareCheck.episodes} 集视频，确认可用`);
+      }
+      resource = usablePick.item;
+      repo.updateRun(runId, {
+        resourceId: resource.id || null,
+        candidates: picked.total,
+        selectedResource: {
+          title: resource.title,
+          resolution: resource.resolution,
+          codec: resource.codec,
+          sizeBytes: resource.sizeBytes,
+          isSeasonPack: resource.isSeasonPack,
+          shareUrl: resource.shareUrl,
+        },
+      });
+      ctx.log('info', `已选中资源：${resource.title} ${resource.shareUrl || ''}`.trim(), {
+        resolution: resource.resolution,
+        size: resource.sizeBytes,
+        shareUrl: resource.shareUrl || null,
+      });
+    }
 
     // 2. 转存到临时目录
     // 正式目录按媒体类型取账号级配置（电影/剧集可分别设置），再回退到全局设置
@@ -1113,6 +1388,15 @@ export async function runIngest(ctx, {
       return { status: 'completed', moved: 0, tempPath };
     }
 
+    // [dev] 发布进度模拟生效时：视为仅播出到第 maxEpisode 集，本次只整理已播出集（其余留在暂存并在整理后清理），
+    // 入库后比对 TMDB 已播集数也不会触发自动补缺；点击追更/补缺时自动恢复正常播出进度。
+    const releaseSim = normalizedType === 'series' ? activeReleaseSimForTmdb(tmdbId) : null;
+    if (releaseSim) {
+      ctx.log(
+        'info',
+        `[dev] 发布进度模拟生效：视为仅播出至 S${pad2(releaseSim.season ?? 1)}E${pad2(releaseSim.maxEpisode)}，本次只整理已播出集`,
+      );
+    }
     ctx.update({ progress: 68, step: wantLocal ? '在转存目录内整理并重命名' : '整理并重命名' });
     const organized = await organizeFiles(ctx, adapter, {
       tempFid: temp.fid,
@@ -1122,6 +1406,8 @@ export async function runIngest(ctx, {
       type: normalizedType,
       targetRoot,
       episodes,
+      // 只整理模拟后的已播出集（正常环境为 null，不做过滤）
+      onlyEpisodes: releaseSim ? releaseSimEpisodeKeys(releaseSim) : null,
       // 下载链路：只改文件名留在临时目录，下载到本地后再整体删除转存文件夹
       stayInStaging: wantLocal,
     });
@@ -1217,15 +1503,92 @@ export async function runIngest(ctx, {
       ctx.log('info', '已通知媒体服务器扫描，入库结果以媒体库同步为准');
     }
 
+    // 4.1 入库整理后比对 TMDB 已播集数：仍有缺失时自动发起第二轮补缺，并排除本次用过的资源。
+    // TMDB 全部分集在任务开头已拉取（episodes），这里只做本地比对，不再重复请求 TMDB。
+    let autoSupplement = null;
+    if (normalizedType === 'series' && !wantLocal && organized.moved > 0 && episodes.length) {
+      try {
+        const localSeries = findLocalByTmdbId(tmdbId, 'series');
+        // 本次整理成功（含目标目录已有同名文件）的视频季集
+        const movedKeys = new Set(
+          (organized.details || [])
+            .filter((item) => item.status === 'moved' || item.status === 'skipped-existing')
+            .filter((item) => isVideoFile(item.newName))
+            .filter((item) => item.seasonNumber !== null && item.seasonNumber !== undefined
+              && item.episodeNumber !== null && item.episodeNumber !== undefined)
+            .map((item) => `${Number(item.seasonNumber)}:${Number(item.episodeNumber)}`),
+        );
+        // 本地已有文件或已转存待刷新的集（3.6 刚标记的也算在内）
+        const existingKeys = new Set(
+          localSeries?.mediaItemId
+            ? mediaRepo.listEpisodes(localSeries.mediaItemId)
+              .filter((episode) => episode.available || episode.transfer_pending_at)
+              .map((episode) => `${Number(episode.season_number)}:${Number(episode.episode_number)}`)
+            : [],
+        );
+        const diff = findMissingAfterIngest({
+          episodes,
+          movedKeys,
+          existingKeys,
+          includeSpecials: mediaRepo.includeSpecialsInMissing(),
+        });
+        if (diff.missingKeys.length) {
+          const targets = groupsFromEpisodeKeys(diff.missingKeys);
+          const excludeResourceIds = resource.id ? [Number(resource.id)] : [];
+          const excludeShareIds = shareId ? [String(shareId)] : [];
+          const { task: supplementTask, deduplicated } = taskQueue.enqueue({
+            type: 'follow.supplement.oneshot',
+            payload: {
+              ingestAuto: true,
+              ingestRunId: runId,
+              tmdbId: String(tmdbId),
+              mediaItemId: localSeries?.mediaItemId || null,
+              kind: 'oneshot',
+              targets,
+              // 本次入库刚整理的集还在「待媒体库刷新」，不回补它们
+              includePending: false,
+              excludeResourceIds,
+              excludeShareIds,
+              // 第二轮补缺（第一轮为本次入库转存）
+              round: 2,
+              autoAttempt: 0,
+            },
+            priority: 5,
+            dedupeKey: `ingest.auto-supplement:${tmdbId}`,
+            maxAttempts: 1,
+          });
+          autoSupplement = {
+            airedTotal: diff.airedTotal,
+            missing: diff.missingKeys.length,
+            targets,
+            taskId: supplementTask.id,
+            deduplicated,
+          };
+          ctx.log(
+            'info',
+            `入库整理 ${movedKeys.size} 集，与 TMDB 已播 ${diff.airedTotal} 集比对仍缺 ${diff.missingKeys.length} 集；已自动发起第二轮补缺（排除本次资源）`,
+            { missingEpisodes: diff.missingEpisodes, taskId: supplementTask.id, excludeResourceIds, excludeShareIds },
+          );
+        } else {
+          ctx.log('info', `入库整理 ${movedKeys.size} 集，已覆盖 TMDB 已播 ${diff.airedTotal} 集，无需补缺`);
+        }
+      } catch (compareError) {
+        ctx.log('warn', `入库后比对 TMDB 集数失败，已跳过自动补缺：${compareError.message}`);
+      }
+    }
+
     const organizeNote = wantLocal
       ? `已在转存目录整理 ${organized.moved} 个文件`
       : `已整理 ${organized.moved} 个文件到 ${targetRoot}/${organized.folder}`;
     const downloadNote = wantLocal
       ? '；已添加到下载，可在下载中心查看'
       : '';
+    const supplementNote = autoSupplement
+      ? `；TMDB 已播 ${autoSupplement.airedTotal} 集，仍缺 ${autoSupplement.missing} 集，已自动发起第二轮补缺`
+      : '';
     const message = organized.reason
-      ? `${organizeNote}；${organized.reason}${downloadNote}`
-      : `${organizeNote}${downloadNote}`;
+      ? `${organizeNote}；${organized.reason}${supplementNote}${downloadNote}`
+      : `${organizeNote}${supplementNote}${downloadNote}`;
 
     repo.updateRun(runId, {
       status: organized.moved > 0 ? 'completed' : 'skipped',
@@ -1242,8 +1605,10 @@ export async function runIngest(ctx, {
       scanTaskIds,
     });
 
-    // 入库成功（确有文件整理/移动）后触发 Webhook；发送失败只记警告，不影响任务结果
-    if (organized.moved > 0) {
+    // 入库成功（确有文件整理/移动）后触发 Webhook；发送失败只记警告，不影响任务结果。
+    // 勾选下载时文件只在暂存目录整理并下载到本地，随后删除，不会进入网盘正式目录，
+    // 因此不通知下游刷新（如 LitePan 刷新 STRM），与上面跳过媒体库扫描通知保持一致。
+    if (organized.moved > 0 && !wantLocal) {
       try {
         await triggerIngestWebhook({
           runId,
@@ -1274,6 +1639,10 @@ export async function runIngest(ctx, {
       downloadRunId,
       downloadTaskId,
       failures: organized.failures || [],
+      // 入库后比对 TMDB 集数自动发起的第二轮补缺信息（无缺失时为 null）
+      autoSupplement,
+      // 剧集未来未播集数（连载中判断；电影或拿不到分集时为 null）
+      upcomingEpisodeCount,
       // 转存详情：原网盘路径 → 整理后路径 一一对照
       organizeDetails: organized.details || [],
     };

@@ -28,7 +28,8 @@ router.get('/events', (req, res) => {
   });
 
   const heartbeat = setInterval(() => {
-    res.write(`: ping ${Date.now()}\n\n`);
+    // 命名事件让前端能检测长连接是否僵死（Safari 休眠唤醒后旧连接可能不再可用）
+    send('ping', { at: Date.now() });
   }, config.sseHeartbeatMs);
   heartbeat.unref?.();
 

@@ -122,16 +122,11 @@ test('状态可与风格/地区/年代组合，未知状态值被忽略而不报
   assert.equal(unknown.data.items.length, TV_POOL.length);
 });
 
-test('电影端不带 with_status；豆瓣源状态参数不生效', async () => {
+test('电影端不带 with_status', async () => {
   requests = [];
   const movie = await h.api('/api/discover/feed?source=tmdb&type=movie&sort=popularity.desc&status=ended');
   assert.equal(movie.status, 200, JSON.stringify(movie.body));
   const movieCall = requests.find((entry) => entry.path === '/3/discover/movie');
   assert.ok(movieCall);
   assert.equal(movieCall.query.with_status, undefined);
-
-  // 豆瓣源失败也不应因为新增的状态参数报错：这里只验证请求未把状态透传给 TMDB
-  requests = [];
-  await h.api('/api/discover/feed?source=douban&type=tv&status=ended').catch(() => {});
-  assert.equal(requests.some((entry) => entry.query.with_status), false);
 });

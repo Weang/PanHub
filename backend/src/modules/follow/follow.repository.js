@@ -1,4 +1,9 @@
 import { getDb } from '../../database/client.js';
+import {
+  upcomingEpisodeCountSql,
+  upcomingEpisodeExistsSql,
+  todayParam,
+} from '../../utils/seriesStatus.js';
 
 const now = () => new Date().toISOString();
 
@@ -115,6 +120,57 @@ export function listRules({ enabled = null, page = 1, pageSize = 50 } = {}) {
     .prepare(`${RULE_SELECT} ${clause} ORDER BY r.created_at DESC LIMIT @limit OFFSET @offset`)
     .all({ ...params, limit, offset });
   return { items: rows.map(hydrateRule), total, page: Number(page) || 1, pageSize: limit };
+}
+
+/** 待追更建议：连载中（B 判据）且尚未建立追更规则的剧集，只做展示，不自动建规则/转存 */
+export function listFollowSuggestions({ page = 1, pageSize = 60 } = {}) {
+  const db = getDb();
+  const limit = Math.min(Math.max(Number(pageSize) || 60, 1), 200);
+  const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
+  const params = todayParam();
+  const clause = `
+    WHERE mi.type = 'series'
+      AND EXISTS (
+        SELECT 1 FROM media_item_source src
+        WHERE src.media_item_id = mi.id AND src.item_type = 'series'
+      )
+      AND ${upcomingEpisodeExistsSql('mi')}
+      AND NOT EXISTS (SELECT 1 FROM follow_rule fr WHERE fr.media_item_id = mi.id)`;
+  const total = db.prepare(`SELECT COUNT(*) AS count FROM media_item mi ${clause}`).get(params).count;
+  const rows = db
+    .prepare(
+      `SELECT mi.id, mi.title, mi.original_title, mi.year, mi.poster_url, mi.tmdb_id,
+              mi.overview, mi.genres, mi.aired_episode_count, mi.missing_episode_count,
+              mi.completeness, mi.next_episode_air_date,
+              (SELECT MIN(substr(e.air_date, 1, 10)) FROM episode e
+                WHERE e.media_item_id = mi.id AND e.aired = 0 AND substr(e.air_date, 1, 10) >= @today) AS next_air_date,
+              ${upcomingEpisodeCountSql('mi')} AS upcoming_episode_count
+       FROM media_item mi ${clause}
+       ORDER BY next_air_date IS NULL, next_air_date ASC, mi.updated_at DESC
+       LIMIT @limit OFFSET @offset`,
+    )
+    .all({ ...params, limit, offset });
+  return {
+    items: rows.map((row) => ({
+      id: row.id,
+      type: 'series',
+      title: row.title,
+      originalTitle: row.original_title,
+      year: row.year,
+      posterUrl: row.poster_url,
+      tmdbId: row.tmdb_id,
+      overview: row.overview || '',
+      genres: parseGenres(row.genres),
+      airedEpisodeCount: row.aired_episode_count ?? 0,
+      missingEpisodeCount: row.missing_episode_count ?? 0,
+      completeness: row.completeness ?? null,
+      nextAirDate: row.next_air_date || row.next_episode_air_date || null,
+      upcomingEpisodeCount: row.upcoming_episode_count ?? 0,
+    })),
+    total,
+    page: Number(page) || 1,
+    pageSize: limit,
+  };
 }
 
 export function getRule(id) {

@@ -2,7 +2,6 @@
   <div>
     <PageHeader title="缺失媒体" description="缺失剧集用 TMDB 完整剧集与播出日期对比入库情况；合集缺失按合集展示还没收全的系列。">
       <template #actions>
-        <span v-if="autoSyncing" class="ph-muted" style="font-size: 14.5px">自动同步中…</span>
         <el-button v-if="tab === 'series'" :loading="scanning" @click="scan">
           <el-icon><Search /></el-icon>
           <span>扫描并检测</span>
@@ -219,7 +218,6 @@ import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
 import { episodeCode, fromNow } from '../utils/format.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
-import { useAutoSync } from '../composables/useAutoSync.js';
 import { openInNewTab } from '../utils/discoverOpen.js';
 
 const route = useRoute();
@@ -454,12 +452,6 @@ useInfiniteScroll({
   onLoadMore: loadMore,
 });
 
-// 进入页面自动同步；完成后按当前 tab/筛选刷新，合集 tab 同时刷新合集缺失
-const { trigger: triggerAutoSync, syncing: autoSyncing } = useAutoSync(() => {
-  load();
-  if (tab.value === 'collection') loadCollections();
-});
-
 function applyFilter() {
   if (tab.value === 'collection') {
     collectionPage.value = 1;
@@ -544,7 +536,6 @@ onMounted(() => {
     loadCollections();
     autoSyncCollections();
   }
-  triggerAutoSync();
   unsubscribe = onServerEvent((type, data) => {
     if (type === 'library.synced') {
       scheduleRefresh(500);
@@ -625,10 +616,9 @@ onBeforeUnmount(() => {
   border-radius: var(--ph-radius-sm);
   overflow: hidden;
   background: var(--ph-panel);
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
 }
 .collection-missing-card:hover {
-  transform: translateY(-3px);
   border-color: var(--ph-accent);
   box-shadow: var(--ph-shadow);
 }

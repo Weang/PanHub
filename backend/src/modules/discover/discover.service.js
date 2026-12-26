@@ -8,12 +8,8 @@ import { setTmdbCache, tmdbCacheKeys } from '../../utils/tmdbCache.js';
 const logger = createLogger({ module: 'discover' });
 
 /**
- * 在线影音库数据源。
- *
- * 两个来源的定位不同，不能混为一谈：
- * - TMDB：有完整元数据与 TMDB ID，可直接用于「添加入库」。
- * - 豆瓣：非官方 JSON 接口，只返回 id/标题/评分/封面/链接，**没有 TMDB ID**，
- *   因此只能作为「发现」入口，点击跳豆瓣页面，不能假装能一键入库。
+ * 在线影音库数据源：仅使用 TMDB，提供完整元数据与 TMDB ID，
+ * 可直接进入影视详情并「添加入库」。
  */
 
 function requireTmdb() {
@@ -75,80 +71,70 @@ const TV_CATEGORIES = [
 
 /**
  * 标签式分类（对齐「类型 / 排序 / 风格 / 地区 / 年代」多行筛选）。
- * - TMDB 用真实 genre id / ISO 国家码 / 日期区间，不做假筛选；
- * - 豆瓣只支持单个 tag，因此每项同时给出 tag，前端在豆瓣源下改传 tag。
+ * 全部使用真实的 TMDB genre id / ISO 国家码 / 日期区间，不做假筛选。
  */
 const GENRES = {
   movie: [
-    { value: '35', label: '喜剧', tag: '喜剧' },
-    { value: '10749', label: '爱情', tag: '爱情' },
-    { value: '28', label: '动作', tag: '动作' },
-    { value: '878', label: '科幻', tag: '科幻' },
-    { value: '16', label: '动画', tag: '动画' },
-    { value: '9648', label: '悬疑', tag: '悬疑' },
-    { value: '80', label: '犯罪', tag: '犯罪' },
-    { value: '53', label: '惊悚', tag: '惊悚' },
-    { value: '12', label: '冒险', tag: '冒险' },
-    { value: '10402', label: '音乐', tag: '音乐' },
-    { value: '36', label: '历史', tag: '历史' },
-    { value: '14', label: '奇幻', tag: '奇幻' },
-    { value: '27', label: '恐怖', tag: '恐怖' },
-    { value: '10752', label: '战争', tag: '战争' },
-    { value: '99', label: '纪录片', tag: '纪录片' },
-    { value: '18', label: '剧情', tag: '剧情' },
-    { value: '10751', label: '家庭', tag: '家庭' },
-    { value: '37', label: '西部', tag: '西部' },
+    { value: '35', label: '喜剧' },
+    { value: '10749', label: '爱情' },
+    { value: '28', label: '动作' },
+    { value: '878', label: '科幻' },
+    { value: '16', label: '动画' },
+    { value: '9648', label: '悬疑' },
+    { value: '80', label: '犯罪' },
+    { value: '53', label: '惊悚' },
+    { value: '12', label: '冒险' },
+    { value: '10402', label: '音乐' },
+    { value: '36', label: '历史' },
+    { value: '14', label: '奇幻' },
+    { value: '27', label: '恐怖' },
+    { value: '10752', label: '战争' },
+    { value: '99', label: '纪录片' },
+    { value: '18', label: '剧情' },
+    { value: '10751', label: '家庭' },
+    { value: '37', label: '西部' },
   ],
   tv: [
-    { value: '35', label: '喜剧', tag: '喜剧' },
-    { value: '10749', label: '爱情', tag: '爱情' },
-    { value: '10759', label: '动作', tag: '动作' },
-    { value: '10765', label: '科幻', tag: '科幻' },
-    { value: '16', label: '动画', tag: '动画' },
-    { value: '9648', label: '悬疑', tag: '悬疑' },
-    { value: '80', label: '犯罪', tag: '犯罪' },
-    { value: '53', label: '惊悚', tag: '惊悚' },
-    { value: '18', label: '剧情', tag: '剧情' },
-    { value: '99', label: '纪录片', tag: '纪录片' },
-    { value: '10768', label: '战争', tag: '战争' },
-    { value: '10751', label: '家庭', tag: '家庭' },
-    { value: '37', label: '西部', tag: '西部' },
+    { value: '35', label: '喜剧' },
+    { value: '10749', label: '爱情' },
+    { value: '10759', label: '动作' },
+    { value: '10765', label: '科幻' },
+    { value: '16', label: '动画' },
+    { value: '9648', label: '悬疑' },
+    { value: '80', label: '犯罪' },
+    { value: '53', label: '惊悚' },
+    { value: '18', label: '剧情' },
+    { value: '99', label: '纪录片' },
+    { value: '10768', label: '战争' },
+    { value: '10751', label: '家庭' },
+    { value: '37', label: '西部' },
   ],
 };
 
-/**
- * 豆瓣源的风格标签：豆瓣 tag 覆盖面比 TMDB genre 广（武侠、传记、古装等没有对应 genre id），
- * 因此单独给一份完整清单，仅用于豆瓣，不伪装成 TMDB genre。
- */
-const DOUBAN_GENRE_TAGS = [
-  '喜剧', '爱情', '动作', '科幻', '动画', '悬疑', '犯罪', '惊悚', '冒险', '音乐', '历史', '奇幻',
-  '恐怖', '战争', '传记', '歌舞', '武侠', '灾难', '西部', '纪录片', '短片', '家庭', '运动', '古装',
-];
-
 // with_origin_country 用 | 表示 OR，因此「华语 / 欧美」这类聚合标签可直接映射到真实国家码
 const REGIONS = [
-  { value: 'CN|HK|TW', label: '华语', tag: '华语' },
-  { value: 'US|GB|FR|DE|IT|ES|CA|AU|IE|SE|DK', label: '欧美', tag: '欧美' },
-  { value: 'KR', label: '韩国', tag: '韩国' },
-  { value: 'JP', label: '日本', tag: '日本' },
-  { value: 'CN', label: '中国大陆', tag: '中国大陆' },
-  { value: 'US', label: '美国', tag: '美国' },
-  { value: 'HK', label: '中国香港', tag: '中国香港' },
-  { value: 'TW', label: '中国台湾', tag: '中国台湾' },
-  { value: 'GB', label: '英国', tag: '英国' },
-  { value: 'FR', label: '法国', tag: '法国' },
-  { value: 'DE', label: '德国', tag: '德国' },
-  { value: 'IT', label: '意大利', tag: '意大利' },
-  { value: 'ES', label: '西班牙', tag: '西班牙' },
-  { value: 'IN', label: '印度', tag: '印度' },
-  { value: 'TH', label: '泰国', tag: '泰国' },
-  { value: 'RU', label: '俄罗斯', tag: '俄罗斯' },
-  { value: 'CA', label: '加拿大', tag: '加拿大' },
-  { value: 'AU', label: '澳大利亚', tag: '澳大利亚' },
-  { value: 'IE', label: '爱尔兰', tag: '爱尔兰' },
-  { value: 'SE', label: '瑞典', tag: '瑞典' },
-  { value: 'BR', label: '巴西', tag: '巴西' },
-  { value: 'DK', label: '丹麦', tag: '丹麦' },
+  { value: 'CN|HK|TW', label: '华语' },
+  { value: 'US|GB|FR|DE|IT|ES|CA|AU|IE|SE|DK', label: '欧美' },
+  { value: 'KR', label: '韩国' },
+  { value: 'JP', label: '日本' },
+  { value: 'CN', label: '中国大陆' },
+  { value: 'US', label: '美国' },
+  { value: 'HK', label: '中国香港' },
+  { value: 'TW', label: '中国台湾' },
+  { value: 'GB', label: '英国' },
+  { value: 'FR', label: '法国' },
+  { value: 'DE', label: '德国' },
+  { value: 'IT', label: '意大利' },
+  { value: 'ES', label: '西班牙' },
+  { value: 'IN', label: '印度' },
+  { value: 'TH', label: '泰国' },
+  { value: 'RU', label: '俄罗斯' },
+  { value: 'CA', label: '加拿大' },
+  { value: 'AU', label: '澳大利亚' },
+  { value: 'IE', label: '爱尔兰' },
+  { value: 'SE', label: '瑞典' },
+  { value: 'BR', label: '巴西' },
+  { value: 'DK', label: '丹麦' },
 ];
 
 const SORTS = [
@@ -180,19 +166,19 @@ export function resolveTvStatus(value) {
 }
 
 const DECADES = [
-  { value: '2026', label: '2026', tag: '2026', from: 2026, to: 2026 },
-  { value: '2025', label: '2025', tag: '2025', from: 2025, to: 2025 },
-  { value: '2024', label: '2024', tag: '2024', from: 2024, to: 2024 },
-  { value: '2023', label: '2023', tag: '2023', from: 2023, to: 2023 },
-  { value: '2022', label: '2022', tag: '2022', from: 2022, to: 2022 },
-  { value: '2021', label: '2021', tag: '2021', from: 2021, to: 2021 },
-  { value: '2020s', label: '2020年代', tag: '2020年代', from: 2020, to: 2029 },
-  { value: '2010s', label: '2010年代', tag: '2010年代', from: 2010, to: 2019 },
-  { value: '2000s', label: '2000年代', tag: '2000年代', from: 2000, to: 2009 },
-  { value: '1990s', label: '90年代', tag: '90年代', from: 1990, to: 1999 },
-  { value: '1980s', label: '80年代', tag: '80年代', from: 1980, to: 1989 },
-  { value: '1970s', label: '70年代', tag: '70年代', from: 1970, to: 1979 },
-  { value: '1960s', label: '60年代', tag: '60年代', from: 1960, to: 1969 },
+  { value: '2026', label: '2026', from: 2026, to: 2026 },
+  { value: '2025', label: '2025', from: 2025, to: 2025 },
+  { value: '2024', label: '2024', from: 2024, to: 2024 },
+  { value: '2023', label: '2023', from: 2023, to: 2023 },
+  { value: '2022', label: '2022', from: 2022, to: 2022 },
+  { value: '2021', label: '2021', from: 2021, to: 2021 },
+  { value: '2020s', label: '2020年代', from: 2020, to: 2029 },
+  { value: '2010s', label: '2010年代', from: 2010, to: 2019 },
+  { value: '2000s', label: '2000年代', from: 2000, to: 2009 },
+  { value: '1990s', label: '90年代', from: 1990, to: 1999 },
+  { value: '1980s', label: '80年代', from: 1980, to: 1989 },
+  { value: '1970s', label: '70年代', from: 1970, to: 1979 },
+  { value: '1960s', label: '60年代', from: 1960, to: 1969 },
 ];
 
 export function decadeInfo(value) {
@@ -201,26 +187,18 @@ export function decadeInfo(value) {
 
 export function discoverOptions() {
   return {
-    sources: [
-      { value: 'tmdb', label: 'TMDB' },
-      { value: 'douban', label: '豆瓣' },
-    ],
+    sources: [{ value: 'tmdb', label: 'TMDB' }],
     types: [
       { value: 'movie', label: '电影' },
       { value: 'tv', label: '电视剧' },
     ],
     sorts: SORTS,
     genres: GENRES,
-    doubanGenres: DOUBAN_GENRE_TAGS,
     regions: REGIONS,
     decades: DECADES,
     tvStatuses: TV_STATUSES,
     // 兼容旧版下拉筛选的键
     tmdb: { movie: MOVIE_CATEGORIES, tv: TV_CATEGORIES },
-    douban: {
-      movie: ['热门', '最新', '经典', '豆瓣高分', '冷门佳片', '华语', '欧美', '韩国', '日本', '动作', '喜剧', '爱情', '科幻', '悬疑', '恐怖', '治愈'],
-      tv: ['热门', '美剧', '英剧', '韩剧', '日剧', '国产剧', '港剧', '日本动画', '综艺', '纪录片'],
-    },
   };
 }
 
@@ -426,106 +404,7 @@ async function fetchTmdbList(adapter, { type = 'movie', category = 'trending', p
   return { results: data?.results || [], totalPages: data?.total_pages || 1, total: data?.total_results || 0 };
 }
 
-/* ---------------- 豆瓣 ---------------- */
-
-const DOUBAN_ENDPOINT = 'https://movie.douban.com/j/search_subjects';
-const DOUBAN_UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
-const doubanCache = new Map();
-const DOUBAN_TTL_MS = 5 * 60 * 1000;
-
-async function fetchDouban({ type = 'movie', tag = '热门', page = 1, pageSize = 20 }) {
-  const key = `${type}|${tag}|${page}|${pageSize}`;
-  const cached = doubanCache.get(key);
-  if (cached && Date.now() - cached.at < DOUBAN_TTL_MS) return cached.data;
-
-  const url = new URL(DOUBAN_ENDPOINT);
-  url.searchParams.set('type', type === 'tv' ? 'tv' : 'movie');
-  url.searchParams.set('tag', tag);
-  url.searchParams.set('sort', 'recommend');
-  url.searchParams.set('page_limit', String(pageSize));
-  url.searchParams.set('page_start', String((Math.max(page, 1) - 1) * pageSize));
-
-  const response = await fetch(url, {
-    headers: {
-      'User-Agent': DOUBAN_UA,
-      Accept: 'application/json, text/plain, */*',
-      Referer: 'https://movie.douban.com/',
-    },
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!response.ok) {
-    throw Errors.upstream(`豆瓣接口返回 ${response.status}，可能被限流，请稍后再试`);
-  }
-  const data = await response.json().catch(() => null);
-  if (!data || !Array.isArray(data.subjects)) {
-    throw Errors.upstream('豆瓣返回内容不是预期结构，接口可能已变更');
-  }
-
-  const items = data.subjects.map((raw) => ({
-    source: 'douban',
-    doubanId: String(raw.id),
-    // 豆瓣接口不提供 TMDB ID，这里如实置空，前端据此走豆瓣链接而不是「添加入库」
-    tmdbId: null,
-    type: type === 'tv' ? 'series' : 'movie',
-    title: raw.title,
-    originalTitle: null,
-    year: null,
-    overview: null,
-    // 豆瓣接口给出的是类型名字符串数组（如 ["剧情","犯罪"]）
-    genres: Array.isArray(raw.genres) ? raw.genres.slice(0, 2) : [],
-    // 豆瓣图片有防盗链，统一走后端代理
-    posterUrl: raw.cover ? `/api/discover/douban-image?url=${encodeURIComponent(raw.cover)}` : null,
-    backdropUrl: null,
-    rating: raw.rate ? Number(raw.rate) : null,
-    voteCount: 0,
-    popularity: 0,
-    url: raw.url || null,
-    episodesInfo: raw.episodes_info || null,
-  }));
-
-  // 豆瓣非官方接口不返回总数：用「本页满则可能有下一页」推算 totalPages，
-  // 让前端触底加载能继续翻页；最后一页不满时停止。
-  const currentPage = Number(page) || 1;
-  const hasMore = items.length >= pageSize;
-  const result = {
-    items,
-    page: currentPage,
-    pageSize,
-    total: hasMore ? currentPage * pageSize + 1 : (currentPage - 1) * pageSize + items.length,
-    totalPages: hasMore ? currentPage + 1 : currentPage,
-    hasMore,
-  };
-  doubanCache.set(key, { at: Date.now(), data: result });
-  return result;
-}
-
 /* ---------------- 对外接口 ---------------- */
-
-/**
- * 豆瓣只支持单个 tag，且标签本身已包含「风格 / 地区 / 年代」语义。
- * 标签面板里可同时选中多个维度时，优先取最具体的（年代 > 地区 > 风格），
- * 避免拼出一个豆瓣根本不存在的组合 tag 返回空列表。
- */
-function resolveDoubanTag(query) {
-  // 标签面板在豆瓣源下共用单个 tag 状态，显式传入时优先采用
-  const explicit = String(query.tag || '').trim();
-  if (explicit && explicit !== '热门') return explicit;
-  const decade = decadeInfo(query.decade);
-  if (decade) return decade.tag;
-  if (query.region) {
-    const region = REGIONS.find((item) => item.value === String(query.region));
-    if (region) return region.tag;
-    if (!/^[A-Z|]+$/.test(String(query.region))) return String(query.region);
-  }
-  if (query.genre) {
-    const pool = GENRES[String(query.type || 'movie') === 'tv' ? 'tv' : 'movie'] || [];
-    const genre = pool.find((item) => item.value === String(query.genre));
-    if (genre) return genre.tag;
-    if (!/^\d+$/.test(String(query.genre))) return String(query.genre);
-  }
-  return explicit || '热门';
-}
 
 /** 「全部类型」：电影/剧集各取一批后按评分交错，避免清一色电影或剧集 */
 function interleaveByRating(items = []) {
@@ -542,7 +421,6 @@ function interleaveByRating(items = []) {
 }
 
 export async function feed(query = {}) {
-  const source = String(query.source || 'tmdb');
   const rawType = String(query.type || 'movie');
 
   // 全部类型：并行拉电影与剧集两批榜单合并
@@ -564,16 +442,6 @@ export async function feed(query = {}) {
 
   const type = rawType === 'tv' ? 'tv' : 'movie';
   const page = Math.max(Number(query.page) || 1, 1);
-
-  if (source === 'douban') {
-    return fetchDouban({
-      type,
-      tag: resolveDoubanTag({ ...query, type }),
-      page,
-      pageSize: Math.min(Math.max(Number(query.pageSize) || 20, 1), 50),
-    });
-  }
-
   const adapter = requireTmdb();
   const category = String(query.category || 'trending');
   const decade = decadeInfo(query.decade);
@@ -688,15 +556,18 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
   const physical = pickRelease(detail.release_dates, [5]);
   const theatrical = pickRelease(detail.release_dates, [2, 3]);
 
-  const related = await popularRelated(adapter, detail, isTv);
-  // 推荐优先采用 TMDB /recommendations 的返回结果（保留 TMDB 原顺序），TMDB 无结果时才回退到相关热门
-  const tmdbRecommended = (detail.recommendations?.results || [])
-    .map((raw) => tmdbItem(adapter, raw, isTv ? 'tv' : 'movie'))
-    .filter((item) => item.tmdbId && item.title && item.tmdbId !== String(detail.id))
-    .slice(0, 12);
-  const recommended = tmdbRecommended.length ? tmdbRecommended : related.recommended;
+  // 推荐/类似先直接用 TMDB 详情自带的 recommendations/similar（纯本地映射，不再发额外请求）；
+  // 更丰富的「同国家/同类型/同公司/同演员」热门分层由独立接口 /discover/tmdb-related 后台补充，
+  // 避免详情接口被多个 discover 层的 6 秒超时拖到十几秒。
+  const mapRelated = (raws) =>
+    (raws || [])
+      .map((raw) => tmdbItem(adapter, raw, isTv ? 'tv' : 'movie'))
+      .filter((item) => item.tmdbId && item.title && item.tmdbId !== String(detail.id));
+  const recommended = mapRelated(detail.recommendations?.results).slice(0, 12);
   const recommendedIds = new Set(recommended.map((item) => item.tmdbId));
-  const similar = related.similar.filter((item) => !recommendedIds.has(item.tmdbId)).slice(0, 12);
+  const similar = mapRelated(detail.similar?.results)
+    .filter((item) => !recommendedIds.has(item.tmdbId))
+    .slice(0, 12);
 
   const result = {
     source: 'tmdb',
@@ -748,28 +619,29 @@ export async function tmdbFullDetail({ tmdbId, type = 'movie' } = {}) {
   return result;
 }
 
-/** 豆瓣封面兜底：subject_suggest 返回 pic，统一走站内图片代理避免防盗链 */
-export async function doubanCover({ q = '' } = {}) {
-  const keyword = String(q || '').trim();
-  if (!keyword) throw Errors.validation('请输入片名');
-  const url = `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(keyword)}`;
-  try {
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent': DOUBAN_UA,
-        Accept: 'application/json, text/plain, */*',
-        Referer: 'https://movie.douban.com/',
-      },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) return { coverUrl: null };
-    const list = await response.json();
-    const hit = (Array.isArray(list) ? list : []).find((item) => item?.img || item?.pic);
-    const pic = hit?.img || hit?.pic || null;
-    return { coverUrl: pic ? `/api/discover/douban-image?url=${encodeURIComponent(pic)}` : null };
-  } catch {
-    return { coverUrl: null };
-  }
+/**
+ * 详情页「推荐 / 类似」的热门分层结果（同国家/同类型/同公司/同演员）。
+ * 独立接口、独立缓存：详情接口先秒开，这里慢或失败都不影响页面主体。
+ */
+export async function tmdbRelated({ tmdbId, type = 'movie' } = {}) {
+  const id = String(tmdbId || '').trim();
+  if (!/^\d+$/.test(id)) throw Errors.validation('TMDB ID 不合法');
+  const adapter = requireTmdb();
+  const isTv = type === 'tv' || type === 'series';
+  const detail = await adapter.get(isTv ? `/tv/${id}` : `/movie/${id}`, {
+    language: adapter.language,
+    append_to_response: 'credits,recommendations,similar',
+  });
+  if (!detail || !detail.id) throw Errors.notFound(`TMDB 上找不到该条目：${id}`);
+  const related = await popularRelated(adapter, detail, isTv);
+  const result = {
+    tmdbId: id,
+    type: isTv ? 'series' : 'movie',
+    recommended: related.recommended,
+    similar: related.similar,
+  };
+  setTmdbCache(tmdbCacheKeys.related(isTv ? 'tv' : 'movie', id), result);
+  return result;
 }
 
 /**
@@ -812,44 +684,6 @@ function pickRelease(releaseDates, types) {
   if (!dates.length) return null;
   dates.sort();
   return dates[0];
-}
-
-/** 豆瓣图片允许的域名白名单（防止代理被拿来做 SSRF） */
-const DOUBAN_IMAGE_HOSTS = new Set([
-  'img1.doubanio.com',
-  'img2.doubanio.com',
-  'img3.doubanio.com',
-  'img9.doubanio.com',
-  'img1.douban.com',
-  'img2.douban.com',
-  'img3.douban.com',
-]);
-
-/**
- * 豆瓣封面代理：豆瓣图片有防盗链，浏览器直连会被拒。
- * 只允许白名单域名，其余一律拒绝。
- */
-export async function proxyDoubanImage(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(String(rawUrl || ''));
-  } catch {
-    throw Errors.validation('图片地址不合法');
-  }
-  if (!['https:', 'http:'].includes(parsed.protocol)) throw Errors.validation('图片地址不合法');
-  if (!DOUBAN_IMAGE_HOSTS.has(parsed.hostname)) {
-    throw Errors.validation(`不允许代理该域名：${parsed.hostname}`);
-  }
-
-  const response = await fetch(parsed.toString(), {
-    headers: { 'User-Agent': DOUBAN_UA, Referer: 'https://movie.douban.com/', Accept: 'image/*,*/*' },
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!response.ok) throw Errors.upstream(`豆瓣图片返回 ${response.status}`);
-  const contentType = response.headers.get('content-type') || 'image/jpeg';
-  if (!contentType.startsWith('image/')) throw Errors.upstream('豆瓣返回的不是图片');
-  const buffer = Buffer.from(await response.arrayBuffer());
-  return { buffer, contentType };
 }
 
 export { logger };

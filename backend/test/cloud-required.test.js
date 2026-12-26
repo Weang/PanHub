@@ -5,7 +5,7 @@ import { startHarness } from './harness.js';
 /**
  * 未添加网盘时：
  * - 入库、追更、补缺在点击时就提示用户，不创建任务；
- * - 新添加媒体服务器即使勾选自动追更，也会忽略并关闭，不自动追更/补缺。
+ * - 新添加媒体服务器只做同步，不自动补缺/转存。
  */
 const h = await startHarness();
 const { getDb } = await import('../src/database/client.js');
@@ -81,7 +81,7 @@ test('未添加网盘时：入库、追更、补缺直接拒绝并提示，不�
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM ingest_run').get().count, 0);
 });
 
-test('未添加网盘时新添加媒体服务器：忽略自动追更开关', async () => {
+test('未添加网盘时新添加媒体服务器：正常创建，不再有自动追更选项', async () => {
   const created = await h.api('/api/libraries', {
     method: 'POST',
     body: {
@@ -91,11 +91,8 @@ test('未添加网盘时新添加媒体服务器：忽略自动追更开关', as
       username: 'fnos',
       password: 'fnos-pass',
       syncEnabled: true,
-      autoFollowOngoing: true,
     },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
-  assert.equal(created.body.data.autoFollowOngoing, false, '没有网盘时自动追更应被忽略');
-  const row = getDb().prepare('SELECT auto_follow_ongoing FROM library_server WHERE id = ?').get(created.body.data.id);
-  assert.equal(row.auto_follow_ongoing, 0);
+  assert.equal('autoFollowOngoing' in created.body.data, false);
 });

@@ -66,7 +66,7 @@ function tickReservations() {
   try {
     const result = scheduleDueReservations(taskQueue);
     if (result.queued) logger.info('到期预定已入队', { due: result.due, queued: result.queued });
-    if (result.done || result.failed) logger.info('预定入库状态已检查', { done: result.done, failed: result.failed });
+    if (result.done || result.noResource) logger.info('预定入库状态已检查', { done: result.done, noResource: result.noResource });
   } catch (error) {
     logger.error('预定调度异常', { message: error.message });
   }

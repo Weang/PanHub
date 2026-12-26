@@ -1,29 +1,16 @@
 import { Router } from 'express';
-import { discoverOptions, doubanCover, feed, proxyDoubanImage, search, tmdbFullDetail, tmdbSeasonEpisodes } from './discover.service.js';
+import { discoverOptions, feed, search, tmdbFullDetail, tmdbRelated, tmdbSeasonEpisodes } from './discover.service.js';
 import { ok } from '../../utils/respond.js';
-import { getTmdbCache, tmdbCacheKeys } from '../../utils/tmdbCache.js';
+import { getFreshTmdbCache, getTmdbCache, tmdbCacheKeys } from '../../utils/tmdbCache.js';
 
 const router = Router();
 
-/** 筛选项枚举（分类、地区、排序、豆瓣标签） */
+/** 筛选项枚举（分类、地区、排序、标签） */
 router.get('/options', (req, res) => {
   ok(res, discoverOptions());
 });
 
-/** 豆瓣封面代理（豆瓣图片有防盗链，只能由服务端带 Referer 拉取） */
-router.get('/douban-image', async (req, res) => {
-  const { buffer, contentType } = await proxyDoubanImage(req.query.url);
-  res.setHeader('Content-Type', contentType);
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.end(buffer);
-});
-
-/** 豆瓣封面兜底（季/集封面在 TMDB 缺失时使用） */
-router.get('/douban-cover', async (req, res) => {
-  ok(res, await doubanCover({ q: req.query.q }));
-});
-
-/** 在线影音库列表：source=tmdb|douban */
+/** 在线影音库列表（TMDB） */
 router.get('/feed', async (req, res) => {
   ok(res, await feed(req.query || {}));
 });
@@ -40,8 +27,8 @@ function isCacheOnly(query) {
 /** TMDB 完整详情（沉浸式详情页用）；cached=1 只读本地数据库缓存，不请求 TMDB */
 router.get('/tmdb-detail', async (req, res) => {
   const params = { tmdbId: req.query.tmdbId, type: req.query.type || 'movie' };
+  const id = String(params.tmdbId || '').trim();
   if (isCacheOnly(req.query)) {
-    const id = String(params.tmdbId || '').trim();
     if (!/^\d+$/.test(id)) {
       ok(res, null);
       return;
@@ -50,21 +37,58 @@ router.get('/tmdb-detail', async (req, res) => {
     ok(res, getTmdbCache(tmdbCacheKeys.detail(tmdbType, id)));
     return;
   }
+  if (/^\d+$/.test(id)) {
+    const tmdbType = params.type === 'tv' || params.type === 'series' ? 'tv' : 'movie';
+    const fresh = getFreshTmdbCache(tmdbCacheKeys.detail(tmdbType, id));
+    if (fresh) {
+      ok(res, fresh);
+      return;
+    }
+  }
   ok(res, await tmdbFullDetail(params));
+});
+
+/** TMDB 热门分层推荐/类似（独立接口，不阻塞详情主体）；cached=1 只读本地数据库缓存 */
+router.get('/tmdb-related', async (req, res) => {
+  const params = { tmdbId: req.query.tmdbId, type: req.query.type || 'movie' };
+  const id = String(params.tmdbId || '').trim();
+  if (!/^\d+$/.test(id)) {
+    ok(res, null);
+    return;
+  }
+  const tmdbType = params.type === 'tv' || params.type === 'series' ? 'tv' : 'movie';
+  const key = tmdbCacheKeys.related(tmdbType, id);
+  if (isCacheOnly(req.query)) {
+    ok(res, getTmdbCache(key));
+    return;
+  }
+  const fresh = getFreshTmdbCache(key);
+  if (fresh) {
+    ok(res, fresh);
+    return;
+  }
+  ok(res, await tmdbRelated(params));
 });
 
 /** TMDB 单季集列表（榜单详情页的「季与集」区块用）；cached=1 只读本地数据库缓存 */
 router.get('/tmdb-season', async (req, res) => {
   const params = { tmdbId: req.query.tmdbId, seasonNumber: req.query.seasonNumber };
+  const id = String(params.tmdbId || '').trim();
+  const season = Number(params.seasonNumber);
   if (isCacheOnly(req.query)) {
-    const id = String(params.tmdbId || '').trim();
-    const season = Number(params.seasonNumber);
     if (!/^\d+$/.test(id) || !Number.isInteger(season) || season < 0) {
       ok(res, null);
       return;
     }
     ok(res, getTmdbCache(tmdbCacheKeys.season(id, season)));
     return;
+  }
+  if (/^\d+$/.test(id) && Number.isInteger(season) && season >= 0) {
+    const fresh = getFreshTmdbCache(tmdbCacheKeys.season(id, season));
+    if (fresh) {
+      ok(res, fresh);
+      return;
+    }
   }
   ok(res, await tmdbSeasonEpisodes(params));
 });

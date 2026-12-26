@@ -14,12 +14,15 @@
       <span v-if="item.type === 'series' && item.missingEpisodeCount" class="poster-badge missing">
         缺 {{ item.missingEpisodeCount }} 集
       </span>
-      <!-- hover 浮层：类型 + 简介（与在线影视 FeedPoster 一致） -->
-      <div v-if="hoverInfo" class="poster-hover">
+      <!-- hover 浮层：类型 + 简介（与在线影视 FeedPoster 一致），可附带 hover 操作按钮 -->
+      <div v-if="hoverInfo || $slots.actions" class="poster-hover">
         <div v-if="item.genres?.length" class="poster-hover-genres">
           <span v-for="g in item.genres" :key="g" class="poster-hover-genre">{{ g }}</span>
         </div>
-        <div class="poster-hover-overview">{{ item.overview || '暂无简介' }}</div>
+        <div v-if="hoverInfo" class="poster-hover-overview">{{ item.overview || '暂无简介' }}</div>
+        <div v-if="$slots.actions" class="poster-hover-actions" @click.stop>
+          <slot name="actions" />
+        </div>
       </div>
       <div class="poster-caption">
         <div class="poster-title" :title="item.title">{{ item.title }}</div>
@@ -70,10 +73,9 @@ const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.i
   overflow: hidden;
   background: var(--ph-panel);
   border: 1px solid var(--ph-border);
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
 }
 .poster-card:hover {
-  transform: translateY(-3px);
   box-shadow: var(--ph-shadow);
   border-color: var(--ph-border-strong);
 }
@@ -176,6 +178,17 @@ const hoverInfo = computed(() => Boolean(props.item.overview) || Boolean(props.i
   -webkit-box-orient: vertical;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.poster-hover-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+  pointer-events: auto;
+  transform: translateY(4px);
+  transition: transform 0.2s ease;
+}
+.poster-card:hover .poster-hover-actions {
+  transform: none;
 }
 .poster-caption {
   position: absolute;

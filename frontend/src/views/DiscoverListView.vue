@@ -2,12 +2,11 @@
   <div>
     <PageHeader :title="sectionTitle" description="浏览该榜单的完整影视列表，可切换筛选条件。" />
 
-    <!-- 筛选：TMDB 用排序/风格/地区/年代，豆瓣用标签 -->
+    <!-- 筛选：排序 / 风格 / 地区 / 年代 -->
     <div class="ph-card pad filter-card">
       <div class="source-row">
         <span class="filter-title">筛选条件</span>
         <span class="ph-spacer" />
-        <span v-if="source === 'douban'" class="ph-muted source-hint">豆瓣标签一次只应用一个</span>
         <el-button size="small" text @click="resetFilters">重置</el-button>
       </div>
       <div class="tag-rows">
@@ -21,7 +20,7 @@
           </div>
         </div>
 
-        <div v-if="source === 'tmdb'" class="tag-row">
+        <div class="tag-row">
           <span class="tag-label">排序</span>
           <div class="tag-items">
             <button v-for="s in sortOptions" :key="s.value" type="button" class="tag-chip"
@@ -29,46 +28,36 @@
           </div>
         </div>
 
-        <div v-if="source === 'douban'" class="tag-row">
-          <span class="tag-label">标签</span>
+        <div class="tag-row">
+          <span class="tag-label">风格</span>
           <div class="tag-items">
-            <button v-for="tag in doubanTags" :key="tag" type="button" class="tag-chip"
-              :class="{ 'is-active': filters.tag === tag }" @click="pickDoubanTag(tag)">{{ tag }}</button>
+            <button type="button" class="tag-chip" :class="{ 'is-active': !filters.genre }" @click="filters.genre = ''; reload()">全部</button>
+            <button v-for="g in genreOptions" :key="g.value" type="button" class="tag-chip"
+              :class="{ 'is-active': filters.genre === g.value }" @click="filters.genre = g.value; reload()">{{ g.label }}</button>
           </div>
         </div>
-
-        <template v-if="source === 'tmdb'">
-          <div class="tag-row">
-            <span class="tag-label">风格</span>
-            <div class="tag-items">
-              <button type="button" class="tag-chip" :class="{ 'is-active': !filters.genre }" @click="filters.genre = ''; reload()">全部</button>
-              <button v-for="g in genreOptions" :key="g.value" type="button" class="tag-chip"
-                :class="{ 'is-active': filters.genre === g.value }" @click="filters.genre = g.value; reload()">{{ g.label }}</button>
-            </div>
+        <div class="tag-row">
+          <span class="tag-label">地区</span>
+          <div class="tag-items">
+            <button type="button" class="tag-chip" :class="{ 'is-active': !filters.region }" @click="filters.region = ''; reload()">全部</button>
+            <button v-for="r in regionOptions" :key="r.value" type="button" class="tag-chip"
+              :class="{ 'is-active': filters.region === r.value }" @click="filters.region = r.value; reload()">{{ r.label }}</button>
           </div>
-          <div class="tag-row">
-            <span class="tag-label">地区</span>
-            <div class="tag-items">
-              <button type="button" class="tag-chip" :class="{ 'is-active': !filters.region }" @click="filters.region = ''; reload()">全部</button>
-              <button v-for="r in regionOptions" :key="r.value" type="button" class="tag-chip"
-                :class="{ 'is-active': filters.region === r.value }" @click="filters.region = r.value; reload()">{{ r.label }}</button>
-            </div>
+        </div>
+        <div class="tag-row">
+          <span class="tag-label">年代</span>
+          <div class="tag-items">
+            <button type="button" class="tag-chip" :class="{ 'is-active': !filters.decade }" @click="filters.decade = ''; reload()">全部</button>
+            <button v-for="d in decadeOptions" :key="d.value" type="button" class="tag-chip"
+              :class="{ 'is-active': filters.decade === d.value }" @click="filters.decade = d.value; reload()">{{ d.label }}</button>
           </div>
-          <div class="tag-row">
-            <span class="tag-label">年代</span>
-            <div class="tag-items">
-              <button type="button" class="tag-chip" :class="{ 'is-active': !filters.decade }" @click="filters.decade = ''; reload()">全部</button>
-              <button v-for="d in decadeOptions" :key="d.value" type="button" class="tag-chip"
-                :class="{ 'is-active': filters.decade === d.value }" @click="filters.decade = d.value; reload()">{{ d.label }}</button>
-            </div>
-          </div>
-        </template>
+        </div>
       </div>
     </div>
 
     <div v-if="errorMessage" class="ph-card pad error-block">
       <el-icon><Warning /></el-icon>
-      <div><b>{{ errorMessage }}</b><p>豆瓣接口可能限流，TMDB 需配置 API Key，可点刷新重试。</p></div>
+      <div><b>{{ errorMessage }}</b><p>TMDB 需配置 API Key，可点刷新重试。</p></div>
     </div>
 
     <div v-if="loading" class="poster-grid">
@@ -117,8 +106,7 @@ let savedScrollY = 0;
 const router = useRouter();
 const route = useRoute();
 
-const source = ref(String(route.query.source || 'tmdb'));
-const sectionTitle = ref(String(route.query.title || (source.value === 'douban' ? '豆瓣榜单' : 'TMDB 榜单')));
+const sectionTitle = ref(String(route.query.title || 'TMDB 榜单'));
 // 分区入口进入时类型已固定，隐藏另一类型按钮（如 TMDB热门电视剧 不显示电影）
 const fixedType = ref(route.query.fixedType === '1' || route.query.fixedType === true);
 const loading = ref(true);
@@ -133,7 +121,6 @@ const options = ref({});
 const filters = reactive({
   type: String(route.query.type || 'movie'),
   sort: String(route.query.sort || 'trending'),
-  tag: String(route.query.tag || '热门'),
   genre: String(route.query.genre || ''),
   region: String(route.query.region || ''),
   decade: String(route.query.decade || ''),
@@ -143,20 +130,15 @@ const filters = reactive({
 /** 把当前筛选与页码同步到 URL，保证进详情再返回时状态不丢 */
 function syncQuery() {
   const query = {
-    source: source.value,
     title: sectionTitle.value,
     type: filters.type,
     page: String(filters.page),
   };
   if (fixedType.value) query.fixedType = '1';
-  if (source.value === 'tmdb') {
-    if (filters.sort) query.sort = filters.sort;
-    if (filters.genre) query.genre = filters.genre;
-    if (filters.region) query.region = filters.region;
-    if (filters.decade) query.decade = filters.decade;
-  } else if (filters.tag) {
-    query.tag = filters.tag;
-  }
+  if (filters.sort) query.sort = filters.sort;
+  if (filters.genre) query.genre = filters.genre;
+  if (filters.region) query.region = filters.region;
+  if (filters.decade) query.decade = filters.decade;
   // 只有 URL 真的变化才标记跳过滚动（否则标志会残留到下次正常导航）
   const target = router.resolve({ path: '/online/list', query }).fullPath;
   if (target !== route.fullPath) {
@@ -169,22 +151,13 @@ const sortOptions = computed(() => options.value.sorts || []);
 const genreOptions = computed(() => options.value.genres?.[filters.type === 'tv' ? 'tv' : 'movie'] || []);
 const regionOptions = computed(() => options.value.regions || []);
 const decadeOptions = computed(() => options.value.decades || []);
-const doubanTags = computed(() =>
-  source.value === 'douban'
-    ? (options.value.douban?.[filters.type === 'tv' ? 'tv' : 'movie'] || ['热门'])
-    : [],
-);
 
 function feedParams() {
-  const params = { source: source.value, type: filters.type, page: filters.page, pageSize: 20 };
-  if (source.value === 'tmdb') {
-    if (filters.sort) params.sort = filters.sort;
-    if (filters.genre) params.genre = filters.genre;
-    if (filters.region) params.region = filters.region;
-    if (filters.decade) params.decade = filters.decade;
-  } else {
-    params.tag = filters.tag || '热门';
-  }
+  const params = { type: filters.type, page: filters.page, pageSize: 20 };
+  if (filters.sort) params.sort = filters.sort;
+  if (filters.genre) params.genre = filters.genre;
+  if (filters.region) params.region = filters.region;
+  if (filters.decade) params.decade = filters.decade;
   return params;
 }
 
@@ -236,10 +209,8 @@ function switchType(value) {
   reload();
 }
 function pickSort(value) { filters.sort = value; reload(); }
-function pickDoubanTag(tag) { filters.tag = tag; reload(); }
 function resetFilters() {
   filters.sort = 'trending';
-  filters.tag = '热门';
   filters.genre = '';
   filters.region = '';
   filters.decade = '';
@@ -263,14 +234,10 @@ onActivated(async () => {
   const qFixedType = q.fixedType === '1' || q.fixedType === true;
   const queryChanged =
     qFixedType !== fixedType.value ||
-    String(q.source || 'tmdb') !== source.value ||
     String(q.type || 'movie') !== filters.type ||
     String(q.page || 1) !== String(filters.page) ||
-    (source.value === 'tmdb' && (
-      String(q.sort || 'trending') !== filters.sort ||
-      String(q.genre || '') !== filters.genre
-    )) ||
-    (source.value === 'douban' && String(q.tag || '热门') !== filters.tag);
+    String(q.sort || 'trending') !== filters.sort ||
+    String(q.genre || '') !== filters.genre;
   if (queryChanged) {
     // 带新筛选参数进入（而非从详情返回）：同步并重新加载
     fixedType.value = qFixedType;

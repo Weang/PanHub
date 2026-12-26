@@ -82,3 +82,20 @@ test('飞牛适配器 fetchEpisodes 会把剧名传给路径解析器', async ()
   assert.equal(calls[0].seriesTitle, '广州十三行');
   assert.equal(episodes[0].file.path, '/vol02/影音库/剧集/广州风云 (2026)/Season 01/广州风云 - S01E07.mkv');
 });
+
+test('飞牛入库时间取 Jellyfin DateCreated，不再误用 TrimMedia 的 ts', async () => {
+  const { FnosJellyfinPaths } = await import('../src/adapters/fnos/FnosJellyfinPaths.js');
+  const r = new FnosJellyfinPaths({ baseUrl: 'http://x:5666', username: 'u', password: 'p' });
+  r.moviePaths.set('测试电影', { path: '/vol02/电影/测试.mkv', addedAt: '2026-12-20T08:00:00.000Z' });
+  assert.equal(r.movieEntry('测试电影').addedAt, '2026-12-20T08:00:00.000Z');
+  // 兼容旧字符串值
+  r.moviePaths.set('旧数据', '/vol02/电影/旧.mkv');
+  assert.equal(r.moviePath('旧数据'), '/vol02/电影/旧.mkv');
+  assert.equal(r.movieEntry('旧数据').addedAt, null);
+
+  const { extractMediaFile } = await import('../src/adapters/fnos/FnosAdapter.js');
+  const withAdded = extractMediaFile({ path: '/vol02/电影/a.mkv', added_at: '2026-12-20T08:00:00.000Z', ts: 123 });
+  assert.equal(withAdded.addedAt, '2026-12-20T08:00:00.000Z');
+  const onlyTs = extractMediaFile({ path: '/vol02/电影/b.mkv', ts: 123 });
+  assert.equal(onlyTs.addedAt, null, 'ts 不是入库时间，不能生成 1970 时间');
+});

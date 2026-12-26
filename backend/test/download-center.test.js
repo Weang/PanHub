@@ -137,17 +137,59 @@ test('取消下载：download_run 标记 cancelled、剩余文件 cancelled、�
   assert.equal(run.status, 'cancelled', '关联 ingest_run 应被取消');
   assert.equal(run.movedFiles, 0, '关联 ingest_run 的 moved_files 应清零');
 
-  // 本地文件被清理
+  // 本地文件被清理，下载创建的空剧集文件夹也一并删除
   const localDir = path.join(cancelRoot, '三体 (2023)', 'Season 01');
-  if (fs.existsSync(localDir)) {
-    assert.equal(fs.readdirSync(localDir).length, 0, '本地下载文件应被清理');
-  }
+  assert.equal(fs.existsSync(localDir), false, '本地下载目录应被清理');
+  assert.equal(fs.existsSync(path.join(cancelRoot, '三体 (2023)')), false, '空的剧集文件夹应被删除');
+
+  // 网盘临时转存文件与文件夹也清理干净
+  assert.equal(quark.findByName('三体 - S01E01.mp4'), null, '网盘暂存文件应被删除');
+  assert.equal(quark.findByName('三体 - S01E02.mp4'), null, '网盘暂存文件应被删除');
+  assert.equal(quark.findByName('PanHub临时转存'), null, '网盘暂存文件夹应被删除');
 
   // 已取消的记录支持删除
   const delRes = await h.api(`/api/downloads/runs/${dRun.id}`, { method: 'DELETE' });
   assert.equal(delRes.status, 200, JSON.stringify(delRes.body));
   const afterDel = await h.api(`/api/downloads/runs/${dRun.id}`);
   assert.equal(afterDel.status, 404, '删除后记录应不存在');
+});
+
+test('取消已暂停下载：清理网盘暂存，空文件夹删除但保留已有其它文件的目录', async () => {
+  const { quark, localRoot } = await setupFixtures({
+    shareId: 'dlcenter-cancel-paused', contentChunks: { count: 20, delayMs: 40 },
+  });
+  const keepDir = path.join(localRoot, '三体 (2023)', 'Season 01');
+  fs.mkdirSync(keepDir, { recursive: true });
+  fs.writeFileSync(path.join(keepDir, 'keep.txt'), 'keep');
+  const createdRun = await h.api('/api/ingest/run', {
+    method: 'POST', body: { tmdbId: '108545', type: 'series', downloadToLocal: true },
+  });
+  assert.equal(createdRun.status, 200, JSON.stringify(createdRun.body));
+  const ingestRunId = createdRun.body.data.run.id;
+  const ingestTask = await h.waitForTask(createdRun.body.data.task.id);
+  assert.equal(ingestTask.status, 'completed', ingestTask.error);
+
+  const running = await waitRun({ ingestRunId, check: (run) => run.status === 'running' });
+  const pauseRes = await h.api(`/api/downloads/runs/${running.id}/pause`, { method: 'POST' });
+  assert.equal(pauseRes.status, 200, JSON.stringify(pauseRes.body));
+  const paused = await waitRun({ ingestRunId, check: (run) => run.status === 'paused' });
+  await waitForDownloadTask(ingestRunId);
+
+  const cancelRes = await h.api(`/api/downloads/runs/${paused.id}/cancel`, { method: 'POST' });
+  assert.equal(cancelRes.status, 200, JSON.stringify(cancelRes.body));
+  assert.equal(cancelRes.body.data.status, 'cancelled');
+
+  const detail = await h.api(`/api/downloads/runs/${paused.id}`);
+  assert.equal(detail.body.data.status, 'cancelled');
+  assert.equal(detail.body.data.deletedCloudFiles, 2);
+
+  // 网盘暂存文件与文件夹清理干净
+  assert.equal(quark.findByName('三体 - S01E01.mp4'), null, '网盘暂存文件应被删除');
+  assert.equal(quark.findByName('三体 - S01E02.mp4'), null, '网盘暂存文件应被删除');
+  assert.equal(quark.findByName('PanHub临时转存'), null, '网盘暂存文件夹应被删除');
+
+  // 本地下载文件清理，但保留用户已有的其它文件
+  assert.deepEqual(fs.readdirSync(keepDir), ['keep.txt'], '应只删除下载文件，保留目录中其它文件');
 });
 
 async function waitRun(predicate, { timeout = 20000 } = {}) {
@@ -224,4 +266,61 @@ test('暂停/继续单个文件：只暂停该文件，其余文件继续，继�
   assert.ok(done.fileStates.every((state) => state.status === 'completed'), JSON.stringify(done.fileStates));
   const localDir = path.join(localRoot, '三体 (2023)', 'Season 01');
   assert.equal(fs.readdirSync(localDir).filter((name) => name.endsWith('.mp4')).length, 2);
+});
+
+test('下载记录按影视分组：同一剧集的多个下载批次合并到同一分组', async () => {
+  const repo = await import('../src/modules/download/download.repository.js');
+  const first = repo.createRun({
+    tmdbId: '990001', title: '分组测试剧', type: 'series', status: 'completed',
+    localDir: '/media/tv', totalFiles: 3, plan: [], fileStates: [],
+  });
+  repo.updateRun(first.id, { downloadedFiles: 3, deletedCloudFiles: 2 });
+  const second = repo.createRun({
+    tmdbId: '990001', title: '分组测试剧', type: 'series', status: 'completed',
+    localDir: '/media/tv', totalFiles: 2, plan: [], fileStates: [],
+  });
+  repo.updateRun(second.id, { downloadedFiles: 2, deletedCloudFiles: 1 });
+  repo.createRun({
+    tmdbId: '990002', title: '另一部测试剧', type: 'series', status: 'failed',
+    localDir: '/media/tv', totalFiles: 1, plan: [], fileStates: [],
+  });
+
+  const groupsRes = await h.api('/api/downloads/groups?page=1&pageSize=100');
+  assert.equal(groupsRes.status, 200, JSON.stringify(groupsRes.body));
+  const groups = groupsRes.body.data.items || [];
+  const group = groups.find((item) => item.key === 'series:990001');
+  assert.ok(group, '同一 TMDB ID 的剧集应合为一个分组');
+  assert.equal(group.title, '分组测试剧');
+  assert.equal(group.type, 'series');
+  assert.equal(group.runs.length, 2);
+  assert.deepEqual(group.runs.map((run) => run.id), [second.id, first.id], '分组内批次按最新在前排序');
+  assert.equal(group.downloadedFiles, 5);
+  assert.equal(group.totalFiles, 5);
+  assert.equal(group.deletedCloudFiles, 3);
+  assert.equal(group.status, 'completed');
+  assert.equal(group.localDir, '/media/tv');
+  assert.ok(groupsRes.body.data.total >= 2);
+  assert.ok(groupsRes.body.data.totalRuns >= 3);
+
+  // 另一部剧单独成组，不合并
+  const other = groups.find((item) => item.key === 'series:990002');
+  assert.ok(other);
+  assert.notEqual(other.key, group.key);
+
+  // 状态页签过滤：已完成只含 completed 批次对应的分组，失败只看 failed 批次
+  const completedRes = await h.api('/api/downloads/groups?tab=completed&pageSize=100');
+  const completedGroups = completedRes.body.data.items || [];
+  assert.ok(completedGroups.some((item) => item.key === 'series:990001'));
+  assert.ok(completedGroups.every((item) => item.runs.every((run) => ['completed', 'partial'].includes(run.status))));
+
+  const failedRes = await h.api('/api/downloads/groups?tab=failed&pageSize=100');
+  const failedGroups = failedRes.body.data.items || [];
+  assert.ok(failedGroups.some((item) => item.key === 'series:990002'));
+  assert.ok(failedGroups.every((item) => item.runs.every((run) => run.status === 'failed')));
+
+  // 分组分页：pageSize=1 时每页只返回一个分组，total 为分组总数
+  const pagedRes = await h.api('/api/downloads/groups?page=1&pageSize=1');
+  assert.equal(pagedRes.body.data.items.length, 1);
+  assert.equal(pagedRes.body.data.pageSize, 1);
+  assert.ok(pagedRes.body.data.total >= 2);
 });

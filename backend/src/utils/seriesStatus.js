@@ -19,3 +19,16 @@ export function upcomingEpisodeExistsSql(alias = 'mi') {
 export function todayParam() {
   return { today: localDateKey() };
 }
+
+/**
+ * 从 TMDB 分集列表统计未播集数：air_date 晚于今天（本地日期）。
+ * 与入库/元数据口径一致（air_date <= 今天视为已播）；用于入库完成后判断剧集是否连载中。
+ */
+export function countUpcomingEpisodes(episodes = [], today = localDateKey()) {
+  let count = 0;
+  for (const episode of episodes || []) {
+    const date = String(episode?.airDate || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && date > today) count += 1;
+  }
+  return count;
+}

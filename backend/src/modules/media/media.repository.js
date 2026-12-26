@@ -44,9 +44,12 @@ export function upsertMediaItem(db, item) {
   if (existing) {
     db.prepare(
       `UPDATE media_item SET
-        title = COALESCE(NULLIF(@title, ''), title),
-        original_title = COALESCE(NULLIF(@original_title, ''), original_title),
-        sort_title = COALESCE(NULLIF(@sort_title, ''), sort_title),
+        title = CASE WHEN metadata_state = 'matched' AND NULLIF(tmdb_id, '') IS NOT NULL
+          THEN title ELSE COALESCE(NULLIF(@title, ''), title) END,
+        original_title = CASE WHEN metadata_state = 'matched' AND NULLIF(tmdb_id, '') IS NOT NULL
+          THEN original_title ELSE COALESCE(NULLIF(@original_title, ''), original_title) END,
+        sort_title = CASE WHEN metadata_state = 'matched' AND NULLIF(tmdb_id, '') IS NOT NULL
+          THEN sort_title ELSE COALESCE(NULLIF(@sort_title, ''), sort_title) END,
         year = COALESCE(@year, year),
         overview = COALESCE(NULLIF(@overview, ''), overview),
         poster_url = COALESCE(NULLIF(@poster_url, ''), poster_url),
@@ -372,11 +375,11 @@ function parseGenres(row) {
   return { ...row, genres };
 }
 
-const LIST_COLUMNS = `mi.id, mi.type, mi.title, mi.original_title, mi.year, mi.poster_url, mi.tmdb_id,
+const LIST_COLUMNS = `mi.id, mi.type, mi.title, mi.original_title, mi.year, mi.release_date, mi.poster_url, mi.tmdb_id,
     mi.imdb_id, mi.tmdb_collection_id, mi.rating, mi.genres, mi.overview, mi.season_count, mi.episode_count, mi.runtime_minutes, mi.created_at, mi.updated_at,
-    mi.metadata_state, mi.tmdb_status, mi.in_production, mi.total_seasons, mi.last_air_date,
+    mi.metadata_state, mi.tmdb_status, mi.in_production, mi.total_seasons, mi.last_air_date, mi.next_episode_air_date,
     mi.aired_episode_count, mi.available_aired_episode_count, mi.missing_episode_count, mi.completeness,
-    (SELECT MAX(COALESCE(mf.added_at, mf.created_at)) FROM media_file mf WHERE mf.media_item_id = mi.id) AS last_added_at,
+    COALESCE((SELECT MAX(mf.added_at) FROM media_file mf WHERE mf.media_item_id = mi.id), (SELECT MAX(mf.created_at) FROM media_file mf WHERE mf.media_item_id = mi.id)) AS last_added_at,
     (SELECT COUNT(DISTINCT src.server_id) FROM media_item_source src WHERE src.media_item_id = mi.id) AS server_count,
     (SELECT COUNT(DISTINCT src.server_id) FROM media_item_source src WHERE src.media_item_id = mi.id AND src.item_type IN ('movie', 'series')) AS presence_count,
     (SELECT COUNT(*) FROM media_file mf WHERE mf.media_item_id = mi.id AND mf.file_type = 'movie') AS movie_file_count,
@@ -432,9 +435,11 @@ function buildFilters({ type, q, year, serverId, libraryId, ids, completeness, m
 }
 
 const SORTS = {
-  added: `ORDER BY (SELECT MAX(COALESCE(mf.added_at, mf.created_at)) FROM media_file mf WHERE mf.media_item_id = mi.id) DESC, mi.id DESC`,
+  // 入库时间：优先完全按媒体服务器自己的入库时间（DateCreated）排序，无服务器时间时才回退本地同步时间
+  added: `ORDER BY COALESCE((SELECT MAX(mf.added_at) FROM media_file mf WHERE mf.media_item_id = mi.id), (SELECT MAX(mf.created_at) FROM media_file mf WHERE mf.media_item_id = mi.id)) DESC, mi.id DESC`,
   title: 'ORDER BY mi.title COLLATE NOCASE ASC',
-  year: 'ORDER BY mi.year DESC NULLS LAST, mi.title COLLATE NOCASE ASC',
+  // 发行时间：按 TMDB 发行/首播日期倒序，缺失时回退年份
+  year: 'ORDER BY mi.release_date DESC NULLS LAST, mi.year DESC NULLS LAST, mi.title COLLATE NOCASE ASC',
   rating: 'ORDER BY mi.rating DESC NULLS LAST, mi.title COLLATE NOCASE ASC',
   updated: 'ORDER BY mi.updated_at DESC',
 };
@@ -620,7 +625,7 @@ export function recentMedia(limit = 12) {
     .prepare(
       `SELECT mi.id, mi.type, mi.title, mi.year, mi.poster_url, mi.tmdb_id,
               mi.season_count, mi.episode_count,
-              MAX(COALESCE(mf.added_at, mf.created_at)) AS last_added_at,
+              COALESCE(MAX(mf.added_at), MAX(mf.created_at)) AS last_added_at,
               COUNT(mf.id) AS file_count,
               (SELECT COUNT(DISTINCT src.server_id) FROM media_item_source src WHERE src.media_item_id = mi.id) AS server_count
        FROM media_file mf
@@ -711,6 +716,7 @@ export function updateMediaMetadata(db, id, fields) {
     title: fields.title || null,
     original_title: fields.originalTitle || null,
     year: fields.year ?? null,
+    release_date: fields.releaseDate || null,
     overview: fields.overview || null,
     poster_url: fields.posterUrl || null,
     backdrop_url: fields.backdropUrl || null,
@@ -734,6 +740,7 @@ export function updateMediaMetadata(db, id, fields) {
        title = COALESCE(NULLIF(@title, ''), title),
        original_title = COALESCE(NULLIF(@original_title, ''), original_title),
        year = COALESCE(@year, year),
+       release_date = COALESCE(NULLIF(@release_date, ''), release_date),
        overview = COALESCE(NULLIF(@overview, ''), overview),
        poster_url = COALESCE(NULLIF(@poster_url, ''), poster_url),
        backdrop_url = COALESCE(NULLIF(@backdrop_url, ''), backdrop_url),

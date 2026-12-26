@@ -75,6 +75,58 @@ function stagingTopNamesFromPlan(plan = []) {
   return names;
 }
 
+/**
+ * 清理本次下载关联的网盘暂存内容：
+ * 1) 删除本次转存进临时目录的文件（plan 里的全部 fid）；
+ * 2) 删除本次转存创建的剧集文件夹（即使里面还有未整理的残留，也随文件夹一并删除）；
+ * 3) 暂存目录已空时把暂存目录本身也删掉（下次转存自动重建）。
+ * 失败只记警告，不影响取消/收尾流程。
+ */
+async function cleanupCloudStaging(run, adapter, log = null) {
+  if (!run?.stagingFid || !adapter) return 0;
+  const plan = Array.isArray(run.plan) ? run.plan : [];
+  const warn = (message) => {
+    if (log) log('warn', message);
+    else logger.warn(message, { runId: run.id });
+  };
+  const fids = [...new Set(plan.map((entry) => String(entry?.file?.fid ?? '')).filter(Boolean))];
+  let deleted = 0;
+  if (fids.length) {
+    try {
+      await adapter.remove({ fids });
+      deleted = fids.length;
+    } catch (error) {
+      warn(`删除网盘暂存文件失败：${error.message}`);
+    }
+  }
+
+  const topNames = stagingTopNamesFromPlan(plan);
+  try {
+    const listing = await listDirAll(adapter, run.stagingFid);
+    const dirs = (listing.items || [])
+      .filter((item) => item.fid && item.isDir && topNames.has(String(item.name)))
+      .map((item) => item.fid);
+    if (dirs.length) {
+      try {
+        await adapter.remove({ fids: dirs });
+      } catch (error) {
+        warn(`删除网盘转存文件夹失败：${error.message}`);
+      }
+    }
+    const after = await listDirAll(adapter, run.stagingFid);
+    if (!(after.items || []).length) {
+      try {
+        await adapter.remove({ fids: [run.stagingFid] });
+      } catch (error) {
+        warn(`删除空的暂存目录失败：${error.message}`);
+      }
+    }
+  } catch (error) {
+    warn(`清理网盘暂存目录失败：${error.message}`);
+  }
+  return deleted;
+}
+
 /** 创建下载任务并入队。返回 { run, task } */
 export function startDownload({
   ingestRunId = null,
@@ -189,6 +241,33 @@ function removeLocalQuiet(filePath, warn) {
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
   } catch (error) {
     warn?.(filePath, error);
+  }
+}
+
+/**
+ * 删除本地下载文件后，清理因此变空的剧集/季文件夹（不删下载根目录本身）。
+ * 只删除空目录：目录里还有其它文件（如用户自己的视频/字幕）时保留。
+ */
+function pruneEmptyLocalDirs(filePaths, localRoot, warn = null) {
+  if (!localRoot) return;
+  const root = path.resolve(localRoot);
+  const dirs = new Set();
+  for (const filePath of filePaths) {
+    if (!filePath) continue;
+    let dir = path.dirname(path.resolve(filePath));
+    while (dir !== root && dir.startsWith(`${root}${path.sep}`)) {
+      dirs.add(dir);
+      dir = path.dirname(dir);
+    }
+  }
+  // 从最深层目录开始删，保证子目录删掉后父目录也能变空被清理
+  const sorted = [...dirs].sort((a, b) => b.split(path.sep).length - a.split(path.sep).length);
+  for (const dir of sorted) {
+    try {
+      if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+    } catch (error) {
+      warn?.(dir, error);
+    }
   }
 }
 
@@ -351,24 +430,31 @@ export async function runDownload(ctx, { runId } = {}) {
       break;
     }
 
-    // 已取消：删除本地残缺文件（含已完成文件），网盘暂存保留，标记 run 取消且不标记为可入库
+    // 已取消：删除本地残缺/已完成文件并清理变空的剧集文件夹，同时删除网盘暂存文件/文件夹
     if (cancelled) {
+      const localPaths = [];
       for (const state of fileStates) {
         if (!state.destPath) continue;
+        localPaths.push(state.destPath);
         const warn = (file, error) => ctx.log('warn', `删除本地下载文件失败：${file} —— ${error.message}`);
         removeLocalQuiet(state.destPath, warn);
         removeLocalQuiet(workPathFor(state.destPath), warn);
       }
-      const message = `已取消：下载 ${downloaded}/${plan.length} 个文件，本地文件已清理，剩余文件未下载`;
+      pruneEmptyLocalDirs(localPaths, run.localDir, (dir, error) => {
+        ctx.log('warn', `删除空的本地剧集文件夹失败：${dir} —— ${error.message}`);
+      });
+      const deletedCloud = await cleanupCloudStaging(run, adapter, (level, message) => ctx.log(level, message));
+      const message = `已取消：下载 ${downloaded}/${plan.length} 个文件，本地与网盘暂存文件已清理`;
       repo.updateRun(run.id, {
         status: 'cancelled',
         downloadedFiles: downloaded,
+        deletedCloudFiles: deletedCloud,
         fileStates,
         message,
         finishedAt: new Date().toISOString(),
       });
       ctx.log('warn', message);
-      return { status: 'cancelled', downloaded, deleted: 0, failures, cancelled: true };
+      return { status: 'cancelled', downloaded, deleted: deletedCloud, failures, cancelled: true };
     }
 
     // 暂停：保留残缺文件与已下载文件，等待继续；暂不清理网盘暂存
@@ -440,6 +526,65 @@ export async function runDownload(ctx, { runId } = {}) {
 export function listRuns(query = {}) {
   const result = repo.listRuns({ page: query.page, pageSize: query.pageSize });
   return { ...result, items: (result.items || []).map(decorateRun) };
+}
+
+/** 下载管理页状态页签 → 批次状态过滤 */
+const TAB_STATUSES = {
+  active: ['pending', 'running', 'paused'],
+  completed: ['completed', 'partial'],
+  failed: ['failed'],
+};
+
+/** 聚合一组下载批次（同一部剧/电影）的展示状态：进行中优先，其次暂停、失败等 */
+function aggregateGroupStatus(runs) {
+  const statuses = new Set(runs.map((run) => run.status));
+  if (statuses.has('running')) return 'running';
+  if (statuses.has('pending')) return 'pending';
+  if (statuses.has('paused')) return 'paused';
+  const ended = runs.filter((run) => run.status !== 'cancelled');
+  if (ended.length && ended.every((run) => run.status === 'completed')) return 'completed';
+  if (ended.some((run) => ['completed', 'partial'].includes(run.status))
+    && ended.some((run) => ['failed', 'partial'].includes(run.status))) return 'partial';
+  if (statuses.has('failed')) return 'failed';
+  if (statuses.has('partial')) return 'partial';
+  if (statuses.has('cancelled')) return 'cancelled';
+  return 'completed';
+}
+
+function buildRunGroup(key, runs) {
+  const first = runs[0] || {};
+  const sum = (field, filter = null) => runs
+    .filter((run) => !filter || filter(run))
+    .reduce((total, run) => total + (Number(run[field]) || 0), 0);
+  const localDirs = [...new Set(runs.map((run) => run.localDir).filter(Boolean))];
+  const latest = (field) => runs.reduce((value, run) => (run[field] && run[field] > (value || '') ? run[field] : value), null);
+  return {
+    key,
+    tmdbId: first.tmdbId || null,
+    type: first.type || 'movie',
+    title: first.title || null,
+    status: aggregateGroupStatus(runs),
+    totalFiles: sum('totalFiles'),
+    downloadedFiles: sum('downloadedFiles'),
+    deletedCloudFiles: sum('deletedCloudFiles'),
+    speedBps: Math.round(sum('speedBps', (run) => run.status === 'running')),
+    receivedBytes: sum('receivedBytes'),
+    totalBytes: sum('totalBytes'),
+    localDirs,
+    localDir: localDirs.join('、') || null,
+    createdAt: latest('createdAt'),
+    updatedAt: latest('updatedAt'),
+    runs,
+  };
+}
+
+/** 下载管理：按剧集/电影分组的分页列表 */
+export function listRunGroups(query = {}) {
+  const tab = String(query.tab || '').trim();
+  const statuses = tab && tab !== 'all' ? (TAB_STATUSES[tab] || null) : null;
+  const result = repo.listRunGroups({ page: query.page, pageSize: query.pageSize, statuses });
+  const items = (result.groups || []).map(({ key, runs }) => buildRunGroup(key, (runs || []).map(decorateRun)));
+  return { items, total: result.total, totalRuns: result.totalRuns, page: result.page, pageSize: result.pageSize };
 }
 
 /** 正在下载的下载任务数量 */
@@ -590,7 +735,7 @@ export function resumeFile(id, fid) {
   return decorateRun(repo.getRun(run.id));
 }
 
-export function cancelDownload(id) {
+export async function cancelDownload(id) {
   const run = repo.getRun(id);
   if (!run) throw Errors.notFound('下载任务不存在');
   if (!['pending', 'running', 'paused'].includes(run.status)) {
@@ -617,12 +762,14 @@ export function cancelDownload(id) {
     }
   }
 
-  // 没有活跃执行循环（尚未开始 / 已因暂停结束）：这里直接收尾并清理本地文件。
+  // 没有活跃执行循环（尚未开始 / 已因暂停结束）：这里直接收尾并清理本地文件、空文件夹和网盘暂存。
   // 仍在 running 的任务交给执行循环收尾，避免与逐文件进度写入竞态、覆盖 destPath。
   if (!activeRuns.has(run.id)) {
     const finalRun = repo.getRun(run.id);
+    const localPaths = [];
     const states = (finalRun?.fileStates || []).map((state) => {
       if (!state.destPath) return { ...state, status: ['pending', 'downloading', 'paused'].includes(state.status) ? 'cancelled' : state.status };
+      localPaths.push(state.destPath);
       try {
         if (fs.existsSync(state.destPath)) fs.unlinkSync(state.destPath);
       } catch (error) {
@@ -636,10 +783,23 @@ export function cancelDownload(id) {
       }
       return { ...state, status: ['pending', 'downloading', 'paused'].includes(state.status) ? 'cancelled' : state.status };
     });
+    pruneEmptyLocalDirs(localPaths, finalRun?.localDir, (dir, error) => {
+      logger.warn('删除空的本地剧集文件夹失败', { dir, error: error.message });
+    });
+
+    let deletedCloud = 0;
+    try {
+      const adapter = adapterForAccount(finalRun?.cloudAccountId, { provider: finalRun?.provider });
+      deletedCloud = await cleanupCloudStaging(finalRun, adapter);
+    } catch (error) {
+      logger.warn('取消下载时清理网盘暂存失败', { runId: run.id, error: error.message });
+    }
+
     repo.updateRun(run.id, {
       status: 'cancelled',
       fileStates: states,
-      message: '用户取消下载，入库已撤销',
+      deletedCloudFiles: deletedCloud,
+      message: '用户取消下载，入库已撤销，本地与网盘暂存文件已清理',
       finishedAt: new Date().toISOString(),
     });
   }

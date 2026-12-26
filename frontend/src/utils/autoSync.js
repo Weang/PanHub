@@ -1,4 +1,4 @@
-/** 进入页面自动同步的纯逻辑（便于单测，视图层只负责触发与刷新） */
+/** 手动同步媒体服务器 / 刷新单个影视所属媒体库时，等待同步任务结束的纯逻辑（便于单测，视图层只负责触发与刷新） */
 
 export const FINAL_TASK_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 

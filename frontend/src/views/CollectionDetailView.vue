@@ -472,10 +472,9 @@ watch(() => route.params.id, load);
   overflow: hidden;
   cursor: pointer;
   background: var(--ph-panel);
-  transition: transform 0.15s ease, border-color 0.15s ease;
+  transition: border-color 0.15s ease;
 }
 .member-card:hover {
-  transform: translateY(-2px);
   border-color: var(--ph-accent);
 }
 .member-card.missing {

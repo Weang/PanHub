@@ -70,7 +70,7 @@ export function updateRun(id, patch = {}) {
   for (const [key, column] of Object.entries(columns)) {
     if (patch[key] === undefined) continue;
     sets.push(`${column} = @${key}`);
-    params[key] = patch[key];
+    params[key] = key === 'autoFollow' && typeof patch[key] === 'boolean' ? (patch[key] ? 1 : 0) : patch[key];
   }
   if (!sets.length) return getRun(id);
   getDb().prepare(`UPDATE ingest_run SET ${sets.join(', ')} WHERE id = @id`).run(params);

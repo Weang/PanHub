@@ -18,6 +18,8 @@ import ingestRoutes from '../modules/ingest/ingest.routes.js';
 import discoverRoutes from '../modules/discover/discover.routes.js';
 import reservationRoutes from '../modules/reservation/reservation.routes.js';
 import downloadRoutes from '../modules/download/download.routes.js';
+import devRoutes from '../modules/dev/dev.routes.js';
+import { config } from '../config.js';
 import { getLibraryDetail, listLibraries } from '../modules/library/library.service.js';
 import { ok } from '../utils/respond.js';
 
@@ -42,6 +44,8 @@ router.use('/ingest', ingestRoutes);
 router.use('/discover', discoverRoutes);
 router.use('/reservations', reservationRoutes);
 router.use('/downloads', downloadRoutes);
+// 仅开发环境：联调辅助接口（发布进度模拟等），生产环境不挂载
+if (config.env === 'development') router.use('/dev', devRoutes);
 router.use('/', eventsRoutes);
 
 // 扁平媒体库列表（跨服务器）

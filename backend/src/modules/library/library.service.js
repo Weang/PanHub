@@ -6,7 +6,6 @@ import { int, oneOf, str } from '../../utils/validate.js';
 import { taskQueue } from '../task/task.queue.js';
 import { clearFnosSession } from '../../adapters/fnos/FnosAdapter.js';
 import { publish } from '../task/events.js';
-import { hasTransferCloudAccount } from '../cloud/cloud.service.js';
 import { createLogger } from '../../utils/logger.js';
 
 const logger = createLogger({ module: 'library' });
@@ -50,7 +49,6 @@ export function toPublic(server) {
     lastSyncAt: server.last_sync_at,
     syncEnabled: Boolean(server.sync_enabled),
     syncIntervalMinutes: server.sync_interval_minutes,
-    autoFollowOngoing: Boolean(server.auto_follow_ongoing),
     createdAt: server.created_at,
     updatedAt: server.updated_at,
     apiKeyMask: maskSecret(decryptSecret(server.api_key)),
@@ -84,14 +82,10 @@ export function createServer(payload = {}) {
   const name = str(payload.name, { field: '服务器名称', required: true, max: 64 });
   const type = oneOf(payload.type, supportedTypes(), { field: '服务器类型', required: true });
   const baseUrl = str(payload.baseUrl, { field: '服务地址', required: true, max: 512 });
-  const syncEnabled = payload.syncEnabled === true || payload.syncEnabled === 'true';
+  const syncEnabled = payload.syncEnabled === undefined || payload.syncEnabled === null
+    ? true
+    : payload.syncEnabled === true || payload.syncEnabled === 'true';
   const syncIntervalMinutes = int(payload.syncIntervalMinutes, { field: '自动同步间隔', min: 0, max: 60 * 24 * 30, fallback: 360 });
-  let autoFollowOngoing = payload.autoFollowOngoing === true || payload.autoFollowOngoing === 'true';
-  // 尚未添加网盘时不自动追更/补缺：忽略本次「自动追更」开关
-  if (autoFollowOngoing && !hasTransferCloudAccount()) {
-    autoFollowOngoing = false;
-    logger.warn('尚未添加网盘，已忽略新建媒体服务器的自动追更开关', { name });
-  }
 
   // 两种认证方式：Emby/Jellyfin 用 API Key，飞牛影视用账号密码
   const credentials = readCredentials(type, payload, { requireAll: true });
@@ -111,7 +105,6 @@ export function createServer(payload = {}) {
     jellyfinBaseUrl: credentials.jellyfinBaseUrl,
     syncEnabled,
     syncIntervalMinutes,
-    autoFollowOngoing,
   });
 
   logger.info('已添加媒体服务器', { id: created.id, name, type });
@@ -124,7 +117,7 @@ export function createServer(payload = {}) {
     dedupeKey: `library.test:${created.id}`,
   });
 
-  // 后台任务 2：无论是否勾选「自动同步」，添加成功后都立即执行一次媒体库同步；
+  // 后台任务 2：添加成功后立即执行一次媒体库同步；
   // 同步任务自身会测试连接并更新服务器状态，不依赖探测任务的结果。
   const { task: syncTask } = taskQueue.enqueue({
     type: 'library.sync',
@@ -176,14 +169,6 @@ export function updateServer(id, payload = {}) {
   if (payload.syncIntervalMinutes !== undefined) {
     patch.syncIntervalMinutes = int(payload.syncIntervalMinutes, { field: '自动同步间隔', min: 0, max: 60 * 24 * 30 });
   }
-  if (payload.autoFollowOngoing !== undefined) {
-    patch.autoFollowOngoing = payload.autoFollowOngoing === true || payload.autoFollowOngoing === 'true';
-    if (patch.autoFollowOngoing && !hasTransferCloudAccount()) {
-      patch.autoFollowOngoing = false;
-      logger.warn('尚未添加网盘，已忽略自动追更开关', { id });
-    }
-  }
-
   // 切换类型后必须补齐该类型的凭据
   const nextType = patch.type || existing.type;
   if (nextType === 'fnos') {
@@ -207,14 +192,6 @@ export function updateServer(id, payload = {}) {
     clearFnosSession(id);
   }
   logger.info('已更新媒体服务器', { id, fields: Object.keys(patch) });
-  // 编辑时开启自动追更：立即触发一次同步 + 元数据匹配，完成后自动建追更规则
-  if (patch.autoFollowOngoing === true && updated.enabled) {
-    try {
-      syncServer(id, { priority: 4 });
-    } catch (error) {
-      logger.warn('自动追更触发同步失败', { id, error: error.message });
-    }
-  }
   return toPublic(updated);
 }
 
@@ -325,11 +302,11 @@ export function syncServer(id, { libraryExternalIds = null, priority = 3 } = {})
 }
 
 /**
- * 进入影视库/缺失剧集/自动追更页面时的自动同步：对所有启用且开启同步的服务器入队。
- * 复用 syncServer 的 dedupeKey，避免与手动同步或另一个页面并发重复跑。
+ * 手动「同步媒体服务器」：对所有启用中的服务器入队同步。
+ * 复用 syncServer 的 dedupeKey，避免与其它同步任务并发重复跑。
  */
 export function syncAllServers({ priority = 5 } = {}) {
-  const servers = repo.listSyncableServers();
+  const servers = repo.listEnabledServers();
   const tasks = [];
   const deduplicated = [];
   for (const server of servers) {

@@ -28,9 +28,6 @@
             <span class="ph-dot" :class="server.status" />
             <strong>{{ statusLabel(server.status) }}</strong>
             <span class="ph-spacer" />
-            <span class="ph-chip" :class="server.syncEnabled ? 'success' : ''">
-              {{ server.syncEnabled ? '进入页面自动同步' : '手动同步' }}
-            </span>
           </div>
 
           <dl class="info-list">

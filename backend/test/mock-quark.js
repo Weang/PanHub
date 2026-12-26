@@ -16,6 +16,7 @@ export async function createMockQuark({
   nickname = '测试账号',
   cookie = 'test-cookie',
   share = null,
+  shares = null,
   tree = null,
   contentChunks = null, // 可选：{ count, delayMs, size } 让 /file-content 分块慢速输出，用于下载进度/取消测试
 } = {}) {
@@ -43,8 +44,8 @@ export async function createMockQuark({
   }
   seedNodes(seed);
 
-  // 分享内容（独立的一棵树，带 token）
-  const shareTree = share || {
+  // 分享内容（独立的一棵树，带 token）；支持 shares 数组模拟多个分享
+  const defaultShareTree = {
     shareId: 'testshare01',
     passcode: '',
     title: '示例剧 第一季',
@@ -63,15 +64,15 @@ export async function createMockQuark({
       { name: '说明.txt', size: 1024 },
     ],
   };
-
-  const shareNodes = new Map();
-  shareNodes.set('0', { fid: '0', name: '', isDir: true, parent: null, size: 0 });
+  const shareList = Array.isArray(shares) && shares.length ? shares : [share || defaultShareTree];
+  // shareId -> { tree, nodes: Map(fid -> node), stoken }
+  const shareStores = new Map();
   let sSeq = 0;
-  function seedShare(items, parent = '0') {
+  function seedShare(tree, nodesMap, items, parent = '0') {
     for (const item of items) {
       sSeq += 1;
       const fid = `s${String(sSeq).padStart(5, '0')}`;
-      shareNodes.set(fid, {
+      nodesMap.set(fid, {
         fid,
         name: item.name,
         isDir: Boolean(item.isDir),
@@ -79,10 +80,23 @@ export async function createMockQuark({
         size: item.size || 0,
         token: `tok_${fid}`,
       });
-      if (item.children?.length) seedShare(item.children, fid);
+      if (item.children?.length) seedShare(tree, nodesMap, item.children, fid);
     }
   }
-  seedShare(shareTree.items);
+  for (const tree of shareList) {
+    const nodesMap = new Map();
+    nodesMap.set('0', { fid: '0', name: '', isDir: true, parent: null, size: 0 });
+    seedShare(tree, nodesMap, tree.items || []);
+    shareStores.set(String(tree.shareId), { tree, nodes: nodesMap, stoken: `stoken_${tree.shareId}` });
+  }
+  // 全局分享节点索引（跨分享 fid 唯一），供转存时按 fid 反查所属分享
+  const shareNodes = new Map();
+  for (const store of shareStores.values()) {
+    for (const node of store.nodes.values()) {
+      if (node.fid !== '0') shareNodes.set(node.fid, { ...node, shareId: store.tree.shareId });
+    }
+  }
+  const shareTree = shareList[0];
 
   const tasks = new Map();
   const requestLog = [];
@@ -128,8 +142,8 @@ export async function createMockQuark({
   }
 
   /** 复制分享节点（递归）到目标目录 */
-  function copyShareNodes(sourceFid, targetParent) {
-    const source = shareNodes.get(sourceFid);
+  function copyShareNodes(store, sourceFid, targetParent) {
+    const source = store.nodes.get(sourceFid);
     if (!source) return null;
     const created = addNode({
       name: source.name,
@@ -138,8 +152,8 @@ export async function createMockQuark({
       size: source.size,
     });
     if (source.isDir) {
-      for (const child of childrenOf(sourceFid, shareNodes)) {
-        copyShareNodes(child.fid, created.fid);
+      for (const child of childrenOf(sourceFid, store.nodes)) {
+        copyShareNodes(store, child.fid, created.fid);
       }
     }
     return created;
@@ -219,22 +233,25 @@ export async function createMockQuark({
 
     // ---- 分享 token ----
     if (pathname === '/1/clouddrive/share/sharepage/token' && req.method === 'POST') {
-      if (String(body.pwd_id) !== shareTree.shareId) {
+      const store = shareStores.get(String(body.pwd_id));
+      if (!store) {
         return send(res, { code: 41008, message: '分享不存在或已失效' });
       }
-      if (String(body.passcode || '') !== String(shareTree.passcode || '')) {
+      if (String(body.passcode || '') !== String(store.tree.passcode || '')) {
         return send(res, { code: 41009, message: '提取码错误' });
       }
-      return send(res, { code: 0, status: 200, data: { stoken: `stoken_${shareTree.shareId}` } });
+      return send(res, { code: 0, status: 200, data: { stoken: store.stoken } });
     }
 
     // ---- 分享列表 ----
     if (pathname === '/1/clouddrive/share/sharepage/detail') {
-      if (url.searchParams.get('stoken') !== `stoken_${shareTree.shareId}`) {
+      const stoken = url.searchParams.get('stoken');
+      const store = [...shareStores.values()].find((item) => item.stoken === stoken);
+      if (!store) {
         return send(res, { code: 41010, message: 'stoken 无效' });
       }
       const parent = url.searchParams.get('pdir_fid') || '0';
-      const list = childrenOf(parent, shareNodes);
+      const list = childrenOf(parent, store.nodes);
       return send(res, {
         code: 0,
         status: 200,
@@ -245,6 +262,9 @@ export async function createMockQuark({
 
     // ---- 转存 ----
     if (pathname === '/1/clouddrive/share/sharepage/save' && req.method === 'POST') {
+      const store = shareStores.get(String(body.pwd_id));
+      if (!store) return send(res, { code: 41008, message: '分享不存在或已失效' });
+      if (String(body.stoken || '') !== store.stoken) return send(res, { code: 41010, message: 'stoken 无效' });
       const target = String(body.to_pdir_fid || '0');
       const fids = Array.isArray(body.fid_list) ? body.fid_list : [];
       const tokens = Array.isArray(body.fid_token_list) ? body.fid_token_list : [];
@@ -252,13 +272,13 @@ export async function createMockQuark({
         return send(res, { code: 400, message: '参数不一致' });
       }
       for (let index = 0; index < fids.length; index += 1) {
-        const source = shareNodes.get(String(fids[index]));
+        const source = store.nodes.get(String(fids[index]));
         if (!source) return send(res, { code: 41011, message: '分享文件不存在' });
         if (source.token !== tokens[index]) return send(res, { code: 41012, message: 'token 不匹配' });
       }
       const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       // 立即写入文件（模拟秒传），任务状态直接成功
-      for (const fid of fids) copyShareNodes(String(fid), target);
+      for (const fid of fids) copyShareNodes(store, String(fid), target);
       tasks.set(taskId, { status: 2, message: '' });
       return send(res, { code: 0, status: 200, data: { task_id: taskId } });
     }

@@ -77,13 +77,14 @@ export function hasFutureEpisode(nextEpisodeAirDate, now = new Date()) {
 }
 
 /**
- * 是否连载中：后端已统计本地未播集时，严格按「存在 aired=0 且 air_date 在未来的集」判；
- * 未入库 / 无本地统计时，退回 TMDB next_episode_to_air 是否有确定未来排期。
- * 不再无条件信任 TMDB 手工维护的 status / in_production。
+ * 是否连载中：本地未播集统计与 TMDB next_episode_to_air 未来排期任一成立即算连载中。
+ * 本地元数据可能落后于 TMDB（例如未来集尚未同步到本地），不能因为本地 upcoming=0
+ * 就覆盖 TMDB 已确定的未来排期，否则会把未完结剧集误显示成「已完结」。
+ * 两者都没有时才判已完结，不无条件信任 TMDB 手工维护的 status / in_production。
  */
 export function isSeriesOngoing(status, nextEpisodeAirDate, now = new Date(), upcomingEpisodeCount = undefined) {
-  if (upcomingEpisodeCount !== undefined && upcomingEpisodeCount !== null) {
-    return Number(upcomingEpisodeCount) > 0;
+  if (upcomingEpisodeCount !== undefined && upcomingEpisodeCount !== null && Number(upcomingEpisodeCount) > 0) {
+    return true;
   }
   return hasFutureEpisode(nextEpisodeAirDate, now);
 }

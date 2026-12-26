@@ -2,7 +2,7 @@ import { getDb } from '../../database/client.js';
 import { requireTmdb } from '../metadata/metadata.service.js';
 import { logger } from '../../utils/logger.js';
 import { Errors } from '../../utils/errors.js';
-import { getTmdbCache, setTmdbCache, tmdbCacheKeys } from '../../utils/tmdbCache.js';
+import { getFreshTmdbCache, getTmdbCache, setTmdbCache, tmdbCacheKeys } from '../../utils/tmdbCache.js';
 
 /**
  * 「按 TMDB 影视条目搜资源」的查询层。
@@ -155,6 +155,10 @@ export async function getTmdbTitle({ tmdbId, type = 'movie' } = {}) {
   const id = String(tmdbId || '').trim();
   if (!/^\d+$/.test(id)) throw Errors.validation('TMDB ID 不合法');
   const isSeries = type === 'series';
+  // 新鲜缓存直接复用（local/ingestPending 按当前库实时计算），避免每次打开详情页都回源 TMDB
+  if (getFreshTmdbCache(tmdbCacheKeys.title(isSeries ? 'series' : 'movie', id))) {
+    return getCachedTmdbTitle({ tmdbId: id, type });
+  }
   const { adapter } = requireTmdb();
   const detail = isSeries ? await adapter.getTv(id) : await adapter.getMovie(id);
   if (!detail) throw Errors.notFound(`TMDB 上找不到该条目：${id}`);

@@ -11,7 +11,7 @@
  *    会导致 TMDB 等海外接口明显更慢甚至超时，因此未显式配置时自动沿用系统代理。
  *
  * 只有检测到代理时才重启一次；无代理环境直接以当前进程启动业务代码，零额外开销。
- * 这样夸克 / TMDB / PanSou / 豆瓣等所有出站 fetch 都会自动走系统代理。
+ * 这样夸克 / TMDB / PanSou 等所有出站 fetch 都会自动走系统代理。
  */
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';

@@ -15,7 +15,20 @@
 import { logger as rootLogger } from '../../utils/logger.js';
 
 const CLIENT_HEADER = 'MediaBrowser Client="PanHub", Device="PanHub", DeviceId="panhub-fnos-paths", Version="0.5.0"';
-const FIELDS = 'Fields=Path,MediaSources,ParentIndexNumber,IndexNumber';
+const FIELDS = 'Fields=Path,MediaSources,ParentIndexNumber,IndexNumber,DateCreated';
+
+function normalizeAddedAt(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+/** 索引值兼容字符串（旧测试/旧数据）与 { path, addedAt } 结构 */
+function entryOf(value) {
+  if (!value) return null;
+  if (typeof value === 'string') return { path: value, addedAt: null };
+  return value;
+}
 
 function normalizeTitle(value) {
   return String(value || '')
@@ -132,13 +145,15 @@ export class FnosJellyfinPaths {
           if (!path) continue;
           if (item.Type === 'Movie' || item.MediaType === 'Video') {
             const key = normalizeTitle(item.Name);
-            if (key && !this.moviePaths.has(key)) this.moviePaths.set(key, path);
+            if (key && !this.moviePaths.has(key)) {
+              this.moviePaths.set(key, { path, addedAt: normalizeAddedAt(item.DateCreated) });
+            }
           }
         }
         // 剧集库：Recursive + IncludeItemTypes=Episode 一次批量拿全部集（实测 7957 集），
         // 路径在 MediaSources[0].Path（顶层 Path 为空）。按 SeriesName/集名 + S/E 建索引。
         try {
-          const epFields = 'Fields=MediaSources,ParentIndexNumber,IndexNumber,SeriesName';
+          const epFields = 'Fields=MediaSources,ParentIndexNumber,IndexNumber,SeriesName,DateCreated';
           let start = 0;
           let total = 0;
           do {
@@ -155,8 +170,9 @@ export class FnosJellyfinPaths {
               if (sv == null || ev == null) continue;
               const seriesKey = `${normalizeTitle(ep.SeriesName)}|${sv}|${ev}`;
               const nameKey = `${normalizeTitle(ep.Name)}|${sv}|${ev}`;
-              if (ep.SeriesName && !this.episodePaths.has(seriesKey)) this.episodePaths.set(seriesKey, path);
-              if (nameKey && !this.episodePaths.has(nameKey)) this.episodePaths.set(nameKey, path);
+              const entry = { path, addedAt: normalizeAddedAt(ep.DateCreated) };
+              if (ep.SeriesName && !this.episodePaths.has(seriesKey)) this.episodePaths.set(seriesKey, entry);
+              if (nameKey && !this.episodePaths.has(nameKey)) this.episodePaths.set(nameKey, entry);
             }
             start += (eps.Items || []).length;
             if (!(eps.Items || []).length) break;
@@ -182,18 +198,26 @@ export class FnosJellyfinPaths {
     return this._loading;
   }
 
-  moviePath(title) {
-    return this.moviePaths.get(normalizeTitle(title)) || null;
+  movieEntry(title) {
+    return entryOf(this.moviePaths.get(normalizeTitle(title)));
   }
 
-  episodePath({ seriesTitle = '', episodeTitle = '', seasonNumber, episodeNumber }) {
+  moviePath(title) {
+    return this.movieEntry(title)?.path || null;
+  }
+
+  episodeEntry({ seriesTitle = '', episodeTitle = '', seasonNumber, episodeNumber }) {
     const candidates = [];
     if (seriesTitle) candidates.push(`${normalizeTitle(seriesTitle)}|${seasonNumber}|${episodeNumber}`);
     if (episodeTitle) candidates.push(`${normalizeTitle(episodeTitle)}|${seasonNumber}|${episodeNumber}`);
     for (const key of candidates) {
       const hit = this.episodePaths.get(key);
-      if (hit) return hit;
+      if (hit) return entryOf(hit);
     }
     return null;
+  }
+
+  episodePath(options) {
+    return this.episodeEntry(options)?.path || null;
   }
 }

@@ -5,7 +5,6 @@ import * as mediaRepo from '../media/media.repository.js';
 import * as collectionService from '../collection/collection.service.js';
 import { Errors } from '../../utils/errors.js';
 import { normalizeTitle } from '../../adapters/normalize.js';
-import { hasTransferCloudAccount } from '../cloud/cloud.service.js';
 import { upcomingEpisodeExistsSql, todayParam } from '../../utils/seriesStatus.js';
 
 const today = () => {
@@ -114,6 +113,7 @@ async function syncItemMetadata(db, adapter, item, ctx) {
       title: detail.title,
       originalTitle: detail.original_title,
       year: detail.release_date ? Number(String(detail.release_date).slice(0, 4)) : null,
+      releaseDate: detail.release_date || null,
       overview: detail.overview,
       posterUrl: adapter.imageUrl(detail.poster_path, 'w500'),
       backdropUrl: adapter.imageUrl(detail.backdrop_path, 'w1280'),
@@ -157,6 +157,7 @@ async function syncItemMetadata(db, adapter, item, ctx) {
     title: detail.name,
     originalTitle: detail.original_name,
     year: detail.first_air_date ? Number(String(detail.first_air_date).slice(0, 4)) : null,
+    releaseDate: detail.first_air_date || null,
     overview: detail.overview,
     posterUrl: adapter.imageUrl(detail.poster_path, 'w500'),
     backdropUrl: adapter.imageUrl(detail.backdrop_path, 'w1280'),
@@ -273,51 +274,25 @@ async function syncSeasons(db, adapter, item, tmdbId, detail, ctx) {
  * @param {{force?:boolean, ids?:number[]}} options
  */
 /**
- * 添加媒体库时若勾选了「自动追更连载中的剧集」：元数据扫描完成后，
- * 把连载中且尚无追更的剧集批量加入追更，然后清除标记（一次性行为，避免每次扫描都自动加）。
+ * 添加媒体库后只做「列出来」：统计连载中且尚未追更的剧集并记录日志，
+ * 不自动创建追更规则、不搜索资源、不转存。用户可在「自动追更 → 待追更」中手动开启。
  */
-async function autoFollowOngoingSeries(ctx, db) {
-  const libraryRepo = await import('../library/library.repository.js');
-  const serverIds = libraryRepo.listAutoFollowServerIds();
-  if (!serverIds.length) return;
-  // 新增媒体库时若尚未添加网盘：不自动追更、不自动补缺，清除一次性标记并提示
-  if (!hasTransferCloudAccount()) {
-    for (const id of serverIds) libraryRepo.updateServer(id, { autoFollowOngoing: false });
-    ctx.log('warn', '尚未添加网盘，已跳过自动追更与自动补缺：请先到「网盘管理」添加网盘账号');
-    return;
+async function reportFollowCandidates(ctx, db) {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS count FROM media_item mi
+       WHERE mi.type = 'series'
+         AND EXISTS (
+           SELECT 1 FROM media_item_source src
+           WHERE src.media_item_id = mi.id AND src.item_type = 'series'
+         )
+         AND ${upcomingEpisodeExistsSql('mi')}
+         AND NOT EXISTS (SELECT 1 FROM follow_rule fr WHERE fr.media_item_id = mi.id)`,
+    )
+    .get(todayParam());
+  if (row?.count > 0) {
+    ctx.log('info', `待追更：发现 ${row.count} 部连载中且尚未追更的剧集，可在「自动追更 → 待追更」中查看并手动加入；不会自动搜索或转存`);
   }
-
-  const placeholders = serverIds.map((_, index) => `@s${index}`).join(',');
-  const params = { ...todayParam() };
-  serverIds.forEach((id, index) => { params[`s${index}`] = id; });
-  // 连载中：存在 aired=0 且 air_date >= 今天的集（不依赖 TMDB 手工维护的状态）
-  const ongoing = db.prepare(
-    `SELECT DISTINCT mi.id, mi.title FROM media_item mi
-     JOIN media_item_source mis ON mis.media_item_id = mi.id AND mis.item_type = 'series'
-     JOIN media_library ml ON ml.server_id = mis.server_id
-     WHERE mi.type = 'series' AND ml.server_id IN (${placeholders})
-       AND ${upcomingEpisodeExistsSql('mi')}
-       AND NOT EXISTS (SELECT 1 FROM follow_rule fr WHERE fr.media_item_id = mi.id)`,
-  ).all(params);
-
-  if (!ongoing.length) {
-    for (const id of serverIds) libraryRepo.updateServer(id, { autoFollowOngoing: false });
-    return;
-  }
-
-  const { createRule } = await import('../follow/follow.service.js');
-  let created = 0;
-  for (const item of ongoing) {
-    ctx.throwIfCancelled();
-    try {
-      createRule({ mediaItemId: item.id });
-      created += 1;
-    } catch (error) {
-      ctx.log('warn', `自动追更「${item.title}」失败：${error.message}`);
-    }
-  }
-  for (const id of serverIds) libraryRepo.updateServer(id, { autoFollowOngoing: false });
-  ctx.log('info', `自动追更：已为 ${created} 部连载剧集开启追更`);
 }
 
 export async function runMetadataScan(ctx, { force = false, ids = null } = {}) {
@@ -362,8 +337,8 @@ export async function runMetadataScan(ctx, { force = false, ids = null } = {}) {
   const seriesIds = mediaRepo.listSeriesIds();
   for (const id of seriesIds) mediaRepo.recomputeSeriesStats(db, id);
 
-  // 添加媒体库时勾选了「自动追更连载中的剧集」：元数据已就绪，此刻批量建追更（一次性，完成后清标记）
-  await autoFollowOngoingSeries(ctx, db);
+  // 添加媒体库后：仅列出待追更剧集（不自动建规则、不自动搜索/转存）
+  await reportFollowCandidates(ctx, db);
 
   ctx.log('info', `元数据扫描完成：匹配 ${matched}，未匹配 ${unmatched}，失败 ${failed}，写入剧集 ${episodes}`);
   return {

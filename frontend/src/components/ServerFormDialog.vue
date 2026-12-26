@@ -62,26 +62,6 @@
           <el-input v-model="form.userId" placeholder="留空则自动使用管理员账号" />
         </el-form-item>
       </template>
-
-      <el-form-item label="自动同步">
-        <div class="ph-row" style="width: 100%">
-          <el-switch v-model="form.syncEnabled" />
-          <span class="ph-muted" style="font-size: 14.5px">开启后按间隔自动同步媒体库；关闭仅保留手动同步，添加后仍会立即同步一次</span>
-        </div>
-      </el-form-item>
-      <el-form-item v-if="form.syncEnabled" label="同步间隔（分钟）">
-        <el-input-number v-model="form.syncIntervalMinutes" :min="5" :max="43200" :step="30" style="width: 180px" />
-        <span class="ph-muted" style="margin-left: 10px; font-size: 14.5px">建议 180–720 分钟</span>
-      </el-form-item>
-      <el-form-item label="自动追更">
-        <div class="ph-row" style="width: 100%">
-          <el-switch v-model="form.autoFollowOngoing" :disabled="!cloudReady" />
-          <span class="ph-muted" style="font-size: 14.5px">同步并匹配 TMDB 后，自动为连载中的剧集开启追更（需先配置 TMDB API Key 与网盘）</span>
-        </div>
-        <div v-if="!cloudReady" class="field-hint" style="color: var(--ph-warn)">
-          尚未添加网盘，新添加媒体库时不会自动追更和补缺，请先到「网盘管理」添加网盘账号
-        </div>
-      </el-form-item>
     </el-form>
 
     <div v-if="testResult" class="test-result" :class="testResult.ok ? 'success' : 'error'">
@@ -152,14 +132,10 @@ const form = reactive({
   accessCode: '',
   playHost: '',
   jellyfinBaseUrl: '',
-  syncEnabled: false,
-  syncIntervalMinutes: 360,
-  autoFollowOngoing: false,
 });
 
 const testing = ref(false);
 const saving = ref(false);
-const cloudReady = ref(true);
 const testResult = ref(null);
 const testError = ref('');
 
@@ -173,22 +149,9 @@ const baseUrlPlaceholder = computed(() =>
     : 'http://192.168.1.10:8096 或 http://192.168.1.10:8096/emby',
 );
 
-async function refreshCloudReady() {
-  try {
-    const [providers, accounts] = await Promise.all([api.cloud.providers(), api.cloud.accounts()]);
-    const transferable = new Set(
-      (providers || []).filter((item) => item.capabilities?.transfer).map((item) => item.value),
-    );
-    cloudReady.value = (accounts || []).some((item) => transferable.has(item.provider));
-  } catch {
-    cloudReady.value = true;
-  }
-}
-
 function handleOpen() {
   testResult.value = null;
   testError.value = '';
-  refreshCloudReady();
   const base = {
     type: 'emby',
     name: '',
@@ -200,9 +163,6 @@ function handleOpen() {
     accessCode: '',
     playHost: '',
     jellyfinBaseUrl: '',
-    syncEnabled: false,
-    syncIntervalMinutes: 360,
-    autoFollowOngoing: false,
   };
   if (props.server) {
     Object.assign(form, base, {
@@ -213,9 +173,6 @@ function handleOpen() {
       username: props.server.username || '',
       playHost: props.server.playHost || '',
       jellyfinBaseUrl: props.server.jellyfinBaseUrl || '',
-      syncEnabled: Boolean(props.server.syncEnabled),
-      syncIntervalMinutes: props.server.syncIntervalMinutes || 360,
-      autoFollowOngoing: Boolean(props.server.autoFollowOngoing),
     });
   } else {
     Object.assign(form, base);
@@ -292,11 +249,7 @@ async function handleSave() {
       type: form.type,
       baseUrl: form.baseUrl.trim(),
       userId: form.userId.trim(),
-      syncEnabled: form.syncEnabled,
-      syncIntervalMinutes: form.syncIntervalMinutes,
     };
-    const autoFollowBlocked = form.autoFollowOngoing && !cloudReady.value;
-    payload.autoFollowOngoing = autoFollowBlocked ? false : form.autoFollowOngoing;
     if (isPasswordAuth.value) {
       payload.username = form.username.trim();
       if (form.password) payload.password = form.password;
@@ -313,9 +266,6 @@ async function handleSave() {
     } else {
       await api.servers.create(payload);
       ElMessage.success('已添加，正在后台探测并同步媒体库');
-    }
-    if (autoFollowBlocked) {
-      ElMessage.warning('尚未添加网盘，未开启自动追更与自动补缺；请先在「网盘管理」添加网盘账号');
     }
     emit('saved');
     emit('update:modelValue', false);

@@ -2,7 +2,10 @@
   <div>
     <PageHeader :title="pageTitle" :description="pageDesc">
       <template #actions>
-        <span v-if="autoSyncing" class="ph-muted" style="font-size: 14.5px">自动同步中…</span>
+        <el-button :loading="syncingAll" :disabled="syncingAll" @click="syncAllServers">
+          <el-icon v-if="!syncingAll"><Refresh /></el-icon>
+          <span>同步媒体服务器</span>
+        </el-button>
         <el-button @click="$router.push('/libraries')">
           <el-icon><Monitor /></el-icon>
           <span>媒体服务器</span>
@@ -49,7 +52,7 @@
         <el-select v-model="filters.sort" style="width: 130px" @change="applyFilter">
           <el-option label="最近入库" value="added" />
           <el-option label="标题排序" value="title" />
-          <el-option label="年份排序" value="year" />
+          <el-option label="发行时间排序" value="year" />
           <el-option label="评分排序" value="rating" />
         </el-select>
       </template>
@@ -102,15 +105,15 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Close, Film, Monitor, Search } from '@element-plus/icons-vue';
+import { Close, Film, Monitor, Refresh, Search } from '@element-plus/icons-vue';
 import PageHeader from '../components/PageHeader.vue';
 import PosterGrid from '../components/PosterGrid.vue';
 import EmptyState from '../components/EmptyState.vue';
 import CollectionsView from './CollectionsView.vue';
 import { api } from '../api/index.js';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js';
-import { useAutoSync } from '../composables/useAutoSync.js';
 import { openInNewTab } from '../utils/discoverOpen.js';
+import { advancePending, taskIdsFromSyncResult } from '../utils/autoSync.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -239,8 +242,42 @@ async function fetchData({ append = false } = {}) {
   }
 }
 
-// 进入页面自动同步媒体服务器，全部同步任务结束后按当前筛选刷新列表
-const { trigger: triggerAutoSync, syncing: autoSyncing } = useAutoSync(() => fetchData());
+const syncingAll = ref(false);
+
+/** 右上角手动同步：同步所有启用中的媒体服务器，等全部任务结束后刷新列表 */
+async function syncAllServers() {
+  if (syncingAll.value) return;
+  syncingAll.value = true;
+  try {
+    const result = await api.servers.syncAll();
+    const ids = taskIdsFromSyncResult(result);
+    // 兼容拦截器解包后的形状
+    const serverCount = result?.serverCount ?? result?.data?.serverCount ?? ids.length;
+    if (!ids.length) {
+      ElMessage.info('没有可同步的媒体服务器');
+      return;
+    }
+    ElMessage.success(`已开始同步 ${serverCount} 个媒体服务器`);
+    let pending = new Set(ids);
+    for (let tick = 0; tick < 900 && pending.size; tick += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const idList = [...pending];
+      const details = await Promise.all(idList.map((id) => api.tasks.detail(id).catch(() => null)));
+      const map = new Map();
+      idList.forEach((id, index) => {
+        const task = details[index]?.task || details[index]?.data?.task;
+        if (task) map.set(id, task);
+      });
+      pending = advancePending(pending, map);
+    }
+    await fetchData();
+    ElMessage.success('媒体服务器同步完成');
+  } catch (error) {
+    ElMessage.error(error?.message || '同步媒体服务器失败');
+  } finally {
+    syncingAll.value = false;
+  }
+}
 
 const hasMore = computed(() => page.value < totalPages.value);
 
@@ -321,7 +358,6 @@ onMounted(async () => {
     servers.value = [];
   }
   fetchData();
-  triggerAutoSync();
 });
 </script>
 

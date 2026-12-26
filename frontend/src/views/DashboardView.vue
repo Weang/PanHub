@@ -157,38 +157,19 @@
       </div>
       <div class="ph-card-body">
         <div v-if="loading" class="ph-muted">加载中…</div>
-        <div v-else-if="data.follow.watching.length" class="watch-list">
-          <div
-            v-for="item in data.follow.watching"
-            :key="item.rule_id"
-            class="watch-row"
-            @click="openMediaDetail(item.media_item_id)"
-          >
-            <div class="watch-thumb">
-              <img
-                v-if="item.poster_url"
-                :src="item.poster_url"
-                :alt="item.title"
-                loading="lazy"
-                @error="$event.target.style.display = 'none'"
-              />
-              <div v-else class="watch-thumb-fallback">{{ (item.title || '?').slice(0, 2) }}</div>
+        <div v-else-if="data.follow.watching.length" class="dash-poster-grid">
+          <div v-for="item in data.follow.watching" :key="item.rule_id" class="watch-card">
+            <MediaPoster :item="posterOfWatch(item)" hide-sub @click="openMediaDetail(item.media_item_id)" />
+            <div class="watch-card-meta">
+              <span v-if="!item.enabled" class="watch-state paused">已暂停</span>
+              <span v-else-if="item.missing_episode_count" class="watch-state danger">缺 {{ item.missing_episode_count }} 集</span>
+              <span v-else-if="item.last_status" class="watch-state" :class="statusTone(item.last_status)">
+                {{ statusLabel(item.last_status) }}
+              </span>
+              <span v-else-if="isOngoingItem(item)" class="watch-state accent">追更中</span>
+              <span v-else class="watch-state success">已完整</span>
+              <span class="watch-card-progress">{{ item.available_aired_episode_count || 0 }} / {{ item.aired_episode_count || 0 }} 集</span>
             </div>
-            <div class="watch-row-info">
-              <div class="watch-row-title" :title="item.title">{{ item.title }}</div>
-              <div class="watch-row-sub">
-                已入库 {{ item.available_aired_episode_count || 0 }} / {{ item.aired_episode_count || 0 }} 集
-                · 上次检查 {{ item.last_run_at ? fromNow(item.last_run_at) : '尚未运行' }}
-              </div>
-              <div class="watch-row-progress"><i :style="{ width: `${completenessOf(item)}%` }" /></div>
-            </div>
-            <span v-if="!item.enabled" class="watch-state paused">已暂停</span>
-            <span v-else-if="item.missing_episode_count" class="watch-state danger">缺 {{ item.missing_episode_count }} 集</span>
-            <span v-else-if="item.last_status" class="watch-state" :class="statusTone(item.last_status)">
-              {{ statusLabel(item.last_status) }}
-            </span>
-            <span v-else-if="isOngoingItem(item)" class="watch-state accent">追更中</span>
-            <span v-else class="watch-state success">已完整</span>
           </div>
         </div>
         <EmptyState
@@ -201,6 +182,41 @@
             <el-button type="primary" @click="$router.push('/follow')">管理自动追更</el-button>
           </template>
         </EmptyState>
+      </div>
+    </section>
+
+    <section class="ph-card" style="margin-top: 18px">
+      <div class="ph-card-head">
+        <span class="ph-card-title">
+          <el-icon><Download /></el-icon>
+          正在下载
+        </span>
+        <div class="ph-row" style="gap: 8px">
+          <span v-if="data.downloads.total" class="ph-chip accent">{{ data.downloads.total }} 个任务进行中</span>
+          <span class="ph-chip accent link-chip" @click="$router.push('/downloads')">打开下载管理</span>
+        </div>
+      </div>
+      <div class="ph-card-body">
+        <div v-if="loading" class="ph-muted">加载中…</div>
+        <div v-else-if="data.downloads.active.length" class="dash-poster-grid">
+          <div v-for="group in data.downloads.active" :key="group.key" class="watch-card">
+            <MediaPoster :item="posterOfDownload(group)" hide-sub @click="openDownload(group)" />
+            <div class="download-card-meta">
+              <div class="download-card-progress"><i :style="{ width: `${downloadPercent(group)}%` }" /></div>
+              <div class="download-card-line">
+                <span class="download-card-status" :class="group.status">{{ downloadStatusText(group.status) }}</span>
+                <span class="download-card-count" :title="`${group.downloadedFiles ?? 0} / ${group.totalFiles ?? 0} 个文件`">{{ group.downloadedFiles ?? 0 }}/{{ group.totalFiles ?? 0 }}</span>
+                <span v-if="group.status === 'running'" class="run-speed">{{ speedText(group.speedBps) }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <EmptyState
+          v-else
+          :icon="Download"
+          title="暂无正在下载的任务"
+          description="在影视详情的添加入库弹窗中勾选「下载到本地」，下载进度会显示在这里。"
+        />
       </div>
     </section>
 
@@ -220,6 +236,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   Cloudy,
   Delete,
+  Download,
   Film,
   FolderOpened,
   Monitor,
@@ -229,16 +246,67 @@ import {
 import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
+import MediaPoster from '../components/MediaPoster.vue';
 import FileBrowserDialog from '../components/FileBrowserDialog.vue';
 import { api } from '../api/index.js';
 import { onServerEvent } from '../stores/app.js';
-import { formatBytes, fromNow } from '../utils/format.js';
+import { formatBytes } from '../utils/format.js';
 import { openInNewTab } from '../utils/discoverOpen.js';
 
 const router = useRouter();
 
 function openMediaDetail(id) {
   if (id) openInNewTab(router, `/media/${id}`);
+}
+
+function posterOfWatch(item) {
+  return {
+    id: item.media_item_id,
+    type: item.type === 'movie' ? 'movie' : 'series',
+    title: item.title,
+    year: item.year,
+    posterUrl: item.poster_url,
+    overview: item.overview || '',
+    genres: Array.isArray(item.genres) ? item.genres : [],
+    seasonCount: item.season_count || 0,
+    episodeCount: item.episode_count || 0,
+    missingEpisodeCount: item.missing_episode_count || 0,
+  };
+}
+
+function posterOfDownload(group) {
+  return {
+    id: group.mediaItemId || group.key,
+    type: group.type === 'movie' ? 'movie' : 'series',
+    title: group.title || `TMDB ${group.tmdbId}`,
+    year: group.year,
+    posterUrl: group.posterUrl,
+    overview: group.overview || '',
+    genres: Array.isArray(group.genres) ? group.genres : [],
+    displayStatus: group.status === 'running' ? 'downloading' : undefined,
+  };
+}
+
+function openDownload(group) {
+  if (group.mediaItemId) openMediaDetail(group.mediaItemId);
+  else router.push('/downloads');
+}
+
+function downloadPercent(group) {
+  const total = Number(group.totalFiles) || 0;
+  const done = Number(group.downloadedFiles) || 0;
+  if (!total) return 0;
+  return Math.min(100, Math.round((done / total) * 100));
+}
+
+function downloadStatusText(status) {
+  return { pending: '等待中', running: '下载中', paused: '已暂停', completed: '已完成', partial: '部分完成', failed: '失败', cancelled: '已取消' }[status] || status || '';
+}
+
+function speedText(speedBps) {
+  const speed = Number(speedBps) || 0;
+  if (speed <= 0) return '测速中…';
+  return `${formatBytes(speed)}/s`;
 }
 const loading = ref(true);
 
@@ -259,6 +327,7 @@ const emptyState = {
   metadata: { configured: false, refreshDays: 7, matched: 0, total: 0 },
   resource: { saved: 0, favorited: 0 },
   follow: { available: true, active: [], watching: [], ruleCount: 0, enabledRuleCount: 0, note: null },
+  downloads: { total: 0, active: [] },
   cloudAccounts: [],
 };
 
@@ -328,15 +397,6 @@ function quotaPercent(account) {
   return Math.min(100, Math.max(0, Math.round((used / total) * 100)));
 }
 
-function completenessOf(item) {
-  if (item.completeness !== null && item.completeness !== undefined) {
-    return Math.round(Number(item.completeness) * 100);
-  }
-  const aired = Number(item.aired_episode_count) || 0;
-  if (!aired) return 0;
-  return Math.round(((Number(item.available_aired_episode_count) || 0) / aired) * 100);
-}
-
 function isOngoingItem(item) {
   const count = item.upcoming_episode_count;
   if (count !== undefined && count !== null) return Number(count) > 0;
@@ -348,6 +408,8 @@ function applyResult(result) {
   if (!data.follow) data.follow = { available: true, active: [], watching: [], ruleCount: 0, enabledRuleCount: 0 };
   if (!Array.isArray(data.follow.active)) data.follow.active = [];
   if (!Array.isArray(data.follow.watching)) data.follow.watching = [];
+  if (!data.downloads) data.downloads = { total: 0, active: [] };
+  if (!Array.isArray(data.downloads.active)) data.downloads.active = [];
   if (!Array.isArray(data.cloudAccounts)) data.cloudAccounts = [];
 }
 
@@ -400,6 +462,7 @@ async function confirmReset() {
 
 let unsubscribe = null;
 let timer = null;
+let downloadTimer = null;
 function scheduleRefresh() {
   if (timer) return;
   timer = setTimeout(() => {
@@ -415,11 +478,18 @@ onMounted(() => {
       scheduleRefresh();
     }
   });
+  // 下载进度不产生任务事件，存在下载任务时轻量轮询刷新
+  downloadTimer = setInterval(() => {
+    if (document.hidden) return;
+    if (data.downloads?.active?.length) load(true);
+  }, 2000);
 });
 
 onBeforeUnmount(() => {
   if (unsubscribe) unsubscribe();
   if (timer) clearTimeout(timer);
+  if (downloadTimer) clearInterval(downloadTimer);
+  downloadTimer = null;
 });
 </script>
 
@@ -438,82 +508,77 @@ onBeforeUnmount(() => {
 .link-chip {
   cursor: pointer;
 }
-.watch-list {
+.dash-poster-grid {
   display: grid;
-  gap: 10px;
-}
-.watch-row {
-  display: flex;
-  align-items: center;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--ph-border);
-  border-radius: 10px;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
 }
-.watch-row:hover {
-  border-color: var(--ph-accent);
-  background: var(--ph-panel-2);
-}
-.watch-thumb {
-  width: 46px;
-  height: 64px;
-  flex: none;
-  border-radius: 7px;
-  overflow: hidden;
-  background: var(--ph-panel-3);
-}
-.watch-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.watch-thumb-fallback {
-  width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--ph-text-2);
-}
-.watch-row-info {
-  flex: 1;
+@media (max-width: 1100px) { .dash-poster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .dash-poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 800px) { .dash-poster-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .dash-poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.watch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
-.watch-row-title {
-  font-size: 15px;
-  font-weight: 650;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.watch-row-sub {
+.watch-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   font-size: 13px;
+}
+.watch-card-progress {
   color: var(--ph-text-3);
-  margin-top: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 12.5px;
   white-space: nowrap;
 }
-.watch-row-progress {
+.download-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.download-card-progress {
   height: 5px;
   border-radius: 99px;
   background: var(--ph-panel-3);
   overflow: hidden;
-  margin-top: 8px;
-  max-width: 300px;
 }
-.watch-row-progress i {
+.download-card-progress i {
   display: block;
   height: 100%;
   border-radius: 99px;
   background: var(--ph-accent);
+  transition: width 0.3s ease;
+}
+.download-card-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ph-text-3);
+  min-width: 0;
+  white-space: nowrap;
+}
+.download-card-status {
+  flex: none;
+  font-weight: 600;
+  color: var(--ph-text-2);
+}
+.download-card-status.running { color: var(--ph-accent); }
+.download-card-status.failed { color: var(--ph-danger); }
+.download-card-count {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.run-speed {
+  flex: none;
+  color: var(--ph-accent);
 }
 .watch-state {
-  flex: none;
   font-size: 12.5px;
   font-weight: 650;
   padding: 3px 10px;

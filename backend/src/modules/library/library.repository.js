@@ -46,16 +46,15 @@ export function createServer({
   jellyfinBaseUrl,
   syncEnabled,
   syncIntervalMinutes,
-  autoFollowOngoing,
 }) {
   const timestamp = now();
   const info = getDb()
     .prepare(
       `INSERT INTO library_server
         (name, type, base_url, api_key, user_id, username, password, access_code, play_host, jellyfin_base_url,
-         sync_enabled, sync_interval_minutes, auto_follow_ongoing, created_at, updated_at)
+         sync_enabled, sync_interval_minutes, created_at, updated_at)
        VALUES (@name, @type, @baseUrl, @apiKeyEnc, @userId, @username, @passwordEnc, @accessCodeEnc, @playHost, @jellyfinBaseUrl,
-         @syncEnabled, @syncIntervalMinutes, @autoFollowOngoing, @createdAt, @updatedAt)`,
+         @syncEnabled, @syncIntervalMinutes, @createdAt, @updatedAt)`,
     )
     .run({
       name,
@@ -70,7 +69,6 @@ export function createServer({
       jellyfinBaseUrl: jellyfinBaseUrl || null,
       syncEnabled: syncEnabled ? 1 : 0,
       syncIntervalMinutes: syncIntervalMinutes ?? 360,
-      autoFollowOngoing: autoFollowOngoing ? 1 : 0,
       createdAt: timestamp,
       updatedAt: timestamp,
     });
@@ -94,9 +92,8 @@ export function updateServer(id, patch) {
     enabled: 'enabled',
     syncEnabled: 'sync_enabled',
     syncIntervalMinutes: 'sync_interval_minutes',
-    autoFollowOngoing: 'auto_follow_ongoing',
   };
-  const booleanKeys = new Set(['syncEnabled', 'enabled', 'autoFollowOngoing']);
+  const booleanKeys = new Set(['syncEnabled', 'enabled']);
   for (const [key, column] of Object.entries(map)) {
     if (patch[key] !== undefined) {
       fields.push(`${column} = @${key}`);
@@ -149,11 +146,7 @@ export function markServerSync(id, { status = 'online' } = {}) {
     .run({ id, at: now(), status });
 }
 
-export function listSyncableServers() {
-  return getDb().prepare('SELECT * FROM library_server WHERE enabled = 1 AND sync_enabled = 1').all();
-}
-
-/** 所有启用中的服务器（不要求开启自动同步），用于通知扫描等一次性动作 */
+/** 所有启用中的服务器（用于同步、通知扫描等动作） */
 export function listEnabledServers() {
   return getDb().prepare('SELECT * FROM library_server WHERE enabled = 1').all();
 }
@@ -251,12 +244,4 @@ export function touchLibrarySync(id, itemCount) {
   getDb()
     .prepare('UPDATE media_library SET last_sync_at = @at, item_count = @itemCount, updated_at = @at WHERE id = @id')
     .run({ id, at: now(), itemCount });
-}
-
-/** 开启了「自动追更连载中剧集」的媒体服务器 ID */
-export function listAutoFollowServerIds() {
-  return getDb()
-    .prepare('SELECT id FROM library_server WHERE auto_follow_ongoing = 1 AND enabled = 1')
-    .all()
-    .map((row) => row.id);
 }

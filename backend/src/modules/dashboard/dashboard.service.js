@@ -1,9 +1,21 @@
 import * as mediaRepo from '../media/media.repository.js';
 import * as libraryService from '../library/library.service.js';
 import * as cloudRepo from '../cloud/cloud.repository.js';
+import { listRunGroups } from '../download/download.service.js';
 import { getDb } from '../../database/client.js';
 import { getTmdbSettings } from '../settings/settings.service.js';
 import { upcomingEpisodeCountSql, todayParam } from '../../utils/seriesStatus.js';
+
+function parseGenres(value) {
+  if (!value) return [];
+  if (Array.isArray(value)) return value;
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * 首页统计。
@@ -68,6 +80,7 @@ export function getDashboard() {
           `SELECT r.id AS rule_id, r.enabled, r.keyword, r.min_resolution, r.last_status, r.last_run_at,
                   r.last_error, r.created_at,
                   mi.id AS media_item_id, mi.title, mi.year, mi.poster_url, mi.tmdb_id,
+                  mi.overview, mi.genres, mi.season_count, mi.episode_count,
                   mi.aired_episode_count, mi.available_aired_episode_count,
                   mi.missing_episode_count, mi.completeness, mi.tmdb_status,
                   mi.in_production, mi.next_episode_air_date,
@@ -77,7 +90,8 @@ export function getDashboard() {
            ORDER BY r.enabled DESC, mi.missing_episode_count DESC, r.id DESC
            LIMIT 12`,
         )
-        .all(todayParam()),
+        .all(todayParam())
+        .map((row) => ({ ...row, genres: parseGenres(row.genres) })),
       ruleCount: db.prepare('SELECT COUNT(*) AS count FROM follow_rule').get().count,
       enabledRuleCount: db.prepare('SELECT COUNT(*) AS count FROM follow_rule WHERE enabled = 1').get().count,
       note: null,
@@ -85,6 +99,36 @@ export function getDashboard() {
     resource: (() => {
       const row = db.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN favorited = 1 THEN 1 ELSE 0 END) AS favorited FROM resource').get();
       return { saved: row.total || 0, favorited: row.favorited || 0 };
+    })(),
+    downloads: (() => {
+      const active = listRunGroups({ tab: 'active', page: 1, pageSize: 12 });
+      const mediaStmt = db.prepare(
+        `SELECT id, title, poster_url, overview, genres, year FROM media_item
+         WHERE tmdb_id = ? AND type = ? ORDER BY id ASC LIMIT 1`,
+      );
+      return {
+        total: active.total || 0,
+        active: (active.items || []).map((group) => {
+          const media = group.tmdbId ? mediaStmt.get(String(group.tmdbId), group.type) : null;
+          return {
+            key: group.key,
+            mediaItemId: media?.id || null,
+            tmdbId: group.tmdbId || null,
+            type: group.type,
+            title: group.title || media?.title || null,
+            year: media?.year || null,
+            posterUrl: media?.poster_url || null,
+            overview: media?.overview || '',
+            genres: parseGenres(media?.genres),
+            status: group.status,
+            totalFiles: group.totalFiles,
+            downloadedFiles: group.downloadedFiles,
+            speedBps: group.speedBps,
+            localDir: group.localDir,
+            updatedAt: group.updatedAt,
+          };
+        }),
+      };
     })(),
     cloudAccounts: cloudRepo.listAccounts().map((account) => ({
       id: account.id,

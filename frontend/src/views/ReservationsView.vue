@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="预定影视" description="管理已预定的剧集和电影：上映或开播后自动搜寻入库，剧集还会自动建立追更规则。">
+    <PageHeader title="预定影视" description="已预定的剧集和电影：上映或开播后自动搜寻入库，找到资源就移出预定；连载中的剧集还会自动加入追更。">
       <template #actions>
         <el-button :loading="loading" @click="load">
           <el-icon><Refresh /></el-icon>
@@ -40,15 +40,17 @@
 
     <div v-else class="poster-grid">
       <div v-for="item in visibleItems" :key="item.id" class="reservation-card">
-        <MediaPoster :item="posterOf(item)" hide-season-info @click="openDetail(item)" />
+        <MediaPoster :item="posterOf(item)" hide-season-info @click="openDetail(item)">
+          <template #actions>
+            <div class="hover-actions">
+              <el-button size="small" type="danger" plain :loading="cancellingId === item.id" @click.stop="cancel(item)">取消预定</el-button>
+            </div>
+          </template>
+        </MediaPoster>
         <div v-if="statusOf(item.status).label" class="reservation-status">
           <el-tag :type="tagTypeOf(item.status)" size="small" effect="dark">
             {{ statusOf(item.status).label }}
           </el-tag>
-        </div>
-        <div v-if="item.lastError" class="reservation-error" :title="item.lastError">{{ item.lastError }}</div>
-        <div class="reservation-actions">
-          <el-button size="small" type="danger" plain :loading="cancellingId === item.id" @click="cancel(item)">取消预定</el-button>
         </div>
       </div>
     </div>
@@ -56,7 +58,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Calendar, Refresh, Warning } from '@element-plus/icons-vue';
@@ -64,6 +66,7 @@ import PageHeader from '../components/PageHeader.vue';
 import EmptyState from '../components/EmptyState.vue';
 import MediaPoster from '../components/MediaPoster.vue';
 import { api } from '../api/index.js';
+import { onServerEvent } from '../stores/app.js';
 import {
   buildReservationQuery,
   filterReservations,
@@ -95,16 +98,19 @@ watch(
   (value) => { activeTab.value = parseReservationType({ type: value }); },
 );
 
-async function load() {
-  loading.value = true;
-  error.value = '';
+async function load({ silent = false } = {}) {
+  if (!silent) {
+    loading.value = true;
+    error.value = '';
+  }
   try {
     const result = await api.reservations.list();
     items.value = Array.isArray(result?.items) ? result.items : [];
+    error.value = '';
   } catch (err) {
-    error.value = err?.message || '加载失败';
+    if (!silent) error.value = err?.message || '加载失败';
   } finally {
-    loading.value = false;
+    if (!silent) loading.value = false;
   }
 }
 
@@ -142,7 +148,32 @@ async function cancel(item) {
   }
 }
 
-onMounted(load);
+let refreshTimer = null;
+let unsubscribe = null;
+
+/** 找到资源后预定会被移出列表：入库/预定任务结束时静默刷新，不需要用户手动刷新 */
+function scheduleRefresh() {
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    load({ silent: true });
+  }, 800);
+}
+
+onMounted(() => {
+  load();
+  unsubscribe = onServerEvent((type, data) => {
+    if (type !== 'task.updated') return;
+    if (data?.type !== 'ingest.run' && data?.type !== 'reservation.run') return;
+    if (['pending', 'running'].includes(data?.status)) return;
+    scheduleRefresh();
+  });
+});
+
+onBeforeUnmount(() => {
+  if (unsubscribe) unsubscribe();
+  if (refreshTimer) clearTimeout(refreshTimer);
+});
 </script>
 
 <style scoped>
@@ -197,7 +228,5 @@ onMounted(load);
   font-size: 14px;
 }
 .reservation-status .el-tag { height: 20px; font-size: 14px; }
-.reservation-error { color: var(--ph-danger); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reservation-actions { display: flex; flex-wrap: wrap; gap: 4px; }
-.reservation-actions .el-button { margin: 0; padding: 5px 8px; font-size: 14px; }
+/* 封面 hover 按钮样式统一在公共样式 .poster-hover-actions 中维护 */
 </style>

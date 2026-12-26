@@ -5,10 +5,10 @@
 
 import { hasFutureEpisode } from './format.js';
 
-/** 与详情页 isOngoing 口径一致：存在未播且已有确定排期的集（upcomingEpisodeCount > 0） */
+/** 与详情页 isOngoing 口径一致：本地存在未播集，或 TMDB 有未来排期（upcomingEpisodeCount > 0 || nextEpisodeAirDate 未过） */
 export function isOngoingSeries(item) {
   const count = item?.upcomingEpisodeCount;
-  if (count !== undefined && count !== null) return Number(count) > 0;
+  if (count !== undefined && count !== null && Number(count) > 0) return true;
   return hasFutureEpisode(item?.nextEpisodeAirDate);
 }
 

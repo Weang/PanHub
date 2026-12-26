@@ -29,7 +29,9 @@ export function reservationStatus(status) {
   switch (String(status || '')) {
     case 'running': return { label: '入库中', tone: 'accent' };
     case 'done': return { label: '已完成', tone: 'success' };
-    case 'failed': return { label: '失败', tone: 'danger' };
+    // 已上映但暂未找到资源（含历史 failed 数据）：不提示失败，等待后续自动重试
+    case 'no_resource':
+    case 'failed': return { label: '暂未找到资源', tone: '' };
     // 仅 pending/未知状态不显示状态标签，上映日期已由封面副标题承载
     default: return { label: '', tone: '' };
   }
@@ -51,5 +53,7 @@ export function reservationPoster(item = {}) {
     // 封面副标题直接显示上映时间（完整日期），无日期时显示「上映待定」
     year: releaseDate ? `上映 ${releaseDate}` : '上映待定',
     posterUrl: item.posterUrl,
+    overview: item.overview || '',
+    genres: Array.isArray(item.genres) ? item.genres : [],
   };
 }
